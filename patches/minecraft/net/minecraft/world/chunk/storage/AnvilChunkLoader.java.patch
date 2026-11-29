@@ -170,7 +170,7 @@
          }
      }
  
-@@ -286,6 +344,22 @@
+@@ -286,6 +344,26 @@
                  byte[] abyte = new byte[4096];
                  NibbleArray nibblearray = new NibbleArray();
                  NibbleArray nibblearray1 = extendedblockstorage.getData().getDataForNBT(abyte, nibblearray);
@@ -180,20 +180,24 @@
 +                {
 +                    nbttagcompound.setIntArray("Palette", palette);
 +                    IBlockState[] paletteStates = extendedblockstorage.getData().getTemporaryPaletteStates();
-+                    NBTTagList names = new NBTTagList();
 +
-+                    for (int i = 0; i < palette.length; i++)
++                    if (paletteStates != null && paletteStates.length == palette.length)
 +                    {
-+                        names.appendTag(new NBTTagString(BlockStateNames.toName(paletteStates[i])));
-+                    }
++                        NBTTagList names = new NBTTagList();
 +
-+                    nbttagcompound.setTag("PaletteNames", names);
++                        for (int i = 0; i < palette.length; i++)
++                        {
++                            names.appendTag(new NBTTagString(BlockStateNames.toName(paletteStates[i])));
++                        }
++
++                        nbttagcompound.setTag("PaletteNames", names);
++                    }
 +                }
 +
                  nbttagcompound.setByteArray("Blocks", abyte);
                  nbttagcompound.setByteArray("Data", nibblearray.getData());
  
-@@ -310,7 +384,15 @@
+@@ -310,7 +388,15 @@
          }
  
          compound.setTag("Sections", nbttaglist);
@@ -210,7 +214,7 @@
          chunkIn.setHasEntities(false);
          NBTTagList nbttaglist1 = new NBTTagList();
  
-@@ -320,11 +402,19 @@
+@@ -320,11 +406,19 @@
              {
                  NBTTagCompound nbttagcompound2 = new NBTTagCompound();
  
@@ -230,7 +234,7 @@
              }
          }
  
-@@ -333,8 +423,16 @@
+@@ -333,8 +427,16 @@
  
          for (TileEntity tileentity : chunkIn.getTileEntityMap().values())
          {
@@ -247,7 +251,7 @@
          }
  
          compound.setTag("TileEntities", nbttaglist2);
-@@ -360,6 +458,47 @@
+@@ -360,6 +462,47 @@
  
              compound.setTag("TileTicks", nbttaglist3);
          }
@@ -295,7 +299,7 @@
      }
  
      private Chunk readChunkFromNBT(World worldIn, NBTTagCompound compound)
-@@ -382,9 +521,25 @@
+@@ -382,9 +525,25 @@
              int i1 = nbttagcompound.getByte("Y");
              ExtendedBlockStorage extendedblockstorage = new ExtendedBlockStorage(i1 << 4, flag);
              byte[] abyte = nbttagcompound.getByteArray("Blocks");
@@ -324,7 +328,7 @@
              extendedblockstorage.setBlockLight(new NibbleArray(nbttagcompound.getByteArray("BlockLight")));
  
              if (flag)
-@@ -398,11 +553,33 @@
+@@ -398,11 +557,33 @@
  
          chunk.setStorageArrays(aextendedblockstorage);
  
@@ -363,7 +367,7 @@
          NBTTagList nbttaglist1 = compound.getTagList("Entities", 10);
  
          for (int j1 = 0; j1 < nbttaglist1.tagCount(); j1++)
-@@ -451,8 +628,6 @@
+@@ -451,8 +632,6 @@
                  );
              }
          }
@@ -372,7 +376,7 @@
      }
  
      @Nullable
-@@ -584,5 +759,10 @@
+@@ -584,5 +763,10 @@
  
              return entity;
          }
