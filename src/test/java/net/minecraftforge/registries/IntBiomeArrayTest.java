@@ -65,6 +65,7 @@ import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
@@ -189,6 +190,48 @@ public class IntBiomeArrayTest
         chunk.setBiomeArray(view);
         assertEquals(42, chunk.getBiomeIds()[0]);
         assertEquals(WIDE_ID, chunk.getBiomeIds()[3 << 4 | 7]);
+    }
+
+    /**
+     * Mods that only want to look must not migrate the chunk to int storage, which is what getBiomeIds() does
+     * just by being called.
+     */
+    @Test
+    public void peekingDoesNotWidenTheChunk()
+    {
+        World world = new TestWorld(new FixedBiomeProvider(Biomes.PLAINS));
+        Chunk chunk = new Chunk(world, 0, 0);
+
+        assertEquals(-1, chunk.peekBiomeId(3, 7));
+        assertNull(chunk.peekBiome(new BlockPos(3, 0, 7)));
+
+        chunk.getBiomeArray()[7 << 4 | 3] = (byte) LEGACY_ID;
+
+        assertEquals(LEGACY_ID, chunk.peekBiomeId(3, 7));
+        assertSame(legacyBiome, chunk.peekBiome(new BlockPos(3, 0, 7)));
+        assertFalse("peeking must not widen", chunk.hasWideBiomes());
+    }
+
+    @Test
+    public void peekingSeesWideIdsAndPendingByteViewWrites()
+    {
+        World world = new TestWorld(new FixedBiomeProvider(Biomes.PLAINS));
+        Chunk chunk = new Chunk(world, 0, 0);
+        int[] ids = new int[256];
+        Arrays.fill(ids, LEGACY_ID);
+        ids[3 << 4 | 7] = WIDE_ID;
+        chunk.setBiomeIds(ids);
+
+        assertEquals(WIDE_ID, chunk.peekBiomeId(7, 3));
+        assertSame(wideBiome, chunk.peekBiome(new BlockPos(7, 0, 3)));
+
+        // Writes through the byte view are only flushed into the wide array on demand, so a peek has to see them.
+        chunk.getBiomeArray()[0] = (byte) 42;
+        assertEquals(42, chunk.peekBiomeId(0, 0));
+
+        // 255 in the view means "cannot be expressed here": the wide id behind it stays visible.
+        chunk.getBiomeArray()[3 << 4 | 7] = (byte) -1;
+        assertEquals(WIDE_ID, chunk.peekBiomeId(7, 3));
     }
 
     @Test
