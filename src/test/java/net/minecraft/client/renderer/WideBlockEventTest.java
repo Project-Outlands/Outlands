@@ -43,8 +43,8 @@ import net.minecraftforge.registries.WideTestRegistrations;
 
 
 import org.junit.AfterClass;
+import org.junit.Assume;
 import org.junit.BeforeClass;
-import org.junit.Ignore;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.lwjgl.opengl.Display;
@@ -60,13 +60,12 @@ import static org.junit.Assert.assertSame;
 @RunWith(ForgeTestRunner.class)
 @ForgeTestRunner.Isolated
 /**
- * Skipped while this build has no way to make a test thread the GL main thread: {@code Display}'s static
- * initialiser goes through {@code org.lwjgl.Sys} -> {@code MainThread.runOnMainThread}, and Foundation's
- * {@code MainThreadExecutor} only reports a main thread while its event loop is running, which would have to
- * own the JUnit thread. The behaviour it covers (a block action's packed state id) is exercised by
- * {@code WideClientPacketTest} and {@code RenderGlobal.getBlockEventState} is a one line call.
+ * A block action carries its state packed into a 32 bit int, which used to be a (block id, meta) pair. The
+ * client has to resolve that int back to the same state for the break sound and for the particles, which is
+ * what this checks - over the real client, so it needs a window: {@code @MainThread} puts the body on a thread
+ * while the JUnit thread runs Foundation's event loop, exactly like the game's event loop and game thread.
  */
-@Ignore("needs a running MainThreadExecutor event loop to create a Display")
+@ForgeTestRunner.MainThread
 public class WideBlockEventTest
 {
     private static final PropertyInteger TEST_STATE = PropertyInteger.create("test_state", 0, 15);
@@ -87,12 +86,21 @@ public class WideBlockEventTest
         WideTestRegistrations.registerBlock(5000, wideBlock);
         GameData.freezeData();
 
-        if (!Display.isCreated())
+        try
         {
-            ownsDisplay = true;
-            Display.setDisplayMode(new DisplayMode(1, 1));
-            Display.create();
+            if (!Display.isCreated())
+            {
+                ownsDisplay = true;
+                Display.setDisplayMode(new DisplayMode(1, 1));
+                Display.create();
+            }
         }
+        catch (Throwable unavailable)
+        {
+            // CI has no video device. The behaviour is still covered by WideClientPacketTest there.
+            Assume.assumeNoException("no display available for the block action test", unavailable);
+        }
+
         client = new TestMinecraft();
         client.gameSettings = new GameSettings(client, new File("build/test-wide-block-event"));
         client.renderGlobal = new TestRenderGlobal(client);

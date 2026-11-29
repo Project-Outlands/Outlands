@@ -43,6 +43,8 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicReference;
+import top.outlands.foundation.boot.MainThreadExecutor;
 
 /**
  * Uses {@code ResettingClassLoader} to load the test class. Minecraft and Forge
@@ -68,6 +70,21 @@ public class ForgeTestRunner extends Runner implements BeforeAllCallback
     @Tag("forge-isolated")
     @ExtendWith(ForgeTestRunner.class)
     public @interface Isolated
+    {
+    }
+
+    /**
+     * Runs the class body on a thread that can talk to SDL, GL and the window.
+     *
+     * <p>LWJGL's {@code Sys}/{@code Display} marshal window work onto the process's first thread through
+     * {@link org.lwjgl.MainThread}, and Foundation's {@code MainThreadExecutor} only treats a thread as the
+     * first one while its event loop is running. {@code MainThreadExecutor.start} therefore runs the body on
+     * a new thread and turns the calling (JUnit) thread into that event loop: the test sees exactly the thread
+     * arrangement the game has, with the body on the "game" side of the marshal.
+     */
+    @Target(ElementType.TYPE)
+    @Retention(RetentionPolicy.RUNTIME)
+    public @interface MainThread
     {
     }
 
@@ -116,7 +133,53 @@ public class ForgeTestRunner extends Runner implements BeforeAllCallback
     public void run(RunNotifier notifier)
     {
         System.setProperty("forge.disableVanillaGameData", "false");
-        inner.run(notifier);
+
+        Class<?> testClass = inner.getDescription().getTestClass();
+        if (testClass == null || !requiresMainThread(testClass))
+        {
+            inner.run(notifier);
+            return;
+        }
+
+        // Foundation's executor swallows Throwables from the body thread, so keep the first one and rethrow it here:
+        // a broken harness has to fail the class instead of quietly reporting no tests.
+        final AtomicReference<Throwable> escaped = new AtomicReference<>();
+        MainThreadExecutor.start("ForgeTest-" + testClass.getSimpleName(), () -> {
+            try
+            {
+                inner.run(notifier);
+            }
+            catch (Throwable thrown)
+            {
+                escaped.set(thrown);
+            }
+        });
+
+        Throwable thrown = escaped.get();
+        if (thrown instanceof RuntimeException runtimeException)
+        {
+            throw runtimeException;
+        }
+        if (thrown != null)
+        {
+            throw new AssertionError(thrown);
+        }
+    }
+
+    /**
+     * The test class is loaded by {@link ResettingClassLoader} while this runner may be either copy of the class,
+     * so the annotation is matched by name instead of by {@code Class} identity.
+     */
+    private static boolean requiresMainThread(Class<?> testClass)
+    {
+        for (java.lang.annotation.Annotation annotation : testClass.getAnnotations())
+        {
+            if (annotation.annotationType().getName().equals(MainThread.class.getName()))
+            {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
