@@ -425,7 +425,7 @@
          }
  
          for (int j = 0; j < this.storageArrays.length; j++)
-@@ -1182,44 +1215,285 @@
+@@ -1182,44 +1215,296 @@
          this.isTerrainPopulated = true;
          this.generateHeightMap();
  
@@ -587,6 +587,17 @@
 +    }
 +
 +    /**
++     * Sets one column's biome and leaves the rest alone: the chunk stays narrow while every id still fits a
++     * byte, widens only when this one does not, and an open byte view is updated with it. This is the write
++     * half of {@link #peekBiomeId(int, int)} for mods that change a single biome.
++     */
++    public void setBiomeId(int x, int z, int biomeId)
++    {
++        this.setBiomeIdAt((z & 15) << 4 | (x & 15), biomeId);
++        this.markDirty();
++    }
++
++    /**
 +     * One column's biome id without widening the chunk or generating anything: -1 means the column is still
 +     * unset. This is what mods should read; {@link #getBiomeIds()} migrates the storage to ints just to look.
 +     */
@@ -724,7 +735,7 @@
      }
  
      public void resetRelightChecks()
-@@ -1251,13 +1525,13 @@
+@@ -1251,13 +1536,13 @@
                      boolean flag = i1 == 0 || i1 == 15 || k == 0 || k == 15 || l == 0 || l == 15;
  
                      if (this.storageArrays[j] == NULL_BLOCK_STORAGE && flag
@@ -740,7 +751,7 @@
                              {
                                  this.world.checkLight(blockpos2);
                              }
-@@ -1390,7 +1664,7 @@
+@@ -1390,7 +1675,7 @@
          {
              blockpos$mutableblockpos.setPos(blockpos$mutableblockpos.getX(), l, blockpos$mutableblockpos.getZ());
  
@@ -749,7 +760,7 @@
              {
                  this.world.checkLight(blockpos$mutableblockpos);
              }
-@@ -1429,6 +1703,7 @@
+@@ -1429,6 +1714,7 @@
          else
          {
              System.arraycopy(newHeightMap, 0, this.heightMap, 0, this.heightMap.length);
@@ -757,7 +768,7 @@
          }
      }
  
-@@ -1492,10 +1767,61 @@
+@@ -1492,10 +1778,61 @@
          this.inhabitedTime = newInhabitedTime;
      }
  

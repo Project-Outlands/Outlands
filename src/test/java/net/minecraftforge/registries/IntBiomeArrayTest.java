@@ -225,6 +225,36 @@ public class IntBiomeArrayTest
         assertEquals(WIDE_ID, chunk.peekBiomeId(7, 3));
     }
 
+    /**
+     * The write half of peekBiomeId: a mod changing one biome must not have to hand over the whole array
+     * (and must not lose the write to a byte view that is still open).
+     */
+    @Test
+    public void settingOneBiomeKeepsTheRestAndWidensOnlyWhenNeeded()
+    {
+        World world = new TestWorld(new FixedBiomeProvider(Biomes.PLAINS));
+        Chunk chunk = new Chunk(world, 0, 0);
+        chunk.getBiomeArray()[0] = (byte) LEGACY_ID;
+
+        chunk.setBiomeId(3, 7, LEGACY_ID + 1);
+
+        assertFalse("a byte sized id must not widen the chunk", chunk.hasWideBiomes());
+        assertEquals(LEGACY_ID + 1, chunk.peekBiomeId(3, 7));
+        assertEquals(LEGACY_ID, chunk.peekBiomeId(0, 0));
+
+        chunk.setBiomeId(1, 1, WIDE_ID);
+
+        assertTrue("an id above 255 has to widen", chunk.hasWideBiomes());
+        assertEquals(WIDE_ID, chunk.peekBiomeId(1, 1));
+        assertEquals(LEGACY_ID + 1, chunk.peekBiomeId(3, 7));
+        assertEquals(LEGACY_ID, chunk.peekBiomeId(0, 0));
+
+        // A byte view that was opened before the write must show it, and must not undo it on the next flush.
+        byte[] view = chunk.getBiomeArray();
+        assertEquals((byte) -1, view[1 << 4 | 1]);
+        assertEquals(WIDE_ID, chunk.peekBiomeId(1, 1));
+    }
+
     @Test
     public void setBiomeIdsStaysNarrowWhileEveryIdFits()
     {
