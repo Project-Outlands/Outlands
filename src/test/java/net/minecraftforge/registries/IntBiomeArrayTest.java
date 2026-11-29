@@ -9,19 +9,15 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 
 import net.minecraft.entity.EnumCreatureType;
 import net.minecraft.init.Biomes;
 import net.minecraft.nbt.CompressedStreamTools;
 import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.nbt.NBTTagList;
-import net.minecraft.network.INetHandler;
-import net.minecraft.network.NetworkManager;
 import net.minecraft.profiler.Profiler;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.management.PlayerList;
-import net.minecraft.util.IThreadListener;
 import net.minecraft.util.ResourceLocation;
 import net.minecraft.util.datafix.DataFixer;
 import net.minecraft.util.math.BlockPos;
@@ -44,13 +40,9 @@ import net.minecraft.world.gen.layer.GenLayerRiverMix;
 import net.minecraft.world.gen.layer.GenLayerVoronoiZoom;
 import net.minecraft.world.storage.ThreadedFileIOBase;
 import net.minecraft.world.storage.WorldInfo;
-import net.minecraftforge.common.util.CompoundDataFixer;
 import net.minecraftforge.fml.relauncher.FMLLaunchHandler;
 import net.minecraftforge.fml.common.FMLCommonHandler;
-import net.minecraftforge.fml.common.IFMLSidedHandler;
-import net.minecraftforge.fml.common.ModContainer;
-import net.minecraftforge.fml.common.StartupQuery;
-import net.minecraftforge.fml.common.eventhandler.EventBus;
+import net.minecraftforge.fml.test.TestSidedHandler;
 import net.minecraftforge.fml.common.registry.ForgeTestRunner;
 import net.minecraftforge.fml.common.registry.MinecraftTestHarness;
 import net.minecraftforge.fml.relauncher.ReflectionHelper;
@@ -64,7 +56,6 @@ import org.junit.runner.RunWith;
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
-import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
@@ -756,153 +747,4 @@ public class IntBiomeArrayTest
         }
     }
 
-    private static class TestSidedHandler implements IFMLSidedHandler
-    {
-        private final CompoundDataFixer dataFixer = new CompoundDataFixer(new DataFixer(1343));
-
-        @Override
-        public List<String> getAdditionalBrandingInformation()
-        {
-            return Collections.emptyList();
-        }
-
-        @Override
-        public Side getSide()
-        {
-            return Side.SERVER;
-        }
-
-        @Override
-        public void haltGame(String message, Throwable exception)
-        {
-            throw new AssertionError(message, exception);
-        }
-
-        @Override
-        public void showGuiScreen(Object clientGuiElement)
-        {
-        }
-
-        @Override
-        public void queryUser(StartupQuery query)
-        {
-        }
-
-        @Override
-        public void beginServerLoading(MinecraftServer server)
-        {
-        }
-
-        @Override
-        public void finishServerLoading()
-        {
-        }
-
-        @Override
-        public File getSavesDirectory()
-        {
-            return new File(".");
-        }
-
-        @Override
-        public MinecraftServer getServer()
-        {
-            return null;
-        }
-
-        @Override
-        public boolean isDisplayCloseRequested()
-        {
-            return false;
-        }
-
-        @Override
-        public boolean shouldServerShouldBeKilledQuietly()
-        {
-            return false;
-        }
-
-        @Override
-        public void addModAsResource(ModContainer container)
-        {
-        }
-
-        @Override
-        public String getCurrentLanguage()
-        {
-            return "en_us";
-        }
-
-        @Override
-        public void serverStopped()
-        {
-        }
-
-        @Override
-        public NetworkManager getClientToServerNetworkManager()
-        {
-            return null;
-        }
-
-        @Override
-        public INetHandler getClientPlayHandler()
-        {
-            return null;
-        }
-
-        @Override
-        public void fireNetRegistrationEvent(EventBus bus, NetworkManager manager, Set<String> channelSet, String channel, Side side)
-        {
-        }
-
-        @Override
-        public boolean shouldAllowPlayerLogins()
-        {
-            return true;
-        }
-
-        @Override
-        public void allowLogins()
-        {
-        }
-
-        @Override
-        public IThreadListener getWorldThread(INetHandler net)
-        {
-            return null;
-        }
-
-        @Override
-        public void processWindowMessages()
-        {
-        }
-
-        @Override
-        public String stripSpecialChars(String message)
-        {
-            return message;
-        }
-
-        @Override
-        public void reloadRenderers()
-        {
-        }
-
-        @Override
-        public void fireSidedRegistryEvents()
-        {
-        }
-
-        @Override
-        public CompoundDataFixer getDataFixer()
-        {
-            return this.dataFixer;
-        }
-
-        @Override
-        public boolean isDisplayVSyncForced()
-        {
-            return false;
-        }
-    }
 }

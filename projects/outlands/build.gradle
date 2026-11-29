@@ -239,6 +239,36 @@ processResources {
     }
 }
 
+// Integration tests boot a real server (no window): world generation, chunk IO, save, reload. They are a
+// separate source set and a separate task so `build` stays fast and a failure points at the integration job.
+sourceSets {
+    integrationTest {
+        java.srcDirs = ["$rootDir/src/integrationTest/java"]
+        compileClasspath += sourceSets.main.output + sourceSets.test.output
+        runtimeClasspath += sourceSets.main.output + sourceSets.test.output + sourceSets.test.runtimeClasspath
+    }
+}
+
+configurations {
+    integrationTestImplementation.extendsFrom testImplementation
+    integrationTestRuntimeOnly.extendsFrom testRuntimeOnly
+}
+
+def integrationTest = tasks.register('integrationTest', Test) {
+    group = 'verification'
+    description = 'Boots a real server and round trips a world through the region files'
+    testClassesDirs = sourceSets.integrationTest.output.classesDirs
+    classpath = sourceSets.integrationTest.runtimeClasspath
+    maxParallelForks = 1
+    useJUnitPlatform()
+    testLogging {
+        events 'passed', 'skipped', 'failed'
+    }
+    jvmArgs ProjectConstants.JVM_ARGUMENTS + ProjectConstants.COMPILER_JVM_ARGUMENTS
+    // A world of its own per run, thrown away with build/
+    systemProperty 'outlands.integration.worlds', layout.buildDirectory.dir('integration-worlds').get().asFile.absolutePath
+}
+
 test {
     maxParallelForks = 1
     useJUnitPlatform()

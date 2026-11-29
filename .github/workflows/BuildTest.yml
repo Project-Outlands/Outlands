@@ -105,3 +105,43 @@ jobs:
         with:
           path: projects/outlands/build/libs/outlands-${{ env.OUTLANDS_VERSION }}-local.zip
           archive: false
+
+  # Boots a real server (no window, so no xvfb): generates chunks, saves them into region files, reads them back and
+  # asserts what is on disk. Separate from 'build' so a failure names the chain instead of the jar.
+  integration:
+    name: Server Integration Tests
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up JDK
+        uses: actions/setup-java@v6
+        with:
+          java-version: |
+            8
+            25
+          distribution: 'temurin'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v6
+
+      - name: Fix Gradle permission
+        run: chmod +x ./gradlew
+
+      - name: Setup Forge env
+        run: ./gradlew setup
+
+      - name: Stop Gradle daemon
+        run: ./gradlew --stop
+
+      - name: Run server integration tests
+        run: ./gradlew :outlands:integrationTest
+
+      - name: Upload test report
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: integration-test-report
+          path: projects/outlands/build/reports/tests/integrationTest
+          archive: false

@@ -89,6 +89,18 @@ Minecraft 源码通过 `patches/minecraft/**.java.patch` 修改。它们是标�
 > **顺序很重要**：直接改 `patched/` 后必须先跑 `:mcpbase:makePatches` 回写补丁，再编译/测试。
 > `applyPatches` 会从补丁重新铺一遍 `patched/`，没回写的改动会被静默冲掉。
 
+## 测试
+
+| 任务 | 内容 | 需要图形环境 |
+|---|---|---|
+| `./gradlew test` | 696 个单元/组件测试：注册表、状态 id、存档格式、网络包、biome、渲染辅助 | 否¹ |
+| `./gradlew integrationTest` | 启动**真实服务端**（无窗口）：生成区块 → 存档到 `region/*.mca` → 重开并回读，断言方块/biome/区块格式/`level.dat` 版本标记 | 否 |
+
+¹ `WideBlockEventTest` 会开一个 1×1 窗口；没有视频设备时它 `Assume` 跳过（CI 走这条路）。
+
+两者都用 JUnit XML 上报，`integrationTest` 在 CI 里是独立 job（`.github/workflows/BuildTest.yml`），
+失败不影响 `build` 的其它产物，日志里直接指向哪一环断了。
+
 未打补丁的基线与打完补丁的树并排放，都是 MCP 名、都是生成物（gitignore）、都由 `:mcpbase:clean` 删除：
 
 | 路径 | 内容 |
