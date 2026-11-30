@@ -239,9 +239,16 @@ public final class ShimRegistry {
             if (listed != null) {
                 return listed;
             }
-            // The blanket rule: a call on a GL class that the catalogue does not know about goes to the facade too,
-            // where the worst case is a NoSuchMethodError naming it instead of a segfault with no Java frame.
-            if (blanketTarget == null) {
+            // The blanket rule: a GL *entry point* the catalogue does not know about goes to the facade too, where
+            // the worst case is a NoSuchMethodError naming it instead of a segfault with no Java frame.
+            //
+            // It is deliberately not applied to every member of a GL class. A constructor is the reason: LWJGL's GL
+            // classes also carry the data types the game constructs - `new DisplayMode(w, h)` leaves a DisplayMode on
+            // the stack, so retargeting its <init> to a class that is not that type is a VerifyError before any code
+            // runs. Measured: the first version of this rule rewrote DisplayMode.<init> in Minecraft.<clinit> and the
+            // game refused to launch. Every GL 1.0-4.6 entry point is named `gl…`; nothing else on those classes is
+            // one, and the audit checks the difference.
+            if (blanketTarget == null || !isEntryPointName(name)) {
                 return null;
             }
             for (int i = 0; i < blanketOwnerPrefixes.size(); i++) {
@@ -258,6 +265,19 @@ public final class ShimRegistry {
          * <p>For the constant-pool gate, which walks every member reference in a class: resolving a
          * {@code NameAndType} is only worth doing for an owner this selection (or the table) can act on.</p>
          */
+        /**
+         * Whether a member name on a GL class is an entry point the blanket rule covers.
+         *
+         * <p>{@code gl} and then an upper-case letter, which every GL function follows and which leaves out
+         * constructors, {@code <clinit>} and the static helper fields' accessors. The Java methods LWJGL adds beside
+         * them ({@code glGetString}, {@code nglGenBuffers}, overloads) all match too - that is the point: a call to one
+         * of those that the facade lacks must fail as a missing method, not reach the native.</p>
+         */
+        private static boolean isEntryPointName(String name) {
+            return name.length() > 2 && name.charAt(0) == 'g' && name.charAt(1) == 'l'
+                    && Character.isUpperCase(name.charAt(2));
+        }
+
         public boolean retargetsOwner(String owner) {
             if (fromOwners.contains(owner)) {
                 return true;

@@ -72,6 +72,7 @@ def parse(data):
 rules = rule_entries()
 print(f"rules: {len(rules)} entries\n")
 holes = collections.defaultdict(lambda: {"count": 0, "mods": set(), "classes": set()})
+nonentry = set()
 covered = 0
 for jar in sorted(MODS.glob("*.jar")):
     with zipfile.ZipFile(jar) as z:
@@ -82,7 +83,14 @@ for jar in sorted(MODS.glob("*.jar")):
             if not refs: continue
             for owner, name, desc in refs:
                 if not owner.startswith("org/lwjgl/opengl/"): continue
-                if not name.startswith("gl"): continue
+                if name in ("<init>", "<clinit>"):
+                    # Not an entry point, and not retargetable: `new DisplayMode(w, h)` leaves a DisplayMode on the
+                    # stack. Reported separately below so the exclusion stays a decision rather than an oversight.
+                    nonentry.add((owner, name, desc, jar.name.split("-")[0]))
+                    continue
+                if not (len(name) > 2 and name[0] == 'g' and name[1] == 'l' and name[2].isupper()):
+                    nonentry.add((owner, name, desc, jar.name.split("-")[0]))
+                    continue
                 if (owner, name, desc) in rules:
                     covered += 1
                     continue
@@ -91,7 +99,11 @@ for jar in sorted(MODS.glob("*.jar")):
                 h["mods"].add(jar.name.split("-")[0])
                 h["classes"].add(nm.split("/")[-1])
 print(f"call sites covered by a rule: {covered}")
-print(f"distinct uncovered (owner, name, desc): {len(holes)}\n")
+print(f"distinct uncovered (owner, name, desc): {len(holes)}")
+print(f"non-entry-point members on GL classes (not retargeted by design): {len(nonentry)}")
+for owner, name, desc, mod in sorted(nonentry):
+    print(f'   {owner.split("/")[-1]:22s} {name}{desc}  ({mod})')
+print()
 for (owner, name, desc), h in sorted(holes.items(), key=lambda kv: -kv[1]["count"]):
     print(f'{h["count"]:3d}x {owner.split("/")[-1]:14s} {name}{desc}')
     print(f'      mods: {", ".join(sorted(h["mods"]))}')

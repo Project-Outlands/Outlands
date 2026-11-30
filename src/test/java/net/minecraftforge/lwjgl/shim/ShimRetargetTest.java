@@ -192,6 +192,21 @@ class ShimRetargetTest {
     }
 
     @Test
+    void aConstructorIsNeverBlanketRetargeted() {
+        // `new DisplayMode(w, h)` leaves a DisplayMode on the stack. The first version of the blanket rule rewrote
+        // its <init> to the facade and Minecraft.<clinit> failed verification before the game could launch:
+        // "Type 'org/lwjgl/opengl/DisplayMode' is not assignable to 'ShimGl'". Nothing on a GL class but a `gl…`
+        // entry point is retargetable, and the audit lists what that leaves out.
+        ShimRegistry.Selection selection = blanketSelection();
+
+        assertNull(selection.retarget("org/lwjgl/opengl/DisplayMode", "<init>", "(II)V"));
+        assertNull(selection.retarget("org/lwjgl/opengl/Display", "getTitle", "()Ljava/lang/String;"));
+        assertNull(selection.retarget("org/lwjgl/opengl/KHRDebugCallback", "<init>", "()V"));
+        // The entry points on the same classes are covered, listed or not.
+        assertEquals(FACADE, selection.retarget("org/lwjgl/opengl/GL30", "glBlitFramebuffer", "(IIIIIIIIII)V"));
+    }
+
+    @Test
     void listingAnEntryStillWinsOverTheBlanket() {
         ShimRegistry.Selection selection = blanketSelection();
         assertEquals(FACADE, selection.retarget(GL11, "glEnable", "(I)V"));
