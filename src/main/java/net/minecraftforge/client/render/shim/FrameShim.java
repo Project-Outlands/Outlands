@@ -753,8 +753,7 @@ public final class FrameShim implements ShimGl.Impl {
             ShimGl.REAL_GL.glUniform2f(location, v0, v1);
             return;
         }
-        FrameStates.reportSkippedOnce("glUniform2f",
-                "the two-component float uniform has no facade entry yet; the one, three and four component forms do");
+        GlShaders.uniform2f(location, v0, v1);
     }
 
     @Override
@@ -763,8 +762,7 @@ public final class FrameShim implements ShimGl.Impl {
             ShimGl.REAL_GL.glUniform4f(location, v0, v1, v2, v3);
             return;
         }
-        FrameStates.reportSkippedOnce("glUniform4f",
-                "the four-component float uniform has no facade entry yet; the one and three component forms do");
+        GlShaders.uniform4f(location, v0, v1, v2, v3);
     }
 
     @Override
