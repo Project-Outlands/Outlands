@@ -1916,6 +1916,163 @@ public final class FrameShim implements ShimGl.Impl {
         buffers.data(target, data);
     }
     @Override
+    public int glGenVertexArrays() {
+        FrameStates.reportSkippedOnce("glGenVertexArrays",
+                "the shim's contract is GL 2.1 plus ARB_framebuffer_object, and the capability table says so, so a"
+                        + " mod that checks before using vertex array objects never asks; a caller that does not check"
+                        + " gets 0 - no array - and its draws are not submitted");
+        return 0;
+    }
+
+    @Override
+    public void glBindVertexArray(int array) {
+        // No array to bind: nothing was allocated, and reporting again here would repeat what the allocation said.
+    }
+
+    @Override
+    public void glDeleteVertexArrays(int array) {
+    }
+
+    @Override
+    public void glEnableVertexAttribArray(int index) {
+        FrameStates.reportSkippedOnce("glEnableVertexAttribArray",
+                "buffer-relative vertex attributes are GL 3.0; the shim draws from client arrays, so there is no"
+                        + " attribute array to enable and the draw that follows uses the arrays it was given");
+    }
+
+    @Override
+    public void glDisableVertexAttribArray(int index) {
+    }
+
+    @Override
+    public void glVertexAttribPointer(int index, int size, int type, boolean normalized, int stride, long pointer) {
+        FrameStates.reportSkippedOnce("glVertexAttribPointer",
+                "a buffer-relative attribute pointer has no client-array equivalent; the geometry it describes is not"
+                        + " submitted, and this is the call that should be replaced first if a mod needs it");
+    }
+
+    @Override
+    public void glVertexAttribDivisor(int index, int divisor) {
+        FrameStates.reportSkippedOnce("glVertexAttribDivisor",
+                "instanced attribute divisors are GL 3.3 and the shim has no instanced path; a draw that relies on"
+                        + " one is submitted as a single instance");
+    }
+
+    @Override
+    public void glDrawArraysInstanced(int mode, int first, int count, int instanceCount) {
+        FrameStates.reportSkippedOnce("glDrawArraysInstanced",
+                "there is no instanced draw path; the call is not submitted rather than submitted wrong");
+    }
+
+    @Override
+    public void glDrawElementsBaseVertex(int mode, int count, int type, long indices, int baseVertex) {
+        FrameStates.reportSkippedOnce("glDrawElementsBaseVertex",
+                "the shim's draws take their vertices from the index-less client arrays vanilla uses, so a"
+                        + " base-vertex offset has nothing to apply to");
+    }
+
+    @Override
+    public void glBindAttribLocation(int program, int index, CharSequence name) {
+        // The program's attribute locations are assigned by the pipeline builder from the stream's layout, so a
+        // caller's preference cannot be honoured and does not need to be: the shim's shaders do not read it.
+    }
+
+    @Override
+    public int glGetAttribLocation(int program, CharSequence name) {
+        return -1;
+    }
+
+    @Override
+    public void glVertexAttribDivisorARB(int index, int divisor) {
+        glVertexAttribDivisor(index, divisor);
+    }
+
+    @Override
+    public void glDrawArraysInstancedARB(int mode, int first, int count, int instanceCount) {
+        glDrawArraysInstanced(mode, first, count, instanceCount);
+    }
+
+    @Override
+    public int glGetAttribLocationARB(int program, CharSequence name) {
+        return glGetAttribLocation(program, name);
+    }
+
+    @Override
+    public void glEnableVertexAttribArrayARB(int index) {
+        glEnableVertexAttribArray(index);
+    }
+
+    @Override
+    public void glDisableVertexAttribArrayARB(int index) {
+        glDisableVertexAttribArray(index);
+    }
+
+    @Override
+    public void glVertexAttribPointerARB(int index, int size, int type, boolean normalized, int stride, long pointer) {
+        glVertexAttribPointer(index, size, type, normalized, stride, pointer);
+    }
+
+    @Override
+    public void glBindAttribLocationARB(int program, int index, CharSequence name) {
+        glBindAttribLocation(program, index, name);
+    }
+
+    @Override
+    public void glDetachObjectARB(int containerObject, int object) {
+        // The stages were compiled into one pipeline at link time, so there is no attachment left to drop.
+    }
+
+    @Override
+    public void glDebugMessageControl(int source, int type, int severity, java.nio.IntBuffer ids, boolean enabled) {
+        FrameStates.reportSkippedOnce("glDebugMessageControl",
+                "there is no debug callback on this backend; the driver messages come through the Vulkan debug"
+                        + " messenger instead, and the validation layer is the switch that turns them on");
+    }
+
+    @Override
+    public void glDebugMessageCallback(org.lwjgl.opengl.KHRDebugCallback callback) {
+        FrameStates.reportSkippedOnce("glDebugMessageCallback",
+                "there is no GL debug callback on this backend; see glDebugMessageControl");
+    }
+
+    @Override
+    public int glGenBuffersARB() {
+        return glGenBuffers();
+    }
+
+    @Override
+    public void glDeleteBuffersARB(int buffer) {
+        glDeleteBuffers(buffer);
+    }
+
+    @Override
+    public void glBufferData(int target, java.nio.FloatBuffer data, int usage) {
+        java.nio.ByteBuffer bytes = org.lwjgl.system.MemoryUtil.memByteBuffer(
+                org.lwjgl.system.MemoryUtil.memAddress(data), data.remaining() * Float.BYTES);
+        glBufferData(target, bytes, usage);
+    }
+
+    @Override
+    public void glBufferData(int target, java.nio.ShortBuffer data, int usage) {
+        java.nio.ByteBuffer bytes = org.lwjgl.system.MemoryUtil.memByteBuffer(
+                org.lwjgl.system.MemoryUtil.memAddress(data), data.remaining() * Short.BYTES);
+        glBufferData(target, bytes, usage);
+    }
+
+    @Override
+    public void glBufferData(int target, long size, int usage) {
+        FrameStates.reportSkippedOnce("glBufferData(size)",
+                "the shim's buffer objects are filled by uploads, not by pre-allocating a store; a caller that"
+                        + " only allocates gets no buffer contents and its later draws submit whatever was uploaded");
+    }
+
+    @Override
+    public void glBlitFramebufferEXT(int srcX0, int srcY0, int srcX1, int srcY1, int dstX0, int dstY0, int dstX1,
+                                     int dstY1, int mask, int filter) {
+        glBlitFramebuffer(srcX0, srcY0, srcX1, srcY1, dstX0, dstY0, dstX1, dstY1, mask, filter);
+    }
+
+    @Override
     public int glGenLists(int range) {
         DisplayListBackend lists = lists();
         if (lists == null) {

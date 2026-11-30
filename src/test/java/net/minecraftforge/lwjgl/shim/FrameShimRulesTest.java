@@ -42,7 +42,7 @@ class FrameShimRulesTest {
     void entriesAreTheMeasuredSurface() {
         List<RetargetEntry> entries = FrameShimRules.INSTANCE.entries();
 
-        assertEquals(187, entries.size(), "the measured surface: the pack, Immersive Engineering's queries and"
+        assertEquals(216, entries.size(), "the measured surface: the pack, Immersive Engineering's queries and"
                 + " raster/stencil entries, one boolean query, the ARB shader block, the state setters the whole"
                 + " instance was scanned for, the display-list calls, the client arrays with their buffers, the"
                 + " attribute stack, stencil clear, readback family and the blend colour, the read-back family's"
@@ -54,10 +54,20 @@ class FrameShimRulesTest {
                 + " glGenLists and glDeleteLists: OpenBlocks allocates its own list names, and its guide's model bake"
                 + " ran one at startup inside a window with no GL context - a SIGSEGV in the GL11 native, not a"
                 + " reported gap. The gL entry audit in tools/gl-entry-audit.py is what should have caught it: it"
-                + " lists every GL reference in the pack's jars that the rule set does not cover");
+                + " lists every GL reference in the pack's jars that the rule set does not cover, and the 26 entries"
+                + " that audit then found: GL 3.x vertex input, instancing, base-vertex draws, attribute locations,"
+                + " the ARB spellings of the same, the EXT blit and the debug callback, all of which OpenBlocks and"
+                + " ThaumcraftFix reference - plus the three ARB vertex-shader spellings the audit found last"
+                + " (glDisableVertexAttribArrayARB, glVertexAttribPointerARB, glBindAttribLocationARB)");
         Set<String> owners = Set.of(FrameShimRules.GL11, FrameShimRules.ARB_SHADER_OBJECTS,
                 FrameShimRules.ARB_BUFFER_OBJECT, FrameShimRules.GL13, FrameShimRules.GL14,
-                FrameShimRules.GL15, FrameShimRules.GL20, FrameShimRules.GL30);
+                FrameShimRules.GL15, FrameShimRules.GL20, FrameShimRules.GL30,
+                // The owners the entry audit found uncovered: vertex arrays, instancing, base-vertex draws,
+                // attribute locations, the debug callback and the EXT blit.
+                FrameShimRules.GL31, FrameShimRules.GL32, FrameShimRules.GL33,
+                FrameShimRules.ARB_VERTEX_ARRAY_OBJECT, FrameShimRules.ARB_VERTEX_SHADER,
+                FrameShimRules.ARB_INSTANCED_ARRAYS, FrameShimRules.ARB_DRAW_INSTANCED,
+                FrameShimRules.EXT_FRAMEBUFFER_BLIT, FrameShimRules.KHR_DEBUG);
         for (RetargetEntry entry : entries) {
             assertTrue(owners.contains(entry.fromOwner()), entry.name() + " from " + entry.fromOwner());
             assertEquals(FrameShimRules.FACADE, entry.toOwner(), entry.name());

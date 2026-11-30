@@ -23,6 +23,9 @@ HELPERS = {
     "gl15": "org/lwjgl/opengl/GL15",
     "gl20": "org/lwjgl/opengl/GL20",
     "gl30": "org/lwjgl/opengl/GL30",
+    "gl31": "org/lwjgl/opengl/GL31",
+    "gl32": "org/lwjgl/opengl/GL32",
+    "gl33": "org/lwjgl/opengl/GL33",
 }
 
 def rule_entries():
@@ -31,7 +34,7 @@ def rule_entries():
     for helper, owner in HELPERS.items():
         for m in re.finditer(helper + r'\(\s*"([^"]+)"\s*,\s*"([^"]+)"', text):
             out.add((owner, m.group(1), m.group(2)))
-    for m in re.finditer(r'new RetargetEntry\(\s*(GL\d+|ARB\w*|EXT\w*)\s*,\s*"([^"]+)"\s*,\s*"([^"]+)"', text):
+    for m in re.finditer(r'new RetargetEntry\(\s*([A-Z][A-Z0-9_]*)\s*,\s*"([^"]+)"\s*,\s*"([^"]+)"', text):
         const = m.group(1)
         cm = re.search(r'String ' + const + r' = "([^"]+)"', text)
         if cm:

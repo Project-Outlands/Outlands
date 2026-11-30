@@ -54,6 +54,18 @@ public final class FrameShimRules implements ShimRewriteRules {
      */
     public static final String ARB_SHADER_OBJECTS = "org/lwjgl/opengl/ARBShaderObjects";
 
+    // The rest of the owners the pack reaches. Each of these was found by tools/gl-entry-audit.py rather than by a
+    // crash, which is the point of having it: every owner class is a separate way for a call to reach real GL.
+    public static final String GL31 = "org/lwjgl/opengl/GL31";
+    public static final String GL32 = "org/lwjgl/opengl/GL32";
+    public static final String GL33 = "org/lwjgl/opengl/GL33";
+    public static final String ARB_VERTEX_ARRAY_OBJECT = "org/lwjgl/opengl/ARBVertexArrayObject";
+    public static final String ARB_VERTEX_SHADER = "org/lwjgl/opengl/ARBVertexShader";
+    public static final String ARB_INSTANCED_ARRAYS = "org/lwjgl/opengl/ARBInstancedArrays";
+    public static final String ARB_DRAW_INSTANCED = "org/lwjgl/opengl/ARBDrawInstanced";
+    public static final String EXT_FRAMEBUFFER_BLIT = "org/lwjgl/opengl/EXTFramebufferBlit";
+    public static final String KHR_DEBUG = "org/lwjgl/opengl/KHRDebug";
+
     /**
      * The buffer-object extension's class, which LWJGL 3 no longer ships.
      *
@@ -230,6 +242,41 @@ public final class FrameShimRules implements ShimRewriteRules {
             entry("glNewList", "(II)V"),
             entry("glEndList", "()V"),
             entry("glCallList", "(I)V"),
+
+            // Vertex input, instancing and base-vertex draws: GL 3.x. Nothing in the pack reaches these today -
+            // OpenBlocks' ArraysHelper picks its implementation from the capability table, and the shim advertises
+            // GL 2.1 - but a call site that is not retargeted goes to real GL and takes the process down, and these
+            // are the families the audit found uncovered. Measured: OpenBlocks (vertex arrays, instancing, attribute
+            // locations, debug callbacks) and ThaumcraftFix (base-vertex draw, buffer data overloads).
+            gl20("glEnableVertexAttribArray", "(I)V"),
+            gl20("glDisableVertexAttribArray", "(I)V"),
+            gl20("glVertexAttribPointer", "(IIIZIJ)V"),
+            gl33("glVertexAttribDivisor", "(II)V"),
+            gl31("glDrawArraysInstanced", "(IIII)V"),
+            gl32("glDrawElementsBaseVertex", "(IIIJI)V"),
+            gl20("glBindAttribLocation", "(IILjava/lang/CharSequence;)V"),
+            gl20("glGetAttribLocation", "(ILjava/lang/CharSequence;)I"),
+            gl15("glBufferData", "(ILjava/nio/FloatBuffer;I)V"),
+            gl15("glBufferData", "(ILjava/nio/ShortBuffer;I)V"),
+            gl15("glBufferData", "(IJI)V"),
+            gl30("glGenVertexArrays", "()I"),
+            gl30("glBindVertexArray", "(I)V"),
+            gl30("glDeleteVertexArrays", "(I)V"),
+            new RetargetEntry(ARB_VERTEX_ARRAY_OBJECT, "glGenVertexArrays", "()I", FACADE),
+            new RetargetEntry(ARB_VERTEX_ARRAY_OBJECT, "glBindVertexArray", "(I)V", FACADE),
+            new RetargetEntry(ARB_VERTEX_SHADER, "glGetAttribLocationARB", "(ILjava/lang/CharSequence;)I", FACADE),
+            new RetargetEntry(ARB_VERTEX_SHADER, "glDisableVertexAttribArrayARB", "(I)V", FACADE),
+            new RetargetEntry(ARB_VERTEX_SHADER, "glVertexAttribPointerARB", "(IIIZIJ)V", FACADE),
+            new RetargetEntry(ARB_VERTEX_SHADER, "glBindAttribLocationARB", "(IILjava/lang/CharSequence;)V", FACADE),
+            new RetargetEntry(ARB_VERTEX_SHADER, "glEnableVertexAttribArrayARB", "(I)V", FACADE),
+            new RetargetEntry(ARB_INSTANCED_ARRAYS, "glVertexAttribDivisorARB", "(II)V", FACADE),
+            new RetargetEntry(ARB_DRAW_INSTANCED, "glDrawArraysInstancedARB", "(IIII)V", FACADE),
+            new RetargetEntry(ARB_SHADER_OBJECTS, "glDetachObjectARB", "(II)V", FACADE),
+            new RetargetEntry(ARB_BUFFER_OBJECT, "glGenBuffersARB", "()I", FACADE),
+            new RetargetEntry(ARB_BUFFER_OBJECT, "glDeleteBuffersARB", "(I)V", FACADE),
+            new RetargetEntry(EXT_FRAMEBUFFER_BLIT, "glBlitFramebufferEXT", "(IIIIIIIIII)V", FACADE),
+            new RetargetEntry(KHR_DEBUG, "glDebugMessageControl", "(IIILjava/nio/IntBuffer;Z)V", FACADE),
+            new RetargetEntry(KHR_DEBUG, "glDebugMessageCallback", "(Lorg/lwjgl/opengl/KHRDebugCallback;)V", FACADE),
             // Fixed-function dash patterns. No pipeline equivalent, but reaching real GL from a window that has no
             // GL context is worse than reporting once, so the entry exists to catch the call.
             entry("glLineStipple", "(IS)V"),
@@ -383,6 +430,9 @@ public final class FrameShimRules implements ShimRewriteRules {
      * forgets a guard, which is worth more than the saved bytes.</p>
      */
     private static final Set<String> EXEMPT = Set.of(
+            // The loader's own LWJGL surface. These classes are the GL context machinery and the reimplemented
+            // Display; blanket-retargeting them would send their own GL calls back into the facade.
+            "org/lwjgl/",
             "net/minecraftforge/client/render/shim/",
             "net/minecraftforge/client/render/shader/",
             "net/minecraftforge/client/render/GlAnswers",
@@ -416,6 +466,18 @@ public final class FrameShimRules implements ShimRewriteRules {
         return new RetargetEntry(GL14, name, desc, FACADE);
     }
 
+    private static RetargetEntry gl31(String name, String desc) {
+        return new RetargetEntry(GL31, name, desc, FACADE);
+    }
+
+    private static RetargetEntry gl32(String name, String desc) {
+        return new RetargetEntry(GL32, name, desc, FACADE);
+    }
+
+    private static RetargetEntry gl33(String name, String desc) {
+        return new RetargetEntry(GL33, name, desc, FACADE);
+    }
+
     private static RetargetEntry gl30(String name, String desc) {
         return new RetargetEntry(GL30, name, desc, FACADE);
     }
@@ -445,6 +507,23 @@ public final class FrameShimRules implements ShimRewriteRules {
     @Override
     public List<RetargetEntry> entries() {
         return ENTRIES;
+    }
+
+    /**
+     * Every reference to a GL class, listed or not.
+     *
+     * <p>Measured against the pack: 1652 references across 216 entry points, and the audit that produced that number
+     * is a script, not a guarantee - a mod that ships later calls something nobody measured. The prefix turns that
+     * into a named {@code NoSuchMethodError} instead of a SIGSEGV in {@code liblwjgl_opengl}.</p>
+     */
+    @Override
+    public java.util.List<String> blanketOwnerPrefixes() {
+        return java.util.List.of("org/lwjgl/opengl/");
+    }
+
+    @Override
+    public String facadeOwner() {
+        return FACADE;
     }
 
     @Override

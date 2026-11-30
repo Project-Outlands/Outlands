@@ -483,6 +483,107 @@ public final class ShimGl {
         default void glBlitFramebuffer(int srcX0, int srcY0, int srcX1, int srcY1, int dstX0, int dstY0,
                                        int dstX1, int dstY1, int mask, int filter) {}
 
+        // ---- GL 3.x vertex input, instancing and base-vertex draws -------------------------------------------
+        //
+        // The shim's contract is GL 2.1 plus ARB_framebuffer_object, and the capability table says exactly that, so a
+        // mod that checks before using these never reaches them - OpenBlocks' ArraysHelper picks its implementation
+        // from those capabilities. They exist anyway, for the case where a call site is not retargeted: the call then
+        // reaches LWJGL's real natives, and inside a Vulkan window that is a SIGSEGV rather than a gap. A log line is
+        // strictly better than a crash, and for the ones that cannot be honoured it is also the honest answer.
+
+        /** {@code glGenVertexArrays}: no equivalent, so nothing is allocated and the caller is told once. */
+        default int glGenVertexArrays() { return 0; }
+
+        /** {@code glBindVertexArray}: the shim's draws read client arrays, so there is no array object to bind. */
+        default void glBindVertexArray(int array) {}
+
+        /** {@code glDeleteVertexArrays}. */
+        default void glDeleteVertexArrays(int array) {}
+
+        /** {@code glEnableVertexAttribArray}. */
+        default void glEnableVertexAttribArray(int index) {}
+
+        /** {@code glDisableVertexAttribArray}. */
+        default void glDisableVertexAttribArray(int index) {}
+
+        /** {@code glVertexAttribPointer}: a buffer-relative attribute pointer. */
+        default void glVertexAttribPointer(int index, int size, int type, boolean normalized, int stride,
+                                           long pointer) {}
+
+        /** {@code glVertexAttribDivisor}. */
+        default void glVertexAttribDivisor(int index, int divisor) {}
+
+        /** {@code glDrawArraysInstanced}. */
+        default void glDrawArraysInstanced(int mode, int first, int count, int instanceCount) {}
+
+        /** {@code glDrawElementsBaseVertex}. */
+        default void glDrawElementsBaseVertex(int mode, int count, int type, long indices, int baseVertex) {}
+
+        /** {@code glBindAttribLocation}. */
+        default void glBindAttribLocation(int program, int index, CharSequence name) {}
+
+        /** {@code glGetAttribLocation}: {@code -1} means "not an attribute", which is what a caller checks. */
+        default int glGetAttribLocation(int program, CharSequence name) { return -1; }
+
+        /** {@code glVertexAttribDivisorARB}. */
+        default void glVertexAttribDivisorARB(int index, int divisor) {}
+
+        /** {@code glDrawArraysInstancedARB}. */
+        default void glDrawArraysInstancedARB(int mode, int first, int count, int instanceCount) {}
+
+        /** {@code glGetAttribLocationARB}. */
+        default int glGetAttribLocationARB(int program, CharSequence name) { return -1; }
+
+        /** {@code glEnableVertexAttribArrayARB}. */
+        default void glEnableVertexAttribArrayARB(int index) {}
+
+        /** {@code glDisableVertexAttribArrayARB}. */
+        default void glDisableVertexAttribArrayARB(int index) {}
+
+        /** {@code glVertexAttribPointerARB}. */
+        default void glVertexAttribPointerARB(int index, int size, int type, boolean normalized, int stride,
+                                              long pointer) {}
+
+        /** {@code glBindAttribLocationARB}. */
+        default void glBindAttribLocationARB(int program, int index, CharSequence name) {}
+
+        /**
+         * {@code glDetachObjectARB}: drops a shader object from a program.
+         *
+         * <p>Nothing to do here: the shim compiles a program's stages into one pipeline when the program is linked,
+         * so there is no attachment left to remove. Detaching after linking is legal in GL and has no effect on the
+         * linked program, which is what makes the no-op correct rather than lazy.</p>
+         */
+        default void glDetachObjectARB(int containerObject, int object) {}
+
+        /** {@code glDebugMessageControl}: the caller is configuring a debug callback that this backend does not have. */
+        default void glDebugMessageControl(int source, int type, int severity, java.nio.IntBuffer ids,
+                                           boolean enabled) {}
+
+        /** {@code glDebugMessageCallback}: see {@link #glDebugMessageControl}. */
+        default void glDebugMessageCallback(org.lwjgl.opengl.KHRDebugCallback callback) {}
+
+        /** {@code glGenBuffersARB}: the ARB spelling of {@link #glGenBuffers()}, same object table. */
+        default int glGenBuffersARB() { return glGenBuffers(); }
+
+        /** {@code glDeleteBuffersARB}. */
+        default void glDeleteBuffersARB(int buffer) { glDeleteBuffers(buffer); }
+
+        /** {@code glBufferData} from a {@code FloatBuffer}: the same upload as the byte form, four bytes a float. */
+        default void glBufferData(int target, java.nio.FloatBuffer data, int usage) {}
+
+        /** {@code glBufferData} from a {@code ShortBuffer}. */
+        default void glBufferData(int target, java.nio.ShortBuffer data, int usage) {}
+
+        /** {@code glBufferData} with a size and no data: an allocation, or a reallocation to a larger store. */
+        default void glBufferData(int target, long size, int usage) {}
+
+        /** {@code glBlitFramebufferEXT}: the same blit as {@link #glBlitFramebuffer}, under the extension's name. */
+        default void glBlitFramebufferEXT(int srcX0, int srcY0, int srcX1, int srcY1, int dstX0, int dstY0,
+                                          int dstX1, int dstY1, int mask, int filter) {
+            glBlitFramebuffer(srcX0, srcY0, srcX1, srcY1, dstX0, dstY0, dstX1, dstY1, mask, filter);
+        }
+
         /** {@code glGetTexLevelParameteri}: {@code GL_TEXTURE_WIDTH}, {@code GL_TEXTURE_HEIGHT} and friends. */
         default int glGetTexLevelParameteri(int target, int level, int parameterName) { return 0; }
 
@@ -1397,6 +1498,150 @@ public final class ShimGl {
         public void glBufferDataARB(int target, java.nio.ByteBuffer data, int usage) {
             GL15.glBufferData(target, data, usage);
         }
+
+        @Override
+        public int glGenVertexArrays() {
+            return org.lwjgl.opengl.GL30.glGenVertexArrays();
+        }
+
+        @Override
+        public void glBindVertexArray(int array) {
+            org.lwjgl.opengl.GL30.glBindVertexArray(array);
+        }
+
+        @Override
+        public void glDeleteVertexArrays(int array) {
+            org.lwjgl.opengl.GL30.glDeleteVertexArrays(array);
+        }
+
+        @Override
+        public void glEnableVertexAttribArray(int index) {
+            org.lwjgl.opengl.GL20.glEnableVertexAttribArray(index);
+        }
+
+        @Override
+        public void glDisableVertexAttribArray(int index) {
+            org.lwjgl.opengl.GL20.glDisableVertexAttribArray(index);
+        }
+
+        @Override
+        public void glVertexAttribPointer(int index, int size, int type, boolean normalized, int stride, long pointer) {
+            org.lwjgl.opengl.GL20.glVertexAttribPointer(index, size, type, normalized, stride, pointer);
+        }
+
+        @Override
+        public void glVertexAttribDivisor(int index, int divisor) {
+            org.lwjgl.opengl.GL33.glVertexAttribDivisor(index, divisor);
+        }
+
+        @Override
+        public void glDrawArraysInstanced(int mode, int first, int count, int instanceCount) {
+            org.lwjgl.opengl.GL31.glDrawArraysInstanced(mode, first, count, instanceCount);
+        }
+
+        @Override
+        public void glDrawElementsBaseVertex(int mode, int count, int type, long indices, int baseVertex) {
+            org.lwjgl.opengl.GL32.glDrawElementsBaseVertex(mode, count, type, indices, baseVertex);
+        }
+
+        @Override
+        public void glBindAttribLocation(int program, int index, CharSequence name) {
+            org.lwjgl.opengl.GL20.glBindAttribLocation(program, index, name);
+        }
+
+        @Override
+        public int glGetAttribLocation(int program, CharSequence name) {
+            return org.lwjgl.opengl.GL20.glGetAttribLocation(program, name);
+        }
+
+        @Override
+        public void glVertexAttribDivisorARB(int index, int divisor) {
+            org.lwjgl.opengl.ARBInstancedArrays.glVertexAttribDivisorARB(index, divisor);
+        }
+
+        @Override
+        public void glDrawArraysInstancedARB(int mode, int first, int count, int instanceCount) {
+            org.lwjgl.opengl.ARBDrawInstanced.glDrawArraysInstancedARB(mode, first, count, instanceCount);
+        }
+
+        @Override
+        public int glGetAttribLocationARB(int program, CharSequence name) {
+            return org.lwjgl.opengl.ARBVertexShader.glGetAttribLocationARB(program, name);
+        }
+
+        @Override
+        public void glEnableVertexAttribArrayARB(int index) {
+            org.lwjgl.opengl.ARBVertexShader.glEnableVertexAttribArrayARB(index);
+        }
+
+        @Override
+        public void glDisableVertexAttribArrayARB(int index) {
+            // ARBVertexShader's disable is the same entry as GL20's; LWJGL 2 spelled it on the extension class only.
+            org.lwjgl.opengl.GL20.glDisableVertexAttribArray(index);
+        }
+
+        @Override
+        public void glVertexAttribPointerARB(int index, int size, int type, boolean normalized, int stride,
+                                             long pointer) {
+            org.lwjgl.opengl.GL20.glVertexAttribPointer(index, size, type, normalized, stride, pointer);
+        }
+
+        @Override
+        public void glBindAttribLocationARB(int program, int index, CharSequence name) {
+            org.lwjgl.opengl.GL20.glBindAttribLocation(program, index, name);
+        }
+
+        @Override
+        public void glDetachObjectARB(int containerObject, int object) {
+            org.lwjgl.opengl.ARBShaderObjects.glDetachObjectARB(containerObject, object);
+        }
+
+        @Override
+        public void glDebugMessageControl(int source, int type, int severity, java.nio.IntBuffer ids,
+                                          boolean enabled) {
+            org.lwjgl.opengl.KHRDebug.glDebugMessageControl(source, type, severity, ids, enabled);
+        }
+
+        @Override
+        public void glDebugMessageCallback(org.lwjgl.opengl.KHRDebugCallback callback) {
+            // Not forwarded, and not a mistake: the call site's descriptor is the one-argument form the mod was
+            // compiled against, and LWJGL 3.4's KHRDebug takes (GLDebugMessageCallbackI, long). A debug callback is
+            // diagnostics rather than behaviour, so the GL path loses the callback and keeps working, which is the
+            // only trade available here without shipping a descriptor that would not link.
+        }
+
+        @Override
+        public int glGenBuffersARB() {
+            return org.lwjgl.opengl.ARBBufferObject.glGenBuffersARB();
+        }
+
+        @Override
+        public void glDeleteBuffersARB(int buffer) {
+            org.lwjgl.opengl.ARBBufferObject.glDeleteBuffersARB(buffer);
+        }
+
+        @Override
+        public void glBufferData(int target, java.nio.FloatBuffer data, int usage) {
+            org.lwjgl.opengl.GL15.glBufferData(target, data, usage);
+        }
+
+        @Override
+        public void glBufferData(int target, java.nio.ShortBuffer data, int usage) {
+            org.lwjgl.opengl.GL15.glBufferData(target, data, usage);
+        }
+
+        @Override
+        public void glBufferData(int target, long size, int usage) {
+            org.lwjgl.opengl.GL15.glBufferData(target, size, usage);
+        }
+
+        @Override
+        public void glBlitFramebufferEXT(int srcX0, int srcY0, int srcX1, int srcY1, int dstX0, int dstY0,
+                                         int dstX1, int dstY1, int mask, int filter) {
+            org.lwjgl.opengl.EXTFramebufferBlit.glBlitFramebufferEXT(srcX0, srcY0, srcX1, srcY1, dstX0, dstY0,
+                    dstX1, dstY1, mask, filter);
+        }
+
         @Override
         public int glGenLists(int range) {
             return GL11.glGenLists(range);
@@ -2196,6 +2441,118 @@ public final class ShimGl {
     public static void glBufferDataARB(int target, java.nio.ByteBuffer data, int usage) {
         impl.glBufferDataARB(target, data, usage);
     }
+    public static int glGenVertexArrays() {
+        return impl.glGenVertexArrays();
+    }
+
+    public static void glBindVertexArray(int array) {
+        impl.glBindVertexArray(array);
+    }
+
+    public static void glDeleteVertexArrays(int array) {
+        impl.glDeleteVertexArrays(array);
+    }
+
+    public static void glEnableVertexAttribArray(int index) {
+        impl.glEnableVertexAttribArray(index);
+    }
+
+    public static void glDisableVertexAttribArray(int index) {
+        impl.glDisableVertexAttribArray(index);
+    }
+
+    public static void glVertexAttribPointer(int index, int size, int type, boolean normalized, int stride,
+                                             long pointer) {
+        impl.glVertexAttribPointer(index, size, type, normalized, stride, pointer);
+    }
+
+    public static void glVertexAttribDivisor(int index, int divisor) {
+        impl.glVertexAttribDivisor(index, divisor);
+    }
+
+    public static void glDrawArraysInstanced(int mode, int first, int count, int instanceCount) {
+        impl.glDrawArraysInstanced(mode, first, count, instanceCount);
+    }
+
+    public static void glDrawElementsBaseVertex(int mode, int count, int type, long indices, int baseVertex) {
+        impl.glDrawElementsBaseVertex(mode, count, type, indices, baseVertex);
+    }
+
+    public static void glBindAttribLocation(int program, int index, CharSequence name) {
+        impl.glBindAttribLocation(program, index, name);
+    }
+
+    public static int glGetAttribLocation(int program, CharSequence name) {
+        return impl.glGetAttribLocation(program, name);
+    }
+
+    public static void glVertexAttribDivisorARB(int index, int divisor) {
+        impl.glVertexAttribDivisorARB(index, divisor);
+    }
+
+    public static void glDrawArraysInstancedARB(int mode, int first, int count, int instanceCount) {
+        impl.glDrawArraysInstancedARB(mode, first, count, instanceCount);
+    }
+
+    public static int glGetAttribLocationARB(int program, CharSequence name) {
+        return impl.glGetAttribLocationARB(program, name);
+    }
+
+    public static void glEnableVertexAttribArrayARB(int index) {
+        impl.glEnableVertexAttribArrayARB(index);
+    }
+
+    public static void glDisableVertexAttribArrayARB(int index) {
+        impl.glDisableVertexAttribArrayARB(index);
+    }
+
+    public static void glVertexAttribPointerARB(int index, int size, int type, boolean normalized, int stride,
+                                                long pointer) {
+        impl.glVertexAttribPointerARB(index, size, type, normalized, stride, pointer);
+    }
+
+    public static void glBindAttribLocationARB(int program, int index, CharSequence name) {
+        impl.glBindAttribLocationARB(program, index, name);
+    }
+
+    public static void glDetachObjectARB(int containerObject, int object) {
+        impl.glDetachObjectARB(containerObject, object);
+    }
+
+    public static void glDebugMessageControl(int source, int type, int severity, java.nio.IntBuffer ids,
+                                             boolean enabled) {
+        impl.glDebugMessageControl(source, type, severity, ids, enabled);
+    }
+
+    public static void glDebugMessageCallback(org.lwjgl.opengl.KHRDebugCallback callback) {
+        impl.glDebugMessageCallback(callback);
+    }
+
+    public static int glGenBuffersARB() {
+        return impl.glGenBuffersARB();
+    }
+
+    public static void glDeleteBuffersARB(int buffer) {
+        impl.glDeleteBuffersARB(buffer);
+    }
+
+    public static void glBufferData(int target, java.nio.FloatBuffer data, int usage) {
+        impl.glBufferData(target, data, usage);
+    }
+
+    public static void glBufferData(int target, java.nio.ShortBuffer data, int usage) {
+        impl.glBufferData(target, data, usage);
+    }
+
+    public static void glBufferData(int target, long size, int usage) {
+        impl.glBufferData(target, size, usage);
+    }
+
+    public static void glBlitFramebufferEXT(int srcX0, int srcY0, int srcX1, int srcY1, int dstX0, int dstY0,
+                                            int dstX1, int dstY1, int mask, int filter) {
+        impl.glBlitFramebufferEXT(srcX0, srcY0, srcX1, srcY1, dstX0, dstY0, dstX1, dstY1, mask, filter);
+    }
+
     public static int glGenLists(int range) {
         return impl.glGenLists(range);
     }

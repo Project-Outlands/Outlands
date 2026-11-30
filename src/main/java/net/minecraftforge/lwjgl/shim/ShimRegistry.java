@@ -119,7 +119,8 @@ public final class ShimRegistry {
             if (resolved.isEmpty()) {
                 LOGGER.info("Shim rewriting: disabled (no ruleset applies)");
             } else {
-                LOGGER.info("Shim rewriting: ruleset '{}', {} call sites", resolved.rulesetId(), resolved.entries().size());
+                LOGGER.info("Shim rewriting: ruleset '{}', {} call sites{}", resolved.rulesetId(),
+                        resolved.entries().size(), resolved.blanketDescription());
             }
             return resolved;
         }
@@ -167,15 +168,19 @@ public final class ShimRegistry {
      */
     public static final class Selection {
 
-        static final Selection EMPTY = new Selection(null, List.of(), Set.of());
+        static final Selection EMPTY = new Selection(null, List.of(), Set.of(), List.of(), null);
 
         private final @Nullable String rulesetId;
         private final List<RetargetEntry> entries;
         private final Set<String> exemptPrefixes;
         private final Set<String> fromOwners;
         private final Map<String, String> byCallSite;
+        /** Owner prefixes whose every member reference is retargeted to the facade, and where they go. */
+        private final List<String> blanketOwnerPrefixes;
+        private final @Nullable String blanketTarget;
 
-        private Selection(@Nullable String rulesetId, List<RetargetEntry> entries, Set<String> exemptPrefixes) {
+        private Selection(@Nullable String rulesetId, List<RetargetEntry> entries, Set<String> exemptPrefixes,
+                          List<String> blanketOwnerPrefixes, @Nullable String blanketTarget) {
             this.rulesetId = rulesetId;
             this.entries = entries;
             this.exemptPrefixes = exemptPrefixes;
@@ -187,12 +192,15 @@ public final class ShimRegistry {
             }
             this.byCallSite = Map.copyOf(index);
             this.fromOwners = Set.copyOf(owners);
+            this.blanketOwnerPrefixes = List.copyOf(blanketOwnerPrefixes);
+            this.blanketTarget = blanketTarget;
         }
 
         private static Selection of(ShimRewriteRules ruleset) {
             List<RetargetEntry> entries = List.copyOf(ruleset.entries());
             Set<String> exempt = Set.copyOf(new HashSet<>(ruleset.exemptPrefixes()));
-            return new Selection(ruleset.id(), entries, exempt);
+            return new Selection(ruleset.id(), entries, exempt, ruleset.blanketOwnerPrefixes(),
+                    ruleset.facadeOwner());
         }
 
         /** Returns a copy whose exemptions also cover {@code extra}, which is how registry-level exemptions join. */
@@ -202,7 +210,7 @@ public final class ShimRegistry {
             }
             Set<String> merged = new HashSet<>(exemptPrefixes);
             merged.addAll(extra);
-            return new Selection(rulesetId, entries, Set.copyOf(merged));
+            return new Selection(rulesetId, entries, Set.copyOf(merged), blanketOwnerPrefixes, blanketTarget);
         }
 
         public boolean isEmpty() {
@@ -217,11 +225,31 @@ public final class ShimRegistry {
             return entries;
         }
 
+        /** How the blanket rule is described in the startup line, or an empty string when there is none. */
+        public String blanketDescription() {
+            return blanketOwnerPrefixes.isEmpty() ? ""
+                    : ", plus every reference to " + String.join(", ", blanketOwnerPrefixes);
+        }
+
         /**
          * The new owner for a call site, or {@code null} when this selection does not rewrite it.
          */
         public @Nullable String retarget(String owner, String name, String desc) {
-            return byCallSite.get(key(owner, name, desc));
+            String listed = byCallSite.get(key(owner, name, desc));
+            if (listed != null) {
+                return listed;
+            }
+            // The blanket rule: a call on a GL class that the catalogue does not know about goes to the facade too,
+            // where the worst case is a NoSuchMethodError naming it instead of a segfault with no Java frame.
+            if (blanketTarget == null) {
+                return null;
+            }
+            for (int i = 0; i < blanketOwnerPrefixes.size(); i++) {
+                if (owner.startsWith(blanketOwnerPrefixes.get(i))) {
+                    return blanketTarget;
+                }
+            }
+            return null;
         }
 
         /**
@@ -231,7 +259,18 @@ public final class ShimRegistry {
          * {@code NameAndType} is only worth doing for an owner this selection (or the table) can act on.</p>
          */
         public boolean retargetsOwner(String owner) {
-            return fromOwners.contains(owner);
+            if (fromOwners.contains(owner)) {
+                return true;
+            }
+            if (blanketTarget == null) {
+                return false;
+            }
+            for (int i = 0; i < blanketOwnerPrefixes.size(); i++) {
+                if (owner.startsWith(blanketOwnerPrefixes.get(i))) {
+                    return true;
+                }
+            }
+            return false;
         }
 
         /** Whether a class's call sites are left alone. */
