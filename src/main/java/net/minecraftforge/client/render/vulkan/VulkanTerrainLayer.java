@@ -336,6 +336,16 @@ final class VulkanTerrainLayer implements AutoCloseable {
     }
 
     private void addSlice(TerrainSlice slice) {
+        if (slice.layer() < 0 || slice.layer() >= layerSlices.length) {
+            // Geometry for a layer this renderer has no bucket for. Arriving here would have been an
+            // ArrayIndexOutOfBoundsException on the render thread, which the frame handler turns into "stopping
+            // presentation" - a black screen for a missing layer.
+            net.minecraftforge.client.render.state.backend.FrameStates.reportSkippedOnce(
+                    "chunk layer " + slice.layer(),
+                    "the mesh belongs to a render layer this renderer was not built for, so it is dropped rather than"
+                            + " indexed with");
+            return;
+        }
         List<TerrainSlice> list = layerSlices[slice.layer()];
         slice.setLayerListIndex(list.size());
         list.add(slice);
@@ -479,7 +489,19 @@ final class VulkanTerrainLayer implements AutoCloseable {
                      double viewX, double viewY, double viewZ,
                      int fogMode, float fogStart, float fogEnd, float fogDensity, float[] fogColor,
                      LongArrayList visibleChunks, boolean alphaTest, float alphaReference, int alphaComparison) {
-        if (arenaPool == null || layer < 0 || layer >= layerSlices.length) {
+        if (arenaPool == null || layer < 0) {
+            return;
+        }
+        if (layer >= layerSlices.length) {
+            // A mod added a BlockRenderLayer (OpenMods' custom_render_layers is the one in this pack, and OpenBlocks'
+            // sky block is drawn in it). The arrays here were sized from BlockRenderLayer.values() when the backend
+            // started, which is before any mod register one, so this layer has nowhere to go. Said out loud rather
+            // than dropped: a missing layer is a missing picture, and it is the difference between "the effect is off"
+            // and "the effect is on and the renderer cannot draw it".
+            net.minecraftforge.client.render.state.backend.FrameStates.reportSkippedOnce(
+                    "terrain layer " + layer,
+                    "this renderer was built for the " + layerSlices.length + " vanilla render layers, and a mod"
+                            + " registered more; the geometry in that layer is not drawn");
             return;
         }
         List<TerrainSlice> list = layerSlices[layer];
