@@ -35,8 +35,6 @@ import org.lwjgl.vulkan.VkSurfaceCapabilitiesKHR;
 import org.lwjgl.vulkan.VkSurfaceFormatKHR;
 import org.lwjgl.vulkan.VkSwapchainCreateInfoKHR;
 import org.lwjgl.vulkan.VkViewport;
-import net.minecraftforge.client.render.graph.RenderGraph;
-import net.minecraftforge.client.render.graph.RenderGraphContext;
 
 import org.lwjgl.sdl.SDLVideo;
 
@@ -207,15 +205,10 @@ final class VulkanSwapchain {
     private int frameIndex;
     private boolean outOfDate;
 
-    /** The frozen graph. Held here because the frame is what runs it. */
-    private RenderGraph graph;
-
     /** Reused every frame: the render path must not allocate a context per frame. */
     private final FrameContext frameContext = new FrameContext();
 
-    private final class FrameContext implements RenderGraphContext, FrameRenderTarget {
-        VkCommandBuffer commandBuffer;
-        int slot;
+    private final class FrameContext implements FrameRenderTarget {
         int imageIndex;
 
         @Override
@@ -269,16 +262,6 @@ final class VulkanSwapchain {
         public int height() {
             return extentHeight;
         }
-
-        @Override
-        public Object nativeContext() {
-            return commandBuffer;
-        }
-
-        @Override
-        public int frameSlot() {
-            return slot;
-        }
     }
 
     private VulkanSwapchain(VulkanContext context) {
@@ -286,10 +269,8 @@ final class VulkanSwapchain {
         this.device = context.device();
     }
 
-    static VulkanSwapchain create(VulkanContext context, long window, RenderGraph graph) {
+    static VulkanSwapchain create(VulkanContext context, long window) {
         VulkanSwapchain swapchain = new VulkanSwapchain(context);
-        // Already frozen by the backend, after it registered the nodes it implements.
-        swapchain.graph = graph;
         swapchain.createCommandPool();
         swapchain.createSyncObjects();
         swapchain.rebuild(window);
@@ -611,17 +592,10 @@ final class VulkanSwapchain {
         // transitions, all of which Vulkan forbids inside a render pass. Done here it is recorded once, before the
         // instance opens, and the replay below only binds.
         if (stream != null) {
-            // Every node's declared texture, not just the terrain's: a node that samples something has the same
-            // ordering requirement, and the graph is where the node list already lives.
-            java.util.List<net.minecraftforge.client.render.graph.RenderGraphNode> nodes = graph.nodes();
-            int[] nodeTextures = new int[nodes.size()];
-            for (int i = 0; i < nodes.size(); i++) {
-                nodeTextures[i] = nodes.get(i).requestedTexture();
-            }
-            stream.prepareTextures(commandBuffer, pendingDraws, slot, nodeTextures);
-            for (net.minecraftforge.client.render.graph.RenderGraphNode node : nodes) {
-                node.bindTextures(stream.descriptorSetOf(node.requestedTexture()));
-            }
+            stream.prepareTextures(commandBuffer, pendingDraws, slot);
+            // The terrain layer is one of the frame's operations, but it samples the atlas through its own pipeline
+            // rather than through draw state, so that one texture is resolved by name.
+            stream.prepareTerrainTexture(commandBuffer, slot);
         }
         FrameTiming.afterTextures();
 
@@ -657,17 +631,11 @@ final class VulkanSwapchain {
         beginRenderingInstance(commandBuffer, imageIndex,
                 org.lwjgl.vulkan.VK10.VK_ATTACHMENT_LOAD_OP_CLEAR);
 
-        // The phases run inside the rendering instance because they draw into these attachments. Each one is a
-        // no-op for now; the graph is what makes "replace terrain.layer" a thing a mod can do.
-        frameContext.commandBuffer = commandBuffer;
-        frameContext.slot = slot;
+        // Everything below runs inside the rendering instance because it draws into these attachments. The frame is
+        // the recorded list and nothing else: the world, then the GUI on top, each operation issued where the game
+        // issued it. That is why a mod's draw lands between the two vanilla draws it was called between rather than at
+        // a fixed point, and why there is no pass scheduler in between the two.
         frameContext.imageIndex = imageIndex;
-        graph.run(frameContext);
-        frameContext.commandBuffer = null;
-
-        // The game's own draws come after the graph, because they are what vanilla issues after it establishes the
-        // world: the world itself, then the GUI on top. They were collected while the frame was being built -
-        // vanilla issues them before Display.update() hands the frame over - so this is where they become commands.
         if (stream != null && !pendingDraws.isEmpty()) {
             bindLightmap(commandBuffer, slot);
             stream.replay(commandBuffer, pendingDraws, slot, extentWidth, extentHeight, frameContext);

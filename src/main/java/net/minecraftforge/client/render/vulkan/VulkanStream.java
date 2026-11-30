@@ -198,7 +198,7 @@ final class VulkanStream implements AutoCloseable {
      * inside itself. Resolving them up front also means the replay is a pure sequence of binds and draws, which is
      * what makes it cheap.</p>
      *
-     * @param extra additional texture handles to resolve, for paths outside the draw list (the terrain node's atlas)
+     * @param extra additional texture handles to resolve, for paths outside the draw list
      */
     void prepareTextures(VkCommandBuffer commandBuffer, List<FrameDraws.Operation> ops, int slot, int... extra) {
         resolved.clear();
@@ -1146,6 +1146,27 @@ final class VulkanStream implements AutoCloseable {
     /** Wired by the backend once the terrain layer exists. */
     void setTerrain(VulkanTerrainLayer terrain) {
         this.terrain = terrain;
+    }
+
+    /**
+     * Resolves the terrain layer's atlas for this frame, and hands the layer its descriptor set.
+     *
+     * <p>A layer arrives as one of the frame's own operations ({@code FrameDraws.TerrainLayer}), so its geometry is
+     * replayed in order - but it samples the block atlas through its own pipeline rather than through the draw state,
+     * so that texture is not in any operation's state and has to be named here. Before the instance opens, for the same
+     * reason every other first-use texture is: an upload is a copy plus a layout transition, and no render pass allows
+     * those inside itself.</p>
+     */
+    void prepareTerrainTexture(VkCommandBuffer commandBuffer, int slot) {
+        if (terrain == null) {
+            return;
+        }
+        int atlas = VulkanTerrainLayer.atlasTexture();
+        if (atlas == 0) {
+            return;
+        }
+        resolve(atlas, commandBuffer, slot);
+        terrain.setDescriptorSet(descriptorSetOf(atlas));
     }
 
     void prepareFrame(int slot) {

@@ -4,8 +4,6 @@ import net.minecraftforge.client.render.RenderBackend;
 import net.minecraftforge.client.render.RenderBackendSelection;
 import net.minecraftforge.client.render.ChunkMeshCapture;
 import net.minecraftforge.client.render.RenderBackends;
-import net.minecraftforge.client.render.graph.RenderGraph;
-import net.minecraftforge.client.render.graph.RenderGraphs;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -126,10 +124,8 @@ public final class VulkanBackend implements RenderBackend {
         try {
             context = VulkanContext.create(window);
             // The swapchain first: it is what decides the attachment formats, and the pipeline has to be built for
-            // exactly those. Then the phases this backend implements, then the freeze, so the completeness check
-            // sees them.
-            RenderGraph graph = RenderGraphs.get();
-            swapchain = VulkanSwapchain.create(context, window, graph);
+            // exactly those.
+            swapchain = VulkanSwapchain.create(context, window);
             // One descriptor layout and one texture cache for the whole renderer: the terrain node and the streamed
             // draws sample through the same set 0, binding 0, so a texture is uploaded once however many paths use it.
             net.minecraftforge.client.render.texture.TextureBackend textures =
@@ -159,9 +155,7 @@ public final class VulkanBackend implements RenderBackend {
             net.minecraftforge.client.render.target.FrameRecordings.install(frameRecording);
             // Draws issued from here on belong to the next frame.
             net.minecraftforge.client.render.vertex.FrameDraws.beginCollecting();
-            graph.replace(terrainLayer);
-            graph.freeze();
-            // Only now, once the graph is frozen and the layer exists, does anything start capturing chunk meshes.
+            // Only now, once the layer exists, does anything start capturing chunk meshes.
             // The consumer is the layer itself: it owns the buffers the meshes become.
             // Enable chunk mesh capture so VulkanTerrainLayer receives chunk meshes.
             ChunkMeshCapture.enable();

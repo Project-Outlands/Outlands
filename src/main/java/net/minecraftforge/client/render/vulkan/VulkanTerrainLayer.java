@@ -5,9 +5,6 @@ import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
 import net.minecraft.util.math.BlockPos;
 import net.minecraftforge.client.render.ChunkMeshCapture;
-import net.minecraftforge.client.render.graph.RenderGraphContext;
-import net.minecraftforge.client.render.graph.RenderGraphNode;
-import net.minecraftforge.client.render.graph.RenderPhases;
 
 import org.joml.Matrix4f;
 import org.lwjgl.system.MemoryStack;
@@ -43,7 +40,7 @@ import static org.lwjgl.vulkan.VK10.vkCmdPushConstants;
  * <p><b>Incremental updates:</b> New and modified chunk meshes are streamed directly to allocated slots in mapped
  * VRAM without full-terrain rebuilds or GPU device idle stalls.</p>
  */
-final class VulkanTerrainLayer implements RenderGraphNode, AutoCloseable {
+final class VulkanTerrainLayer implements AutoCloseable {
 
     private static final org.apache.logging.log4j.Logger LOGGER =
             org.apache.logging.log4j.LogManager.getLogger("Outlands|render");
@@ -270,31 +267,16 @@ final class VulkanTerrainLayer implements RenderGraphNode, AutoCloseable {
     /** The descriptor set for the atlas, resolved by the frame before the rendering instance opened. */
     private long resolvedTexture;
 
-    /** Records which set to bind. Called once per frame, before recording starts drawing. */
-    @Override
-    public void bindTextures(long descriptorSet) {
+    /** The descriptor set for {@link #atlasTexture()}, resolved once per frame before the instance opens. */
+    void setDescriptorSet(long descriptorSet) {
         this.resolvedTexture = descriptorSet;
     }
 
-    @Override
-    public int requestedTexture() {
-        return atlasTexture();
-    }
-
-    private static int atlasTexture() {
+    /** The block atlas this layer samples, as the game's texture handle. */
+    static int atlasTexture() {
         net.minecraft.client.renderer.texture.TextureMap map =
                 net.minecraft.client.Minecraft.getMinecraft().getTextureMapBlocks();
         return map == null ? 0 : map.getGlTextureId();
-    }
-
-    @Override
-    public String label() {
-        return RenderPhases.TERRAIN_LAYER;
-    }
-
-    @Override
-    public void run(RenderGraphContext context) {
-        drawCount = 0;
     }
 
     static long chunkPosKey(int x, int y, int z) {
