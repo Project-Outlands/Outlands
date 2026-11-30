@@ -498,6 +498,24 @@ public final class ShimGl {
         default void glBlendColor(float red, float green, float blue, float alpha) {}
 
         /**
+         * {@code glGenLists}: reserves {@code range} consecutive list names.
+         *
+         * <p><b>Here because a mod calls it, not because vanilla does.</b> Vanilla allocates through
+         * {@code GLAllocation}, which the patch already routes, so these two were left out of the rule set on the
+         * grounds that nothing in the pack called them directly. OpenBlocks does: five of its classes reference
+         * {@code glGenLists}, and the guide's model bake ran it at startup in a window with no GL context, which is a
+         * SIGSEGV inside {@code Java_org_lwjgl_opengl_GL11_glGenLists} rather than a reported gap.</p>
+         *
+         * @return the first name, or {@code 0} when there is nothing to allocate into
+         */
+        default int glGenLists(int range) {
+            return 0;
+        }
+
+        /** {@code glDeleteLists}: releases {@code range} names starting at {@code list}. */
+        default void glDeleteLists(int list, int range) {}
+
+        /**
          * {@code glNewList}: starts recording drawing commands into a list.
          *
          * @param glMode {@code GL_COMPILE} (4864); {@code GL_COMPILE_AND_EXECUTE} is not supported
@@ -1380,6 +1398,16 @@ public final class ShimGl {
             GL15.glBufferData(target, data, usage);
         }
         @Override
+        public int glGenLists(int range) {
+            return GL11.glGenLists(range);
+        }
+
+        @Override
+        public void glDeleteLists(int list, int range) {
+            GL11.glDeleteLists(list, range);
+        }
+
+        @Override
         public void glNewList(int list, int glMode) {
             GL11.glNewList(list, glMode);
         }
@@ -2168,6 +2196,14 @@ public final class ShimGl {
     public static void glBufferDataARB(int target, java.nio.ByteBuffer data, int usage) {
         impl.glBufferDataARB(target, data, usage);
     }
+    public static int glGenLists(int range) {
+        return impl.glGenLists(range);
+    }
+
+    public static void glDeleteLists(int list, int range) {
+        impl.glDeleteLists(list, range);
+    }
+
     public static void glNewList(int list, int glMode) {
         impl.glNewList(list, glMode);
     }

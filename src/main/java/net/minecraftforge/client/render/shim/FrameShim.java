@@ -1916,6 +1916,25 @@ public final class FrameShim implements ShimGl.Impl {
         buffers.data(target, data);
     }
     @Override
+    public int glGenLists(int range) {
+        DisplayListBackend lists = lists();
+        if (lists == null) {
+            return ShimGl.REAL_GL.glGenLists(range);
+        }
+        return lists.generate(range);
+    }
+
+    @Override
+    public void glDeleteLists(int list, int range) {
+        DisplayListBackend lists = lists();
+        if (lists == null) {
+            ShimGl.REAL_GL.glDeleteLists(list, range);
+            return;
+        }
+        lists.delete(list, range);
+    }
+
+    @Override
     public void glNewList(int list, int glMode) {
         DisplayListBackend lists = lists();
         if (lists == null) {

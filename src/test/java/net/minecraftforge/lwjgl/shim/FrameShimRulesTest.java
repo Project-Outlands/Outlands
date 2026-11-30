@@ -42,7 +42,7 @@ class FrameShimRulesTest {
     void entriesAreTheMeasuredSurface() {
         List<RetargetEntry> entries = FrameShimRules.INSTANCE.entries();
 
-        assertEquals(185, entries.size(), "the measured surface: the pack, Immersive Engineering's queries and"
+        assertEquals(187, entries.size(), "the measured surface: the pack, Immersive Engineering's queries and"
                 + " raster/stencil entries, one boolean query, the ARB shader block, the state setters the whole"
                 + " instance was scanned for, the display-list calls, the client arrays with their buffers, the"
                 + " attribute stack, stencil clear, readback family and the blend colour, the read-back family's"
@@ -50,7 +50,11 @@ class FrameShimRulesTest {
                 + " FTBLib, IvToolkit, Bookshelf and LibrarianLib call, and the pack-wide scan's additions: the double"
                 + " and integer spellings of the matrix and vertex calls, the texture object family that killed the"
                 + " process inside GL11C.nglGenTextures, and the core GL 2.0 shader objects, GL 1.5 buffer objects,"
-                + " GL 3.0 framebuffer objects and long tail of one-site calls the pack-wide scan found");
+                + " GL 3.0 framebuffer objects and long tail of one-site calls the pack-wide scan found, plus"
+                + " glGenLists and glDeleteLists: OpenBlocks allocates its own list names, and its guide's model bake"
+                + " ran one at startup inside a window with no GL context - a SIGSEGV in the GL11 native, not a"
+                + " reported gap. The gL entry audit in tools/gl-entry-audit.py is what should have caught it: it"
+                + " lists every GL reference in the pack's jars that the rule set does not cover");
         Set<String> owners = Set.of(FrameShimRules.GL11, FrameShimRules.ARB_SHADER_OBJECTS,
                 FrameShimRules.ARB_BUFFER_OBJECT, FrameShimRules.GL13, FrameShimRules.GL14,
                 FrameShimRules.GL15, FrameShimRules.GL20, FrameShimRules.GL30);

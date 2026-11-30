@@ -220,9 +220,13 @@ public final class FrameShimRules implements ShimRewriteRules {
             entry("glGetTexLevelParameteri", "(III)I"),
             new RetargetEntry(GL30, "glBlitFramebuffer", "(IIIIIIIIII)V", FACADE),
             // Display lists. Immersive Intelligence's AMT model renderers compile their quads once and replay them
-            // per frame; the names come from GLAllocation, which the patch already routes, so only the three calls
-            // the mod makes itself need entries. glGenLists/glDeleteLists are deliberately absent: no mod in the
-            // pack calls them directly, and the ones that allocate a list go through GLAllocation.
+            // per frame, and the names usually come from GLAllocation, which the patch already routes - but not
+            // always. OpenBlocks allocates its own: five of its classes reference glGenLists, and its guide's model
+            // bake ran one during startup, inside a window that has no GL context. That is a SIGSEGV in
+            // Java_org_lwjgl_opengl_GL11_glGenLists, not a reported gap, so the entry exists even though "no mod in
+            // the pack calls it directly" was the working assumption.
+            entry("glGenLists", "(I)I"),
+            entry("glDeleteLists", "(II)V"),
             entry("glNewList", "(II)V"),
             entry("glEndList", "()V"),
             entry("glCallList", "(I)V"),
