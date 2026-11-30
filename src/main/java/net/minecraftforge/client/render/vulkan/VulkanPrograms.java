@@ -133,20 +133,31 @@ final class VulkanPrograms implements AutoCloseable {
      */
     void record(VkCommandBuffer commandBuffer, int slot, DrawState state,
                 VulkanPipeline.VK10Topology topology, boolean flippedWinding, ByteBuffer constants) {
+        record(commandBuffer, slot, state, topology, flippedWinding, constants, false);
+    }
+
+    /**
+     * The same, for a draw whose vertices are the terrain's compact ones.
+     *
+     * @param terrainLayout whether the pipeline's vertex input is the packed chunk layout rather than the stream's
+     */
+    VulkanPipeline record(VkCommandBuffer commandBuffer, int slot, DrawState state,
+                VulkanPipeline.VK10Topology topology, boolean flippedWinding, ByteBuffer constants,
+                boolean terrainLayout) {
         GlShaders.Program source = state.program();
         if (source == null) {
             throw new IllegalStateException("a draw without a program reached the program path");
         }
         VulkanProgram program = program(source);
         VulkanPipeline pipeline = program.pipeline(VulkanPipeline.PipelineState.of(topology, state, flippedWinding),
-                colorFormat, depthFormat);
+                colorFormat, depthFormat, terrainLayout);
         vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline.handle());
         // After the bind, so the layout the constants are pushed with is this pipeline's own.
         VulkanStream.pushConstants(commandBuffer, pipeline.layout(), constants, state);
 
         long[] setLayouts = program.setLayouts();
         if (setLayouts.length == 0) {
-            return;
+            return pipeline;
         }
 
         int dynamicOffset = 0;
@@ -211,6 +222,7 @@ final class VulkanPrograms implements AutoCloseable {
                         sets, null);
             }
         }
+        return pipeline;
     }
 
     private long allocateSet(int slot, long setLayout) {

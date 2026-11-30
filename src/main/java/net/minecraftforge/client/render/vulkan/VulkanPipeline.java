@@ -309,6 +309,19 @@ final class VulkanPipeline implements AutoCloseable {
      *
      * @param pipelineLayout the shared layout, or {@code VK_NULL_HANDLE} to create a private one
      */
+    /**
+     * A pipeline whose vertex input is the terrain's 16-byte compact vertex.
+     *
+     * <p>Used by a program a mod bound around a render layer: the geometry is the captured chunk mesh, so the input
+     * layout is the packed one whatever the shader was written against - the shader's own prologue decodes it.</p>
+     */
+    static VulkanPipeline createTerrainLayout(VkDevice device, VulkanShader vertex, VulkanShader fragment,
+                                              int colorFormat, int depthFormat, long pipelineLayout,
+                                              PipelineState state) {
+        return create(device, vertex, fragment, colorFormat, depthFormat, pipelineLayout, VK_NULL_HANDLE, state,
+                true, null);
+    }
+
     static VulkanPipeline create(VkDevice device, VulkanShader vertex, VulkanShader fragment, int colorFormat,
                                  int depthFormat, long pipelineLayout, long descriptorSetLayout, PipelineState state) {
         return create(device, vertex, fragment, colorFormat, depthFormat, pipelineLayout, descriptorSetLayout, state,

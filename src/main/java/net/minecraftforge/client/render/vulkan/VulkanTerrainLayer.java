@@ -288,6 +288,69 @@ final class VulkanTerrainLayer implements AutoCloseable {
         return map == null ? 0 : map.getGlTextureId();
     }
 
+    /**
+     * Draws one layer's chunks with the program a mod bound around it.
+     *
+     * <p><b>What differs from the fixed path.</b> The program brings its own pipeline layout, uniform block and
+     * samplers, so {@code VulkanPrograms.record} binds all of that; what it cannot do per chunk is push the chunk
+     * offset, and an indirect draw has no way to vary a push constant - hence one draw per chunk here. The vertex and
+     * index buffers are the same arena and the same shared quad indices the MDI path uses.</p>
+     *
+     * <p>{@code flippedWinding} is the window's answer: this layer is drawn into the frame's current target, which for
+     * every case in the pack is the window. A program layer drawn into a target would need that target's flip, and
+     * there is no such case to test against yet.</p>
+     */
+    private int recordProgramSlices(VkCommandBuffer commandBuffer, int slot,
+                                    net.minecraftforge.client.render.vertex.DrawState programState,
+                                    VulkanPrograms programs, ByteBuffer constants,
+                                    List<TerrainSlice> renderSlices, int count, boolean cullFrustum) {
+        if (programs == null) {
+            net.minecraftforge.client.render.state.backend.FrameStates.reportSkippedOnce("terrain program",
+                    "a layer was drawn under a shader program and no program cache is installed, so the layer cannot be"
+                            + " drawn at all");
+            return 0;
+        }
+        VulkanPipeline pipeline = programs.record(commandBuffer, slot, programState,
+                VulkanPipeline.VK10Topology.TRIANGLE_LIST, false, constants, true);
+        if (pipeline == null) {
+            return 0;
+        }
+        vkCmdBindIndexBuffer(commandBuffer, arenaPool.indexBuffer().handle(), 0L,
+                org.lwjgl.vulkan.VK10.VK_INDEX_TYPE_UINT32);
+        long boundSlab = -1L;
+        int drawn = 0;
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            ByteBuffer chunkOffset = stack.malloc(16);
+            for (int i = 0; i < count; i++) {
+                TerrainSlice slice = renderSlices.get(i);
+                if (cullFrustum && !isBoxInFrustum(slice.originX() - 1.0f, slice.originY() - 1.0f,
+                        slice.originZ() - 1.0f, slice.originX() + 17.0f, slice.originY() + 17.0f,
+                        slice.originZ() + 17.0f)) {
+                    continue;
+                }
+                if (slice.slabIndex() != boundSlab) {
+                    // One buffer per slab in the arena; binding is per slab rather than per chunk.
+                    boundSlab = slice.slabIndex();
+                    vkCmdBindVertexBuffers(commandBuffer, 0,
+                            stack.longs(arenaPool.slab(slice.slabIndex()).buffer().handle()),
+                            stack.longs(0L));
+                }
+                // The shader's own prologue reads the chunk's offset from the push block at byte 64 - the first field
+                // after the matrix every terrain draw already sends.
+                chunkOffset.clear();
+                chunkOffset.putFloat(0, (float) slice.originX());
+                chunkOffset.putFloat(4, (float) slice.originY());
+                chunkOffset.putFloat(8, (float) slice.originZ());
+                chunkOffset.putFloat(12, 0.0f);
+                vkCmdPushConstants(commandBuffer, pipeline.layout(),
+                        VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 64, chunkOffset);
+                vkCmdDrawIndexed(commandBuffer, slice.indexCount(), 1, 0, slice.vertexOffset(), 0);
+                drawn++;
+            }
+        }
+        return drawn;
+    }
+
     static long chunkPosKey(int x, int y, int z) {
         return ((long) (x & 0x3FFFFFF) << 38) | ((long) (y & 0xFFF) << 26) | (long) (z & 0x3FFFFFF);
     }
@@ -474,7 +537,7 @@ final class VulkanTerrainLayer implements AutoCloseable {
      */
     void recordLayer(VkCommandBuffer commandBuffer, int slot, float[] cameraMatrix, int layer) {
         recordLayer(commandBuffer, slot, cameraMatrix, layer, 0.0, 0.0, 0.0, 0, 0.0f, 1.0f, 1.0f, null, null,
-                false, 0.1f, 516, null);
+                false, 0.1f, 516, null, null);
     }
 
     /**
@@ -483,7 +546,7 @@ final class VulkanTerrainLayer implements AutoCloseable {
     void recordLayer(VkCommandBuffer commandBuffer, int slot, float[] cameraMatrix, int layer,
                      double viewX, double viewY, double viewZ) {
         recordLayer(commandBuffer, slot, cameraMatrix, layer, viewX, viewY, viewZ, 0, 0.0f, 1.0f, 1.0f, null, null,
-                false, 0.1f, 516, null);
+                false, 0.1f, 516, null, null);
     }
 
     /**
@@ -498,7 +561,8 @@ final class VulkanTerrainLayer implements AutoCloseable {
                      double viewX, double viewY, double viewZ,
                      int fogMode, float fogStart, float fogEnd, float fogDensity, float[] fogColor,
                      LongArrayList visibleChunks, boolean alphaTest, float alphaReference, int alphaComparison,
-                     net.minecraftforge.client.render.shader.GlShaders.Program program) {
+                     net.minecraftforge.client.render.vertex.DrawState programState,
+                     VulkanPrograms programs) {
         if (arenaPool == null || layer < 0) {
             return;
         }
@@ -517,17 +581,6 @@ final class VulkanTerrainLayer implements AutoCloseable {
         List<TerrainSlice> list = layerSlices[layer];
         if (list.isEmpty() && (visibleChunks == null || visibleChunks.isEmpty())) {
             return;
-        }
-        if (program != null) {
-            // A mod bound its own shader around this layer - OpenBlocks' sky block wraps the transparent layer in a
-            // program that resamples a copy of the frame. The layer is still drawn, with the terrain pipeline and the
-            // block atlas, so the geometry appears with its own texture instead of the effect. Named once: the picture
-            // differs from a missing layer, and only one of the two means the renderer dropped something.
-            net.minecraftforge.client.render.state.backend.FrameStates.reportSkippedOnce(
-                    "terrain program",
-                    "a render layer was drawn while a shader program was bound, and the terrain path applies the fixed"
-                            + " pipeline to every layer; the geometry is drawn with the block atlas and the program's"
-                            + " uniforms are ignored");
         }
         int drawn = 0;
         int culled = 0;
@@ -681,6 +734,17 @@ final class VulkanTerrainLayer implements AutoCloseable {
             } else {
                 renderSlices = list;
                 renderSlicesCount = list.size();
+            }
+
+            if (programState != null && programState.program() != null) {
+                // Per chunk, not indirect, and before any of the caches below: those cache MDI batches, and a program
+                // layer's commands are not one. The shader reads each chunk's offset from a push constant, which an
+                // indirect draw cannot vary - that is the whole reason a program-bearing layer leaves the MDI path,
+                // and it is the rare case, so the cost lands where it is earned.
+                int programDrawn = recordProgramSlices(commandBuffer, slot, programState, programs, constants,
+                        renderSlices, renderSlicesCount, !bypassFrustum && !isTranslucent);
+                drawCount += programDrawn;
+                return;
             }
 
             long hostOffsetBase = hostOffsetStagingAddr + ((long) layerBaseChunk << 4);

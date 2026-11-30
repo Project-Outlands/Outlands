@@ -255,12 +255,18 @@ public final class FrameDraws {
              * shader that samples a copy of the frame - and that binding is frame-time state, gone by replay. The
              * layer is a wrapper around the mod's program, not the other way round.</p>
              *
-             * <p>Carried but not yet applied: every layer is drawn with the fixed terrain pipeline today, so a layer
-             * that arrives with a program is drawn from the block atlas and reported. Applying it needs a pipeline
-             * built from the program over the compact vertex layout, which is why the field exists now.</p>
+             * <p><b>Carried with the state it was issued under, not on its own.</b> A program draw needs more than the
+             * program: its samplers point at texture units, its block holds this moment's uniforms, and the blend and
+             * depth state are the ones the mod set. Those live in a {@link DrawState}, and the frame's live one keeps
+             * moving after the layer is recorded.</p>
              */
-            net.minecraftforge.client.render.shader.GlShaders.Program program
+            DrawState programState
     ) implements Operation {
+
+        /** The program that was bound, or {@code null} when the layer was asked for under the fixed pipeline. */
+        public net.minecraftforge.client.render.shader.GlShaders.Program program() {
+            return programState == null ? null : programState.program();
+        }
         public TerrainLayer(int layer, float[] mvp) {
             this(layer, mvp, 0.0, 0.0, 0.0, 0, 0.0f, 1.0f, 1.0f, null, null, false, 0.1f, 516, null);
         }
@@ -536,14 +542,14 @@ public final class FrameDraws {
                                              int fogMode, float fogStart, float fogEnd, float fogDensity, float[] fogColor,
                                              it.unimi.dsi.fastutil.longs.LongArrayList visibleChunks,
                                              boolean alphaTest, float alphaReference, int alphaComparison,
-                                             net.minecraftforge.client.render.shader.GlShaders.Program program) {
+                                             DrawState programState) {
         if (!collecting) {
             return false;
         }
         synchronized (LOCK) {
             ACTIVE_DRAWS.add(new TerrainLayer(layer, mvp, viewX, viewY, viewZ,
                     fogMode, fogStart, fogEnd, fogDensity, fogColor, visibleChunks,
-                    alphaTest, alphaReference, alphaComparison, program));
+                    alphaTest, alphaReference, alphaComparison, programState));
         }
         return true;
     }

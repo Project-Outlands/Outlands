@@ -172,6 +172,19 @@ public final class DrawState {
         }
     }
 
+    /**
+     * A copy of this state, for something recorded now and replayed later.
+     *
+     * <p>The live state keeps moving - every draw updates it - so anything that records "the state at this moment"
+     * has to own its own instance. {@link net.minecraftforge.client.render.vertex.FrameDraws.Draw} already does this on
+     * every draw; a terrain layer that was asked for under a program does it once per layer.</p>
+     */
+    public DrawState snapshot() {
+        DrawState copy = new DrawState();
+        copy.copyFrom(this);
+        return copy;
+    }
+
     public void copyFrom(DrawState other) {
         System.arraycopy(other.mvp, 0, this.mvp, 0, 16);
         this.depthTest = other.depthTest;

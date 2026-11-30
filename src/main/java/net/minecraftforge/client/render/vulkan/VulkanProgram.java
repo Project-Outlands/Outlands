@@ -70,6 +70,8 @@ final class VulkanProgram implements AutoCloseable {
     /** The vertex attributes this program's vertex stage reads, which is what its pipelines declare. */
     private final int[] vertexInputs;
     private final Map<VulkanPipeline.PipelineState, VulkanPipeline> pipelines = new HashMap<>();
+    /** The same program's pipelines for the terrain's compact vertex layout. */
+    private final Map<VulkanPipeline.PipelineState, VulkanPipeline> terrainPipelines = new HashMap<>();
 
     private VulkanProgram(VkDevice device, GlShaders.Program source, byte[] vertexBytes, byte[] fragmentBytes,
                           VulkanShader vertex, VulkanShader fragment, long[] setLayouts, long pipelineLayout) {
@@ -291,18 +293,37 @@ final class VulkanProgram implements AutoCloseable {
     }
 
     VulkanPipeline pipeline(VulkanPipeline.PipelineState state, int colorFormat, int depthFormat) {
-        VulkanPipeline existing = pipelines.get(state);
+        return pipeline(state, colorFormat, depthFormat, false);
+    }
+
+    /**
+     * The same program built for the terrain's compact vertex layout.
+     *
+     * <p>A separate cache, not a flag folded into the existing key: the two layouts produce pipelines that are valid
+     * for different buffers, and one map holding both would hand a stream draw a terrain pipeline whenever the states
+     * happened to match.</p>
+     */
+    VulkanPipeline pipeline(VulkanPipeline.PipelineState state, int colorFormat, int depthFormat, boolean terrain) {
+        Map<VulkanPipeline.PipelineState, VulkanPipeline> cache = terrain ? terrainPipelines : pipelines;
+        VulkanPipeline existing = cache.get(state);
         if (existing != null) {
             return existing;
         }
-        VulkanPipeline created = VulkanPipeline.create(device, vertex, fragment, colorFormat, depthFormat,
-                pipelineLayout, VK_NULL_HANDLE, state, vertexInputs);
-        pipelines.put(state, created);
+        VulkanPipeline created = terrain
+                ? VulkanPipeline.createTerrainLayout(device, vertex, fragment, colorFormat, depthFormat,
+                        pipelineLayout, state)
+                : VulkanPipeline.create(device, vertex, fragment, colorFormat, depthFormat, pipelineLayout,
+                        VK_NULL_HANDLE, state, vertexInputs);
+        cache.put(state, created);
         return created;
     }
 
     @Override
     public void close() {
+        for (VulkanPipeline pipeline : terrainPipelines.values()) {
+            pipeline.close();
+        }
+        terrainPipelines.clear();
         for (VulkanPipeline pipeline : pipelines.values()) {
             pipeline.close();
         }

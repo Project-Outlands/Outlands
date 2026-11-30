@@ -204,11 +204,12 @@ public final class FrameStates {
                 layer, values, viewX, viewY, viewZ,
                 fogMode, state.fogStart(), state.fogEnd(), state.fogDensity(), fogColor, visibleChunks,
                 state.alphaTestEnabled(), state.alphaReference(), state.alphaComparison(),
-                // The program in effect, which is what a mod binds before calling renderBlockLayer to draw a world
-                // effect with its own shader (OpenBlocks' sky block). Recorded now, applied when the terrain path has
-                // a pipeline for it.
-                net.minecraftforge.client.render.shader.GlShaders.program(
-                        net.minecraftforge.client.render.shader.GlShaders.currentProgram()));
+                // The whole draw state, but only when a program is bound: that is what a mod does before calling
+                // renderBlockLayer to draw a world effect with its own shader (OpenBlocks' sky block), and a snapshot
+                // is the only way the replay can know its samplers, its block and its blend mode.
+                net.minecraftforge.client.render.shader.GlShaders.currentProgram() == 0
+                        ? null
+                        : net.minecraftforge.client.render.vertex.DrawState.current().snapshot());
     }
 
     public static void texEnv(int target, int parameterName, java.nio.FloatBuffer parameters) {
