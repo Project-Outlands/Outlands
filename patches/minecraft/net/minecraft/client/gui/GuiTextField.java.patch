@@ -1,15 +1,17 @@
 --- before/net/minecraft/client/gui/GuiTextField.java
 +++ after/net/minecraft/client/gui/GuiTextField.java
-@@ -1,5 +1,8 @@
+@@ -1,5 +1,10 @@
  package net.minecraft.client.gui;
  
++import net.minecraftforge.client.render.font.FontRenderers;
++
 +import net.minecraftforge.client.ime.ImeComposition;
 +import net.minecraftforge.client.ime.TextFieldHandler;
 +import net.minecraftforge.client.ime.TextInputArea;
  import com.google.common.base.Predicate;
  import com.google.common.base.Predicates;
  import net.minecraft.client.Minecraft;
-@@ -15,6 +18,9 @@
+@@ -15,8 +20,12 @@
  @SideOnly(Side.CLIENT)
  public class GuiTextField extends Gui
  {
@@ -18,8 +20,11 @@
 +
      private final int id;
      protected final FontRenderer fontRenderer;
++    private long fontLayoutVersion;
      public int x;
-@@ -71,6 +77,7 @@
+     public int y;
+     public int width;
+@@ -71,6 +80,7 @@
              }
  
              this.setCursorPositionEnd();
@@ -27,7 +32,7 @@
          }
      }
  
-@@ -418,6 +425,8 @@
+@@ -418,6 +428,8 @@
  
                      if (ChatAllowedCharacters.isAllowedCharacter(typedChar))
                      {
@@ -36,7 +41,23 @@
                          if (this.isEnabled)
                          {
                              this.writeText(Character.toString(typedChar));
-@@ -503,6 +512,19 @@
+@@ -435,6 +447,7 @@
+ 
+     public boolean mouseClicked(int mouseX, int mouseY, int mouseButton)
+     {
++        this.updateFontLayout();
+         boolean flag = mouseX >= this.x
+                        && mouseX < this.x + this.width
+                        && mouseY >= this.y
+@@ -466,6 +479,7 @@
+ 
+     public void drawTextBox()
+     {
++        this.updateFontLayout();
+         if (this.getVisible())
+         {
+             if (this.getEnableBackgroundDrawing())
+@@ -503,6 +517,19 @@
                  j1 = this.fontRenderer.drawStringWithShadow(s1, j1, i1, i);
              }
  
@@ -56,7 +77,7 @@
              boolean flag2 = this.cursorPosition < this.text.length() || this.text.length() >= this.getMaxStringLength();
              int k1 = j1;
  
-@@ -539,6 +561,12 @@
+@@ -539,6 +566,12 @@
                  this.drawSelectionBox(k1, i1 - 1, l1 - 1, i1 + 1 + this.fontRenderer.FONT_HEIGHT);
              }
          }
@@ -69,7 +90,7 @@
      }
  
      protected void drawSelectionBox(int startX, int startY, int endX, int endY)
-@@ -590,6 +618,7 @@
+@@ -590,6 +623,7 @@
          if (this.text.length() > length)
          {
              this.text = this.text.substring(0, length);
@@ -77,7 +98,7 @@
          }
      }
  
-@@ -603,6 +632,11 @@
+@@ -603,6 +637,11 @@
          return this.cursorPosition;
      }
  
@@ -89,7 +110,7 @@
      public boolean getEnableBackgroundDrawing()
      {
          return this.enableBackgroundDrawing;
-@@ -625,12 +659,22 @@
+@@ -625,12 +664,22 @@
  
      public void setFocused(boolean isFocusedIn)
      {
@@ -113,3 +134,22 @@
  
          if (Minecraft.getMinecraft().currentScreen != null)
          {
+@@ -700,6 +749,18 @@
+             }
+ 
+             this.lineScrollOffset = MathHelper.clamp(this.lineScrollOffset, 0, i);
++        }
++    }
++
++    private void updateFontLayout()
++    {
++        long version = FontRenderers.layoutVersion(this.fontRenderer);
++        if (this.fontLayoutVersion != version)
++        {
++            this.fontLayoutVersion = version;
++            int start = Math.min(this.lineScrollOffset, this.selectionEnd);
++            String prefix = this.text.substring(start, this.selectionEnd);
++            this.lineScrollOffset = this.selectionEnd - this.fontRenderer.trimStringToWidth(prefix, this.getWidth(), true).length();
+         }
+     }
+ 

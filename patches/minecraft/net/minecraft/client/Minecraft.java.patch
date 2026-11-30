@@ -1,6 +1,15 @@
 --- before/net/minecraft/client/Minecraft.java
 +++ after/net/minecraft/client/Minecraft.java
-@@ -328,6 +328,7 @@
+@@ -1,5 +1,8 @@
+ package net.minecraft.client;
+ 
++import net.minecraftforge.client.render.font.FontRenderers;
++import net.minecraftforge.client.render.font.FontRole;
++
+ import com.google.common.collect.Lists;
+ import com.google.common.collect.Queues;
+ import com.google.common.collect.Sets;
+@@ -328,6 +331,7 @@
      public Minecraft(GameConfiguration gameConfig)
      {
          instance = this;
@@ -8,7 +17,7 @@
          this.gameDir = gameConfig.folderInfo.gameDir;
          this.fileAssets = gameConfig.folderInfo.assetsDir;
          this.fileResourcepacks = gameConfig.folderInfo.resourcePacksDir;
-@@ -340,7 +341,6 @@
+@@ -340,7 +344,6 @@
          this.sessionService = new YggdrasilAuthenticationService(this.proxy, UUID.randomUUID().toString()).createMinecraftSessionService();
          this.session = gameConfig.userInfo.session;
          LOGGER.info("Setting user: {}", this.session.getUsername());
@@ -16,7 +25,7 @@
          this.isDemo = gameConfig.gameInfo.isDemo;
          this.displayWidth = gameConfig.displayInfo.width > 0 ? gameConfig.displayInfo.width : 1;
          this.displayHeight = gameConfig.displayInfo.height > 0 ? gameConfig.displayInfo.height : 1;
-@@ -416,7 +416,7 @@
+@@ -416,7 +419,7 @@
              {
                  this.addGraphicsAndWorldToCrashReport(reportedexception.getCrashReport());
                  this.freeMemory();
@@ -25,7 +34,7 @@
                  this.displayCrashReport(reportedexception.getCrashReport());
              }
              catch (Throwable throwable1)
-@@ -460,10 +460,10 @@
+@@ -460,16 +463,16 @@
          this.resourceManager = new SimpleReloadableResourceManager(this.metadataSerializer);
          this.languageManager = new LanguageManager(this.metadataSerializer, this.gameSettings.language);
          this.resourceManager.registerReloadListener(this.languageManager);
@@ -38,7 +47,21 @@
          this.skinManager = new SkinManager(this.renderEngine, new File(this.fileAssets, "skins"), this.sessionService);
          this.saveLoader = new AnvilSaveConverter(new File(this.gameDir, "saves"), this.dataFixer);
          this.soundHandler = new SoundHandler(this.resourceManager, this.gameSettings);
-@@ -483,6 +483,8 @@
+         this.resourceManager.registerReloadListener(this.soundHandler);
+         this.musicTicker = new MusicTicker(this);
+-        this.fontRenderer = new FontRenderer(this.gameSettings, new ResourceLocation("textures/font/ascii.png"), this.renderEngine, false);
++        this.fontRenderer = FontRenderers.initialize(FontRole.DEFAULT);
+ 
+         if (this.gameSettings.language != null)
+         {
+@@ -477,12 +480,14 @@
+             this.fontRenderer.setBidiFlag(this.languageManager.isCurrentLanguageBidirectional());
+         }
+ 
+-        this.standardGalacticFontRenderer = new FontRenderer(this.gameSettings, new ResourceLocation("textures/font/ascii_sga.png"), this.renderEngine, false);
++        this.standardGalacticFontRenderer = FontRenderers.initialize(FontRole.ENCHANTING);
+         this.resourceManager.registerReloadListener(this.fontRenderer);
+         this.resourceManager.registerReloadListener(this.standardGalacticFontRenderer);
          this.resourceManager.registerReloadListener(new GrassColorReloadListener());
          this.resourceManager.registerReloadListener(new FoliageColorReloadListener());
          this.mouseHelper = new MouseHelper();
@@ -47,7 +70,7 @@
          this.checkGLError("Pre startup");
          GlStateManager.enableTexture2D();
          GlStateManager.shadeModel(7425);
-@@ -496,19 +498,24 @@
+@@ -496,19 +501,24 @@
          GlStateManager.loadIdentity();
          GlStateManager.matrixMode(5888);
          this.checkGLError("Startup");
@@ -72,7 +95,7 @@
          this.entityRenderer = new EntityRenderer(this, this.resourceManager);
          this.resourceManager.registerReloadListener(this.entityRenderer);
          this.blockRenderDispatcher = new BlockRendererDispatcher(this.modelManager.getBlockModelShapes(), this.blockColors);
-@@ -519,23 +526,28 @@
+@@ -519,23 +529,28 @@
          this.resourceManager.registerReloadListener(this.searchTreeManager);
          GlStateManager.viewport(0, 0, this.displayWidth, this.displayHeight);
          this.effectRenderer = new ParticleManager(this.world, this.renderEngine);
@@ -104,7 +127,7 @@
          if (this.gameSettings.fullScreen && !this.fullscreen)
          {
              this.toggleFullscreen();
-@@ -600,34 +612,13 @@
+@@ -600,34 +615,13 @@
          this.metadataSerializer.registerMetadataSectionType(new LanguageMetadataSectionSerializer(), LanguageMetadataSection.class);
      }
  
@@ -113,8 +136,7 @@
      {
          Display.setResizable(true);
 -        Display.setTitle("Minecraft 1.12.2");
-+        Display.setTitle("Outlands");
- 
+-
 -        try
 -        {
 -            Display.create(new PixelFormat().withDepthBits(24));
@@ -138,12 +160,14 @@
 -
 -            Display.create();
 -        }
++        Display.setTitle("Outlands");
++
 +        Display.create((new PixelFormat()).withDepthBits(24));
 +        net.minecraftforge.client.ForgeHooksClient.initializeLoadingTracker();
      }
  
      private void setInitialDisplayMode() throws LWJGLException
-@@ -666,7 +657,7 @@
+@@ -666,7 +660,7 @@
              }
              catch (IOException ioexception)
              {
@@ -152,7 +176,7 @@
              }
              finally
              {
-@@ -710,6 +701,7 @@
+@@ -710,6 +704,7 @@
  
      private void startTimerHackThread()
      {
@@ -160,7 +184,7 @@
          Thread thread = new Thread("Timer hack thread")
          {
              @Override
-@@ -728,6 +720,7 @@
+@@ -728,6 +723,7 @@
              }
          };
          thread.setDaemon(true);
@@ -168,7 +192,7 @@
          thread.start();
      }
  
-@@ -743,21 +736,23 @@
+@@ -743,21 +739,23 @@
          File file2 = new File(file1, "crash-" + new SimpleDateFormat("yyyy-MM-dd_HH.mm.ss").format(new Date()) + "-client.txt");
          Bootstrap.printToSYSOUT(crashReportIn.getCompleteReport());
  
@@ -195,7 +219,7 @@
      }
  
      public boolean isUnicode()
-@@ -765,6 +760,7 @@
+@@ -765,6 +763,7 @@
          return this.languageManager.isCurrentLocaleUnicode() || this.gameSettings.forceUnicodeFont;
      }
  
@@ -203,7 +227,7 @@
      public void refreshResources()
      {
          List<IResourcePack> list = Lists.newArrayList(this.defaultResourcePacks);
-@@ -790,7 +786,7 @@
+@@ -790,7 +789,7 @@
          }
          catch (RuntimeException runtimeexception)
          {
@@ -212,7 +236,7 @@
              list.clear();
              list.addAll(this.defaultResourcePacks);
              this.resourcePackRepository.setRepositories(Collections.emptyList());
-@@ -964,11 +960,6 @@
+@@ -964,11 +963,6 @@
  
      public void displayGuiScreen(@Nullable GuiScreen guiScreenIn)
      {
@@ -224,7 +248,7 @@
          if (guiScreenIn == null && this.world == null)
          {
              guiScreenIn = new GuiMainMenu();
-@@ -978,6 +969,17 @@
+@@ -978,6 +972,17 @@
              guiScreenIn = new GuiGameOver(null);
          }
  
@@ -242,7 +266,23 @@
          if (guiScreenIn instanceof GuiMainMenu || guiScreenIn instanceof GuiMultiplayer)
          {
              this.gameSettings.showDebugInfo = false;
-@@ -1088,7 +1090,7 @@
+@@ -1043,6 +1048,7 @@
+         }
+         finally
+         {
++            FontRenderers.shutdown();
+             Display.destroy();
+ 
+             if (!this.hasCrashed)
+@@ -1056,6 +1062,7 @@
+ 
+     private void runGameLoop() throws IOException
+     {
++        FontRenderers.beginFrame();
+         long i = System.nanoTime();
+         this.profiler.startSection("root");
+ 
+@@ -1088,7 +1095,7 @@
          long i1 = System.nanoTime() - l;
          this.checkGLError("Pre render");
          this.profiler.endStartSection("sound");
@@ -251,7 +291,7 @@
          this.profiler.endSection();
          this.profiler.startSection("render");
          GlStateManager.pushMatrix();
-@@ -1100,11 +1102,14 @@
+@@ -1100,11 +1107,14 @@
  
          if (!this.skipRenderWorld)
          {
@@ -266,7 +306,7 @@
          }
  
          this.profiler.endSection();
-@@ -1203,7 +1208,15 @@
+@@ -1203,7 +1213,15 @@
  
      protected void checkWindowResize()
      {
@@ -283,7 +323,7 @@
          {
              int i = this.displayWidth;
              int j = this.displayHeight;
-@@ -1469,10 +1482,9 @@
+@@ -1469,10 +1487,9 @@
              {
                  BlockPos blockpos = this.objectMouseOver.getBlockPos();
  
@@ -296,7 +336,7 @@
                      this.player.swingArm(EnumHand.MAIN_HAND);
                  }
              }
-@@ -1506,7 +1518,7 @@
+@@ -1506,7 +1523,7 @@
                      case BLOCK:
                          BlockPos blockpos = this.objectMouseOver.getBlockPos();
  
@@ -305,7 +345,7 @@
                          {
                              this.playerController.clickBlock(blockpos, this.objectMouseOver.sideHit);
                              break;
-@@ -1520,6 +1532,7 @@
+@@ -1520,6 +1537,7 @@
                          }
  
                          this.player.resetCooldown();
@@ -313,7 +353,7 @@
                  }
  
                  this.player.swingArm(EnumHand.MAIN_HAND);
-@@ -1594,6 +1607,7 @@
+@@ -1594,6 +1612,7 @@
                          }
                      }
  
@@ -321,7 +361,7 @@
                      if (!itemstack.isEmpty() && this.playerController.processRightClick(this.player, this.world, enumhand) == EnumActionResult.SUCCESS
                         )
                      {
-@@ -1607,43 +1621,17 @@
+@@ -1607,43 +1626,17 @@
  
      public void toggleFullscreen()
      {
@@ -372,7 +412,7 @@
  
              if (this.currentScreen != null)
              {
-@@ -1654,13 +1642,17 @@
+@@ -1654,13 +1647,17 @@
                  this.updateFramebufferSize();
              }
  
@@ -392,7 +432,7 @@
          }
      }
  
-@@ -1701,6 +1693,8 @@
+@@ -1701,6 +1698,8 @@
              this.rightClickDelayTimer--;
          }
  
@@ -401,7 +441,7 @@
          this.profiler.startSection("gui");
  
          if (!this.isGamePaused)
-@@ -1907,6 +1901,7 @@
+@@ -1907,6 +1906,7 @@
          }
  
          this.profiler.endSection();
@@ -409,7 +449,7 @@
          this.systemTime = getSystemTime();
      }
  
-@@ -1974,8 +1969,7 @@
+@@ -1974,8 +1974,7 @@
                  }
                  else
                  {
@@ -419,7 +459,7 @@
                  }
  
                  if (this.gameSettings.showDebugProfilerChart)
-@@ -1996,7 +1990,7 @@
+@@ -1996,7 +1995,7 @@
              }
              else
              {
@@ -428,7 +468,7 @@
  
                  if (i == 61)
                  {
-@@ -2012,6 +2006,7 @@
+@@ -2012,6 +2011,7 @@
                      }
                  }
              }
@@ -436,16 +476,16 @@
          }
  
          this.processKeyBinds();
-@@ -2260,21 +2255,26 @@
+@@ -2260,19 +2260,24 @@
      {
          while (Mouse.next())
          {
--            int i = Mouse.getEventButton();
--            KeyBinding.setKeyBindState(i - 100, Mouse.getEventButtonState());
 +            if (net.minecraftforge.client.ForgeHooksClient.postMouseEvent()) continue;
- 
++
+             int i = Mouse.getEventButton();
+-            KeyBinding.setKeyBindState(i - 100, Mouse.getEventButtonState());
+-
 -            if (Mouse.getEventButtonState())
-+            int i = Mouse.getEventButton();
 +            if (i >= 0)
              {
 -                if (this.player.isSpectator() && i == 2)
@@ -459,17 +499,15 @@
 -                    KeyBinding.onTick(i - 100);
 +                    KeyBinding.onInputEvent(i - 100, Mouse.getEventButtonState(), false, Mouse.getEventSnapshot());
                  }
-             }
- 
++            }
++
 +            if (Mouse.getEventButtonState() && this.player.isSpectator() && i == 2)
 +            {
 +                this.ingameGUI.getSpectatorGui().onMiddleClick();
-+            }
-+
-             long j = getSystemTime() - this.systemTime;
+             }
  
-             if (j <= 200L)
-@@ -2315,6 +2315,7 @@
+             long j = getSystemTime() - this.systemTime;
+@@ -2315,6 +2320,7 @@
                      this.currentScreen.handleMouseInput();
                  }
              }
@@ -477,7 +515,7 @@
          }
      }
  
-@@ -2332,6 +2333,7 @@
+@@ -2332,6 +2338,7 @@
  
      public void launchIntegratedServer(String folderName, String worldName, @Nullable WorldSettings worldSettingsIn)
      {
@@ -485,7 +523,7 @@
          this.loadWorld(null);
          System.gc();
          ISaveHandler isavehandler = this.saveLoader.getSaveLoader(folderName, false);
-@@ -2378,6 +2380,12 @@
+@@ -2378,6 +2385,12 @@
  
          while (!this.integratedServer.serverIsInRunLoop())
          {
@@ -498,7 +536,7 @@
              String s = this.integratedServer.getUserMessage();
  
              if (s != null)
-@@ -2402,8 +2410,14 @@
+@@ -2402,8 +2415,14 @@
          SocketAddress socketaddress = this.integratedServer.getNetworkSystem().addLocalEndpoint();
          NetworkManager networkmanager = NetworkManager.provideLocalClient(socketaddress);
          networkmanager.setNetHandler(new NetHandlerLoginClient(networkmanager, this, null));
@@ -515,7 +553,7 @@
          this.networkManager = networkmanager;
      }
  
-@@ -2414,6 +2428,8 @@
+@@ -2414,6 +2433,8 @@
  
      public void loadWorld(@Nullable WorldClient worldClientIn, String loadingMessage)
      {
@@ -524,7 +562,7 @@
          if (worldClientIn == null)
          {
              NetHandlerPlayClient nethandlerplayclient = this.getConnection();
-@@ -2426,6 +2442,18 @@
+@@ -2426,6 +2447,18 @@
              if (this.integratedServer != null && this.integratedServer.isAnvilFileSet())
              {
                  this.integratedServer.initiateShutdown();
@@ -543,7 +581,7 @@
              }
  
              this.integratedServer = null;
-@@ -2449,6 +2477,7 @@
+@@ -2449,6 +2482,7 @@
              this.ingameGUI.resetPlayersOverlayFooterHeader();
              this.setServerData(null);
              this.integratedServerIsRunning = false;
@@ -551,7 +589,7 @@
          }
  
          this.soundHandler.stopSounds();
-@@ -2465,6 +2494,7 @@
+@@ -2465,6 +2499,7 @@
          }
  
          TileEntityRendererDispatcher.instance.setWorld(worldClientIn);
@@ -559,7 +597,7 @@
  
          if (worldClientIn != null)
          {
-@@ -2526,6 +2556,7 @@
+@@ -2526,6 +2561,7 @@
                                   this.player == null ? new RecipeBook() : this.player.getRecipeBook()
                               );
          this.player.getDataManager().setEntryValues(entityplayersp.getDataManager().getAll());
@@ -567,7 +605,7 @@
          this.player.dimension = dimension;
          this.renderViewEntity = this.player;
          this.player.preparePlayerToSpawn();
-@@ -2573,159 +2604,8 @@
+@@ -2573,159 +2609,8 @@
      {
          if (this.objectMouseOver != null && this.objectMouseOver.typeOfHit != RayTraceResult.Type.MISS)
          {
@@ -729,7 +767,7 @@
          }
      }
  
-@@ -2773,7 +2653,14 @@
+@@ -2773,7 +2658,14 @@
          {
              public String call()
              {
@@ -745,7 +783,7 @@
              }
          });
          theCrash.getCategory().addDetail("GL Caps", new ICrashReportDetail<String>()
-@@ -2878,6 +2765,7 @@
+@@ -2878,6 +2770,7 @@
          return instance;
      }
  
@@ -753,7 +791,7 @@
      public ListenableFuture<Object> scheduleResourcesRefresh()
      {
          return this.addScheduledTask(new Runnable()
-@@ -3056,18 +2944,8 @@
+@@ -3056,18 +2949,8 @@
  
      public static int getGLMaximumTextureSize()
      {
@@ -774,7 +812,7 @@
      }
  
      @Override
-@@ -3200,6 +3078,9 @@
+@@ -3200,6 +3083,9 @@
          }
          else if (this.player != null)
          {
@@ -784,7 +822,7 @@
              if (this.player.world.provider instanceof WorldProviderHell)
              {
                  return MusicTicker.MusicType.NETHER;
-@@ -3231,11 +3112,11 @@
+@@ -3231,11 +3117,11 @@
              {
                  if (Keyboard.getEventKeyState())
                  {
@@ -798,7 +836,7 @@
                      {
                          this.ingameGUI
                          .getChatGUI()
-@@ -3253,6 +3134,7 @@
+@@ -3253,6 +3139,7 @@
                          }
                      }
                  }
@@ -806,7 +844,7 @@
              }
          }
      }
-@@ -3291,7 +3173,7 @@
+@@ -3291,7 +3178,7 @@
              }
              catch (Exception exception)
              {
@@ -815,7 +853,7 @@
              }
          }
          else
-@@ -3384,6 +3266,12 @@
+@@ -3384,6 +3271,12 @@
          return this.blockColors;
      }
  
@@ -828,13 +866,14 @@
      public boolean isReducedDebug()
      {
          return this.player != null && this.player.hasReducedDebug() || this.gameSettings.reducedDebugInfo;
-@@ -3398,4 +3286,9 @@
+@@ -3397,5 +3290,10 @@
+     public Tutorial getTutorial()
      {
          return this.tutorial;
-     }
++    }
 +
 +    public SearchTreeManager getSearchTreeManager()
 +    {
 +        return this.searchTreeManager;
-+    }
+     }
  }
