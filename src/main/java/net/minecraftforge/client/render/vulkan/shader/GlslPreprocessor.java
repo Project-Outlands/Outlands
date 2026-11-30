@@ -72,6 +72,24 @@ public final class GlslPreprocessor {
      *         and its version untouched, which is what {@code gl_FragColor} in a 1.50 shader needs.
      */
     public static String forVulkan(String source, GlslCompiler.Stage stage) {
+        return forVulkan(source, stage, false);
+    }
+
+    /**
+     * Rewrites {@code source}, optionally for a draw that reads the terrain's compact vertex layout.
+     *
+     * <p><b>Why a variant and not a second preprocessor.</b> Everything except the attribute declarations is identical:
+     * the version rewrite, {@code attribute}/{@code varying}, {@code gl_FragColor}, the uniform block, and the wrapper
+     * that fills the fixed-function defaults and calls the shader's own {@code main}. Only where those defaults
+     * <i>come from</i> differs - a 28-byte float vertex on the stream path, a 16-byte packed one on the terrain - and
+     * the wrapper already exists to bridge exactly that.</p>
+     *
+     * <p><b>What the terrain layout gives.</b> Three attributes: {@code ivec4} relative position with the lightmap
+     * packed into its fourth component, {@code vec2} uv, {@code vec4} baked colour. The chunk's offset from the camera
+     * rides in the push constant, because a per-chunk draw is what a program-bearing layer gets. There is no normal:
+     * a shader that reads {@code gl_Normal} cannot be served and has to be refused by name rather than fed a zero.</p>
+     */
+    public static String forVulkan(String source, GlslCompiler.Stage stage, boolean terrainAttributes) {
         if (source == null) {
             throw new IllegalArgumentException("shader source is null");
         }
@@ -126,7 +144,7 @@ public final class GlslPreprocessor {
             // collide with a shader's own identifier.
             rewritten.add(versionIndex + 1, "out vec4 outlandsFragColor;");
         }
-        versionIndex = injectFixedFunctionBuiltins(rewritten, versionIndex, source, stage);
+        versionIndex = injectFixedFunctionBuiltins(rewritten, versionIndex, source, stage, terrainAttributes);
         int effectiveVersion = version < 140 ? 450 : version;
         return wrapPlainUniforms(rewritten, versionIndex, effectiveVersion);
     }
@@ -212,7 +230,7 @@ public final class GlslPreprocessor {
      * @return the index of the version line after the insertions, which the caller uses to place the uniform block
      */
     private static int injectFixedFunctionBuiltins(List<String> lines, int versionIndex, String source,
-                                                   GlslCompiler.Stage stage) {
+                                                   GlslCompiler.Stage stage, boolean terrainAttributes) {
         boolean vertex = stage == GlslCompiler.Stage.VERTEX;
         List<String> inject = new ArrayList<>();
         if (vertex) {
@@ -221,14 +239,34 @@ public final class GlslPreprocessor {
                     || containsWord(source, "gl_MultiTexCoord0") || containsWord(source, "gl_MultiTexCoord1")
                     || containsWord(source, "gl_ModelViewProjectionMatrix")
                     || containsWord(source, "gl_ModelViewMatrix")) {
-                inject.add("layout(location = 0) in vec4 outlandsVertex;");
-                inject.add("layout(location = 1) in vec4 outlandsVertexColor;");
-                inject.add("layout(location = 2) in vec2 outlandsUv;");
-                inject.add("layout(location = 3) in vec2 outlandsLightmap;");
+                if (terrainAttributes) {
+                    // The compact terrain vertex, field for field (TerrainVertexFormat): 3x int16 relative position at
+                    // 1/512 of a block plus two packed light values in the fourth int16, then u16 unorm uv, then u8
+                    // unorm baked colour. The chunk's offset from the camera rides in the push constant, because a
+                    // per-chunk draw is what a program-bearing layer gets - there is no instance id to index a chunk
+                    // table with.
+                    inject.add("layout(location = 0) in ivec4 outlandsVertexLight;");
+                    inject.add("layout(location = 1) in vec2 outlandsUv;");
+                    inject.add("layout(location = 2) in vec4 outlandsVertexColor;");
+                } else {
+                    inject.add("layout(location = 0) in vec4 outlandsVertex;");
+                    inject.add("layout(location = 1) in vec4 outlandsVertexColor;");
+                    inject.add("layout(location = 2) in vec2 outlandsUv;");
+                    inject.add("layout(location = 3) in vec2 outlandsLightmap;");
+                }
                 // The same push constant the stream shader declares, at the same offset: the backend sends one matrix
                 // with every draw and both shaders read it.
-                inject.add("layout(push_constant) uniform OutlandsFfpMatrices { mat4 outlandsMvp; };");
-                inject.add("#define gl_Vertex outlandsVertex");
+                if (terrainAttributes) {
+                    // 64 of the block's 128 bytes, as the stream path uses them, plus 16 for the chunk offset. The
+                    // pipeline layout declares one 128-byte range, so a larger block inside it is compatible.
+                    inject.add("layout(push_constant) uniform OutlandsFfpMatrices {"
+                            + " mat4 outlandsMvp; vec4 outlandsChunkOffset; };");
+                    inject.add("#define gl_Vertex (vec4(vec3(outlandsVertexLight.xyz) / 512.0"
+                            + " + outlandsChunkOffset.xyz, 1.0))");
+                } else {
+                    inject.add("layout(push_constant) uniform OutlandsFfpMatrices { mat4 outlandsMvp; };");
+                    inject.add("#define gl_Vertex outlandsVertex");
+                }
                 inject.add("#define gl_Color outlandsVertexColor");
                 // Both multi-texture coordinates are the *interpolated varyings*, not the attributes: the lightmap
                 // attribute is a 16-bit unorm carrying a 0..240 coordinate, and GL hands a shader the raw number.
@@ -252,6 +290,12 @@ public final class GlslPreprocessor {
                             "the push constant block is 128 bytes and full, so the model-view matrix is approximated by"
                                     + " the model-view-projection one; a shader that reads it gets a projected value");
                 }
+                // The vertex stage may also *write* these, which GL allows: a shader assigns gl_TexCoord and
+                // gl_FrontColor itself and its values win, because the attributes are only the defaults. Without the
+                // aliases such a shader failed to compile at all - "gl_TexCoord: undeclared identifier" - which is a
+                // hard failure rather than a wrong picture.
+                inject.add("#define gl_TexCoord outlandsTexCoord");
+                inject.add("#define gl_FrontColor outlandsFfpColor");
                 inject.add("out vec4 outlandsTexCoord[2];");
                 inject.add("out vec4 outlandsFfpColor;");
                 lines.addAll(versionIndex + 1, inject);
@@ -262,7 +306,15 @@ public final class GlslPreprocessor {
                     lines.add("");
                     lines.add("void main() {");
                     lines.add("    outlandsTexCoord[0] = vec4(outlandsUv, 0.0, 1.0);");
-                    lines.add("    outlandsTexCoord[1] = vec4(outlandsLightmap * 65535.0, 0.0, 1.0);");
+                    if (terrainAttributes) {
+                        // The packed light bytes, handed over as the raw 0..240 GL coordinates. They are the low and
+                        // high halves of the fourth int16, so this is a mask and a shift rather than a
+                        // normalization - the same reason the attribute form is multiplied by 65535 below.
+                        lines.add("    outlandsTexCoord[1] = vec4(float(outlandsVertexLight.w & 0xFF),"
+                                + " float((outlandsVertexLight.w >> 8) & 0xFF), 0.0, 1.0);");
+                    } else {
+                        lines.add("    outlandsTexCoord[1] = vec4(outlandsLightmap * 65535.0, 0.0, 1.0);");
+                    }
                     lines.add("    outlandsFfpColor = outlandsVertexColor;");
                     lines.add("    outlandsMain();");
                     lines.add("}");
