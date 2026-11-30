@@ -48,6 +48,14 @@ public final class FramebufferBinds {
      * sequence.</p>
      */
     public static void bind(int target, int framebuffer) {
+        if (framebuffer < 0) {
+            // Not a name GL has. -1 is what a Framebuffer carries before anything created it, and a mod that binds an
+            // object it never created would otherwise record a target that cannot resolve and take the frame down.
+            FrameStates.reportSkippedOnce("glBindFramebuffer(-1)",
+                    "a framebuffer name of -1 is not one GL assigns; the binding is ignored rather than recorded as a"
+                            + " target that cannot exist");
+            return;
+        }
         if (target == GL_READ_FRAMEBUFFER || target == GL_FRAMEBUFFER) {
             read = framebuffer;
         }

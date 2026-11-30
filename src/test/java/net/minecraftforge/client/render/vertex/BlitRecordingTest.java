@@ -125,6 +125,15 @@ class BlitRecordingTest {
     }
 
     @Test
+    void anImpossibleFramebufferNameIsIgnoredRatherThanRecorded() {
+        // -1 is what a Framebuffer's name is before anything created it. Recording that as a target took the whole
+        // frame down with "the frame asked to draw into render target -1", so it is dropped and reported instead.
+        ShimGl.glBindFramebuffer(GL_DRAW_FRAMEBUFFER, -1);
+
+        assertTrue(FrameDraws.drain().isEmpty(), "a binding that names no framebuffer records nothing");
+    }
+
+    @Test
     void outsideAFrameNothingIsRecorded() {
         FrameDraws.drain();
         assertFalse(FrameDraws.isCollecting());
