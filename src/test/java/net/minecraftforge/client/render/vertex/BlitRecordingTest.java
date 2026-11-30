@@ -109,6 +109,22 @@ class BlitRecordingTest {
     }
 
     @Test
+    void theVanillaHelperEntryPointSharesTheSameState() {
+        // OpenBlocks' blitter calls OpenGlHelper.glBindFramebuffer, not GL30's, so the tracking has to live where both
+        // entry points reach it. With only the facade routing, the binding was reported as unsupported and the blit
+        // read whatever had been bound before.
+        net.minecraft.client.renderer.OpenGlHelper.glBindFramebuffer(GL_READ_FRAMEBUFFER, 11);
+        net.minecraft.client.renderer.OpenGlHelper.glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 13);
+
+        ShimGl.glBlitFramebuffer(0, 0, 4, 4, 0, 0, 4, 4, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+
+        List<FrameDraws.Operation> ops = FrameDraws.drain();
+        FrameDraws.Blit blit = (FrameDraws.Blit) assertInstanceOf(FrameDraws.Blit.class, ops.get(ops.size() - 1));
+        assertEquals(11, blit.source());
+        assertEquals(13, blit.destination());
+    }
+
+    @Test
     void outsideAFrameNothingIsRecorded() {
         FrameDraws.drain();
         assertFalse(FrameDraws.isCollecting());

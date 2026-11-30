@@ -419,24 +419,19 @@
      }
  
      public static boolean useVbo()
-@@ -630,6 +656,16 @@
+@@ -630,6 +656,11 @@
  
      public static void glBindFramebuffer(int target, int framebufferIn)
      {
 +        if (net.minecraftforge.client.render.state.backend.FrameStates.forNonGl() != null)
 +        {
-+            // Vanilla's own Framebuffer reaches the backend through its attached instance; this entry point is what a
-+            // mod calls with a framebuffer *it* created, and the backend has no render target for that handle. Binding
-+            // something else would be worse than saying so: journeymap, modularui and IvToolkit call this directly.
-+            net.minecraftforge.client.render.state.backend.FrameStates.reportSkippedOnce(
-+                    "glBindFramebuffer",
-+                    "a framebuffer the mod created has no render target here, so the binding is ignored");
++            net.minecraftforge.client.render.shim.FramebufferBinds.bind(target, framebufferIn);
 +            return;
 +        }
          if (framebufferSupported)
          {
              switch (framebufferType)
-@@ -684,6 +720,12 @@
+@@ -684,6 +715,12 @@
  
      public static void glDeleteFramebuffers(int framebufferIn)
      {
@@ -449,7 +444,7 @@
          if (framebufferSupported)
          {
              switch (framebufferType)
-@@ -702,6 +744,16 @@
+@@ -702,6 +739,16 @@
  
      public static int glGenFramebuffers()
      {
@@ -466,7 +461,7 @@
          if (!framebufferSupported)
          {
              return -1;
-@@ -782,6 +834,12 @@
+@@ -782,6 +829,12 @@
  
      public static int glCheckFramebufferStatus(int target)
      {
@@ -479,7 +474,7 @@
          if (!framebufferSupported)
          {
              return -1;
-@@ -804,6 +862,11 @@
+@@ -804,6 +857,11 @@
  
      public static void glFramebufferTexture2D(int target, int attachment, int textarget, int texture, int level)
      {
@@ -491,7 +486,7 @@
          if (framebufferSupported)
          {
              switch (framebufferType)
-@@ -822,6 +885,14 @@
+@@ -822,6 +880,14 @@
  
      public static void setActiveTexture(int texture)
      {
@@ -506,7 +501,7 @@
          if (arbMultitexture)
          {
              ARBMultitexture.glActiveTextureARB(texture);
-@@ -834,6 +905,9 @@
+@@ -834,6 +900,9 @@
  
      public static void setClientActiveTexture(int texture)
      {
@@ -516,7 +511,7 @@
          if (arbMultitexture)
          {
              ARBMultitexture.glClientActiveTextureARB(texture);
-@@ -846,6 +920,12 @@
+@@ -846,6 +915,12 @@
  
      public static void setLightmapTextureCoords(int target, float x, float y)
      {
@@ -529,7 +524,7 @@
          if (arbMultitexture)
          {
              ARBMultitexture.glMultiTexCoord2fARB(target, x, y);
-@@ -854,10 +934,17 @@
+@@ -854,10 +929,17 @@
          {
              GL13.glMultiTexCoord2f(target, x, y);
          }
@@ -547,7 +542,7 @@
          if (openGL14)
          {
              if (extBlendFuncSeparate)
-@@ -877,6 +964,12 @@
+@@ -877,6 +959,12 @@
  
      public static boolean isFramebufferEnabled()
      {
@@ -560,7 +555,7 @@
          return framebufferSupported && Minecraft.getMinecraft().gameSettings.fboEnable;
      }
  
-@@ -891,7 +984,9 @@
+@@ -891,7 +979,9 @@
          GlStateManager.depthMask(false);
          Tessellator tessellator = Tessellator.getInstance();
          BufferBuilder bufferbuilder = tessellator.getBuffer();
@@ -571,7 +566,7 @@
          bufferbuilder.begin(1, DefaultVertexFormats.POSITION_COLOR);
          bufferbuilder.pos(0.0, 0.0, 0.0).color(0, 0, 0, 255).endVertex();
          bufferbuilder.pos(p_188785_0_, 0.0, 0.0).color(0, 0, 0, 255).endVertex();
-@@ -900,7 +995,7 @@
+@@ -900,7 +990,7 @@
          bufferbuilder.pos(0.0, 0.0, 0.0).color(0, 0, 0, 255).endVertex();
          bufferbuilder.pos(0.0, 0.0, p_188785_0_).color(0, 0, 0, 255).endVertex();
          tessellator.draw();
@@ -580,7 +575,7 @@
          bufferbuilder.begin(1, DefaultVertexFormats.POSITION_COLOR);
          bufferbuilder.pos(0.0, 0.0, 0.0).color(255, 0, 0, 255).endVertex();
          bufferbuilder.pos(p_188785_0_, 0.0, 0.0).color(255, 0, 0, 255).endVertex();
-@@ -909,66 +1004,35 @@
+@@ -909,66 +999,35 @@
          bufferbuilder.pos(0.0, 0.0, 0.0).color(127, 127, 255, 255).endVertex();
          bufferbuilder.pos(0.0, 0.0, p_188785_0_).color(127, 127, 255, 255).endVertex();
          tessellator.draw();
