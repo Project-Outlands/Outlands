@@ -246,14 +246,27 @@ public final class FrameDraws {
             it.unimi.dsi.fastutil.longs.LongArrayList visibleChunks,
             boolean alphaTest,
             float alphaReference,
-            int alphaComparison
+            int alphaComparison,
+            /**
+             * The shader program that was bound when this layer was asked for, or {@code null} for the fixed pipeline.
+             *
+             * <p><b>Recorded because the layer's picture depends on it.</b> A mod draws a world effect by binding its
+             * own program and then calling {@code renderBlockLayer} - OpenBlocks' sky block does exactly that, with a
+             * shader that samples a copy of the frame - and that binding is frame-time state, gone by replay. The
+             * layer is a wrapper around the mod's program, not the other way round.</p>
+             *
+             * <p>Carried but not yet applied: every layer is drawn with the fixed terrain pipeline today, so a layer
+             * that arrives with a program is drawn from the block atlas and reported. Applying it needs a pipeline
+             * built from the program over the compact vertex layout, which is why the field exists now.</p>
+             */
+            net.minecraftforge.client.render.shader.GlShaders.Program program
     ) implements Operation {
         public TerrainLayer(int layer, float[] mvp) {
-            this(layer, mvp, 0.0, 0.0, 0.0, 0, 0.0f, 1.0f, 1.0f, null, null, false, 0.1f, 516);
+            this(layer, mvp, 0.0, 0.0, 0.0, 0, 0.0f, 1.0f, 1.0f, null, null, false, 0.1f, 516, null);
         }
 
         public TerrainLayer(int layer, float[] mvp, double viewX, double viewY, double viewZ) {
-            this(layer, mvp, viewX, viewY, viewZ, 0, 0.0f, 1.0f, 1.0f, null, null, false, 0.1f, 516);
+            this(layer, mvp, viewX, viewY, viewZ, 0, 0.0f, 1.0f, 1.0f, null, null, false, 0.1f, 516, null);
         }
 
         public TerrainLayer {
@@ -516,20 +529,21 @@ public final class FrameDraws {
      */
     public static boolean recordTerrainLayer(int layer, float[] mvp, double viewX, double viewY, double viewZ) {
         return recordTerrainLayer(layer, mvp, viewX, viewY, viewZ, 0, 0.0f, 1.0f, 1.0f, null, null,
-                false, 0.1f, 516);
+                false, 0.1f, 516, null);
     }
 
     public static boolean recordTerrainLayer(int layer, float[] mvp, double viewX, double viewY, double viewZ,
                                              int fogMode, float fogStart, float fogEnd, float fogDensity, float[] fogColor,
                                              it.unimi.dsi.fastutil.longs.LongArrayList visibleChunks,
-                                             boolean alphaTest, float alphaReference, int alphaComparison) {
+                                             boolean alphaTest, float alphaReference, int alphaComparison,
+                                             net.minecraftforge.client.render.shader.GlShaders.Program program) {
         if (!collecting) {
             return false;
         }
         synchronized (LOCK) {
             ACTIVE_DRAWS.add(new TerrainLayer(layer, mvp, viewX, viewY, viewZ,
                     fogMode, fogStart, fogEnd, fogDensity, fogColor, visibleChunks,
-                    alphaTest, alphaReference, alphaComparison));
+                    alphaTest, alphaReference, alphaComparison, program));
         }
         return true;
     }

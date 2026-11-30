@@ -203,7 +203,12 @@ public final class FrameStates {
         return net.minecraftforge.client.render.vertex.FrameDraws.recordTerrainLayer(
                 layer, values, viewX, viewY, viewZ,
                 fogMode, state.fogStart(), state.fogEnd(), state.fogDensity(), fogColor, visibleChunks,
-                state.alphaTestEnabled(), state.alphaReference(), state.alphaComparison());
+                state.alphaTestEnabled(), state.alphaReference(), state.alphaComparison(),
+                // The program in effect, which is what a mod binds before calling renderBlockLayer to draw a world
+                // effect with its own shader (OpenBlocks' sky block). Recorded now, applied when the terrain path has
+                // a pipeline for it.
+                net.minecraftforge.client.render.shader.GlShaders.program(
+                        net.minecraftforge.client.render.shader.GlShaders.currentProgram()));
     }
 
     public static void texEnv(int target, int parameterName, java.nio.FloatBuffer parameters) {

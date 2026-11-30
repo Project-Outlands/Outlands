@@ -53,9 +53,19 @@ final class VulkanTerrainLayer implements AutoCloseable {
     private final VulkanTextures textures;
     private final TerrainArenaPool arenaPool;
 
-    static final int NUM_LAYERS = net.minecraft.util.BlockRenderLayer.values().length;
+    /**
+     * How many render layers the terrain path can hold, which is not what
+     * {@code BlockRenderLayer.values().length} answers at startup.
+     *
+     * <p>A mod can add a layer - OpenMods' {@code custom_render_layers} does, and OpenBlocks draws its sky block in
+     * one - but that happens during mod initialisation, after this renderer has built its buckets. Sizing them from
+     * the vanilla count therefore indexed an array of four with four, and a fifth layer was either dropped in silence
+     * or threw on the render thread. Eight is twice the vanilla count and the same total: the indirect buffer keeps
+     * its {@link #MAX_INDIRECT_CAPACITY} commands, partitioned eight ways instead of four.</p>
+     */
+    static final int NUM_LAYERS = 8;
     static final int MAX_INDIRECT_CAPACITY = 65_536;
-    static final int LAYER_CAPACITY = MAX_INDIRECT_CAPACITY / NUM_LAYERS; // 16,384 per layer
+    static final int LAYER_CAPACITY = MAX_INDIRECT_CAPACITY / NUM_LAYERS; // 8,192 per layer
 
     private final VulkanBuffer[] indirectBuffers;
     private final VulkanBuffer[] chunkOffsetBuffers;
@@ -129,10 +139,9 @@ final class VulkanTerrainLayer implements AutoCloseable {
 
     private final Map<ChunkMeshCapture.Key, TerrainSlice> activeSlices = new HashMap<>();
     @SuppressWarnings("unchecked")
-    private final List<TerrainSlice>[] layerSlices = new List[net.minecraft.util.BlockRenderLayer.values().length];
+    private final List<TerrainSlice>[] layerSlices = new List[NUM_LAYERS];
     @SuppressWarnings("unchecked")
-    private final Long2ObjectOpenHashMap<TerrainSlice>[] layerSliceMaps =
-            new Long2ObjectOpenHashMap[net.minecraft.util.BlockRenderLayer.values().length];
+    private final Long2ObjectOpenHashMap<TerrainSlice>[] layerSliceMaps = new Long2ObjectOpenHashMap[NUM_LAYERS];
     private final ByteBuffer hostChunkOffsetStaging;
     private final ByteBuffer hostIndirectStaging;
     private final long hostOffsetStagingAddr;
@@ -342,8 +351,8 @@ final class VulkanTerrainLayer implements AutoCloseable {
             // presentation" - a black screen for a missing layer.
             net.minecraftforge.client.render.state.backend.FrameStates.reportSkippedOnce(
                     "chunk layer " + slice.layer(),
-                    "the mesh belongs to a render layer this renderer was not built for, so it is dropped rather than"
-                            + " indexed with");
+                    "the mesh belongs to a render layer beyond the " + layerSlices.length + " buckets this renderer has,"
+                            + " so it is dropped rather than indexed with");
             return;
         }
         List<TerrainSlice> list = layerSlices[slice.layer()];
@@ -465,7 +474,7 @@ final class VulkanTerrainLayer implements AutoCloseable {
      */
     void recordLayer(VkCommandBuffer commandBuffer, int slot, float[] cameraMatrix, int layer) {
         recordLayer(commandBuffer, slot, cameraMatrix, layer, 0.0, 0.0, 0.0, 0, 0.0f, 1.0f, 1.0f, null, null,
-                false, 0.1f, 516);
+                false, 0.1f, 516, null);
     }
 
     /**
@@ -474,7 +483,7 @@ final class VulkanTerrainLayer implements AutoCloseable {
     void recordLayer(VkCommandBuffer commandBuffer, int slot, float[] cameraMatrix, int layer,
                      double viewX, double viewY, double viewZ) {
         recordLayer(commandBuffer, slot, cameraMatrix, layer, viewX, viewY, viewZ, 0, 0.0f, 1.0f, 1.0f, null, null,
-                false, 0.1f, 516);
+                false, 0.1f, 516, null);
     }
 
     /**
@@ -488,7 +497,8 @@ final class VulkanTerrainLayer implements AutoCloseable {
     void recordLayer(VkCommandBuffer commandBuffer, int slot, float[] cameraMatrix, int layer,
                      double viewX, double viewY, double viewZ,
                      int fogMode, float fogStart, float fogEnd, float fogDensity, float[] fogColor,
-                     LongArrayList visibleChunks, boolean alphaTest, float alphaReference, int alphaComparison) {
+                     LongArrayList visibleChunks, boolean alphaTest, float alphaReference, int alphaComparison,
+                     net.minecraftforge.client.render.shader.GlShaders.Program program) {
         if (arenaPool == null || layer < 0) {
             return;
         }
@@ -500,13 +510,24 @@ final class VulkanTerrainLayer implements AutoCloseable {
             // and "the effect is on and the renderer cannot draw it".
             net.minecraftforge.client.render.state.backend.FrameStates.reportSkippedOnce(
                     "terrain layer " + layer,
-                    "this renderer was built for the " + layerSlices.length + " vanilla render layers, and a mod"
-                            + " registered more; the geometry in that layer is not drawn");
+                    "this renderer has room for " + layerSlices.length + " render layers (the vanilla four plus headroom"
+                            + " for mods) and this is one more; the geometry in it is not drawn");
             return;
         }
         List<TerrainSlice> list = layerSlices[layer];
         if (list.isEmpty() && (visibleChunks == null || visibleChunks.isEmpty())) {
             return;
+        }
+        if (program != null) {
+            // A mod bound its own shader around this layer - OpenBlocks' sky block wraps the transparent layer in a
+            // program that resamples a copy of the frame. The layer is still drawn, with the terrain pipeline and the
+            // block atlas, so the geometry appears with its own texture instead of the effect. Named once: the picture
+            // differs from a missing layer, and only one of the two means the renderer dropped something.
+            net.minecraftforge.client.render.state.backend.FrameStates.reportSkippedOnce(
+                    "terrain program",
+                    "a render layer was drawn while a shader program was bound, and the terrain path applies the fixed"
+                            + " pipeline to every layer; the geometry is drawn with the block atlas and the program's"
+                            + " uniforms are ignored");
         }
         int drawn = 0;
         int culled = 0;

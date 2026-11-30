@@ -167,8 +167,10 @@ class VulkanIndirectDrawTest {
 
     @Test
     void layerPartitioningAndCapacities() {
-        assertEquals(4, VulkanTerrainLayer.NUM_LAYERS);
-        assertEquals(16_384, VulkanTerrainLayer.LAYER_CAPACITY);
+        // Eight buckets, not the vanilla four: a mod can add a BlockRenderLayer, and OpenMods' custom_render_layers
+        // does - OpenBlocks draws its sky block in one. The total is unchanged, so each layer gets half of what it had.
+        assertEquals(8, VulkanTerrainLayer.NUM_LAYERS);
+        assertEquals(8_192, VulkanTerrainLayer.LAYER_CAPACITY);
         assertEquals(VulkanTerrainLayer.MAX_INDIRECT_CAPACITY,
                 VulkanTerrainLayer.NUM_LAYERS * VulkanTerrainLayer.LAYER_CAPACITY);
 

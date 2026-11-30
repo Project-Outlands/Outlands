@@ -491,7 +491,7 @@ final class VulkanStream implements AutoCloseable {
                                 terrainOp.viewX(), terrainOp.viewY(), terrainOp.viewZ(),
                                 terrainOp.fogMode(), terrainOp.fogStart(), terrainOp.fogEnd(),
                                 terrainOp.fogDensity(), terrainOp.fogColor(), terrainOp.visibleChunks(),
-                                terrainOp.alphaTest(), terrainOp.alphaReference(), terrainOp.alphaComparison());
+                                terrainOp.alphaTest(), terrainOp.alphaReference(), terrainOp.alphaComparison(), terrainOp.program());
                     }
                     // The terrain draw binds its own vertex buffer and descriptor set, so neither can be assumed by
                     // the next streamed draw: rebind the stream's buffer and forget the bound set.
