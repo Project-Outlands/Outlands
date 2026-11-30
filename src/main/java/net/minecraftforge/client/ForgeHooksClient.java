@@ -416,9 +416,20 @@ public class ForgeHooksClient
 
     public static void drawScreen(GuiScreen screen, int mouseX, int mouseY, float partialTicks)
     {
-        if (!MinecraftForge.EVENT_BUS.post(new GuiScreenEvent.DrawScreenEvent.Pre(screen, mouseX, mouseY, partialTicks)))
-            screen.drawScreen(mouseX, mouseY, partialTicks);
-        MinecraftForge.EVENT_BUS.post(new GuiScreenEvent.DrawScreenEvent.Post(screen, mouseX, mouseY, partialTicks));
+        // A screen is GUI stage, and the stage is recorded rather than derived: what a mod draws inside its own
+        // screen is indistinguishable from HUD geometry once it is in the operation list.
+        net.minecraftforge.client.render.stage.RenderStages.enter(
+                net.minecraftforge.client.render.stage.RenderStages.GUI);
+        try
+        {
+            if (!MinecraftForge.EVENT_BUS.post(new GuiScreenEvent.DrawScreenEvent.Pre(screen, mouseX, mouseY, partialTicks)))
+                screen.drawScreen(mouseX, mouseY, partialTicks);
+            MinecraftForge.EVENT_BUS.post(new GuiScreenEvent.DrawScreenEvent.Post(screen, mouseX, mouseY, partialTicks));
+        }
+        finally
+        {
+            net.minecraftforge.client.render.stage.RenderStages.exit();
+        }
     }
 
     public static float getFogDensity(EntityRenderer renderer, Entity entity, IBlockState state, float partial, float density)

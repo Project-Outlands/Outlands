@@ -38,7 +38,24 @@ public final class FrameDraws {
     private static final int GL_QUADS = 7;
 
     /** One thing the frame asked a backend to do, in the order it asked. */
-    public sealed interface Operation permits Draw, FramebufferCopy, ReadPixels, TerrainLayer, Clear, TargetBind {}
+    public sealed interface Operation permits Draw, FramebufferCopy, ReadPixels, TerrainLayer, Clear, TargetBind {
+
+        /**
+         * Which class of thing this operation draws, as {@link RenderStages} names them.
+         *
+         * <p><b>Recorded, not derived.</b> The stage is a property of the call site - which vanilla loop was running -
+         * and that information exists only while the frame is being built. A dump or a shader pack asking "which
+         * operations are terrain" has no way to recover it afterwards: two draws with identical state can be one
+         * entity and one block, and the difference is who issued them.</p>
+         *
+         * <p>{@code UNKNOWN} is an honest answer rather than a failure: the operations that are not draws (a target
+         * bind, a copy, a clear) do not belong to a visual class, and a draw issued outside every patched loop - which
+         * is every draw from a mod that is not inside the game's own renderer - is genuinely unattributed.</p>
+         */
+        default int stage() {
+            return net.minecraftforge.client.render.stage.RenderStages.UNKNOWN;
+        }
+    }
 
     /**
      * One recorded draw: its vertices plus the state it was issued with.
@@ -53,6 +70,7 @@ public final class FrameDraws {
         private byte[] vertices;
         private byte[] ownedBuffer;
         private final DrawState state;
+        private int stage = net.minecraftforge.client.render.stage.RenderStages.UNKNOWN;
 
         public Draw() {
             this.state = new DrawState();
@@ -96,6 +114,11 @@ public final class FrameDraws {
         public byte[] vertices() { return vertices; }
         public DrawState state() { return state; }
 
+        @Override
+        public int stage() { return stage; }
+
+        void setStage(int stage) { this.stage = stage; }
+
         /**
          * Whether {@code other} can be folded into this draw.
          *
@@ -104,11 +127,12 @@ public final class FrameDraws {
          * run of same-state glyphs: {@code FontRenderer} emits every glyph as its own {@code glBegin}/{@code glEnd},
          * and measured on a text-heavy frame that was 342 of 761 operations.</p>
          */
-        public boolean mergeableWith(int otherMode, VertexLayout otherLayout, DrawState otherState) {
+        public boolean mergeableWith(int otherMode, VertexLayout otherLayout, DrawState otherState, int otherStage) {
             return vertexCount > 0
                     && otherMode == mode
                     && (mode == GL_TRIANGLES || mode == GL_TRIANGLE_STRIP || mode == GL_QUADS)
                     && layout.equals(otherLayout)
+                    && otherStage == stage
                     && state.sameAs(otherState);
         }
 
@@ -220,6 +244,11 @@ public final class FrameDraws {
                 throw new IllegalArgumentException("an mvp matrix has 16 values, got " + mvp.length);
             }
         }
+
+        @Override
+        public int stage() {
+            return net.minecraftforge.client.render.stage.RenderStages.forBlockLayer(layer);
+        }
     }
 
     /**
@@ -280,6 +309,8 @@ public final class FrameDraws {
 
     /** Starts collecting. Called by a backend that will replay the list later in the frame. */
     public static void beginCollecting() {
+        // A frame begins with no stage: see RenderStages.reset.
+        net.minecraftforge.client.render.stage.RenderStages.reset();
         synchronized (LOCK) {
             ACTIVE_DRAWS.clear();
             poolCursor = 0;
@@ -352,9 +383,11 @@ public final class FrameDraws {
             throw new IllegalArgumentException("a draw of " + vertexCount + " vertices at stride " + layout.stride()
                     + " needs " + bytes + " bytes, the buffer has " + data.limit());
         }
+        // Read once: the stage belongs to the call site, and folding two draws would erase the boundary between them.
+        int stage = net.minecraftforge.client.render.stage.RenderStages.current();
         synchronized (LOCK) {
             Draw previous = lastRecordedDraw();
-            if (vertexCount > 0 && previous != null && previous.mergeableWith(mode, layout, state)) {
+            if (vertexCount > 0 && previous != null && previous.mergeableWith(mode, layout, state, stage)) {
                 previous.append(vertexCount, data, layout.stride());
                 return true;
             }
@@ -363,6 +396,7 @@ public final class FrameDraws {
             // replace if the texture were selected per draw rather than per bind.
             Draw draw = obtainDraw();
             draw.set(layout, mode, vertexCount, data, bytes, state);
+            draw.setStage(stage);
             ACTIVE_DRAWS.add(draw);
         }
         return true;
@@ -396,6 +430,7 @@ public final class FrameDraws {
         synchronized (LOCK) {
             Draw draw = obtainDraw();
             draw.set(layout, mode, vertexCount, vertices, state);
+            draw.setStage(net.minecraftforge.client.render.stage.RenderStages.current());
             ACTIVE_DRAWS.add(draw);
         }
         return true;

@@ -164,8 +164,42 @@ public final class RenderStages {
         stack[0] = depth - 1;
     }
 
+    /**
+     * Forgets whatever stage the current thread was in.
+     *
+     * <p>Called when a frame starts collecting, so a stage that leaked out of a frame - a patched call site whose
+     * {@code finally} did not run because the thread died with the game, or a mod that entered a stage and never left
+     * it - cannot attribute the next frame's draws. The invariant is worth stating: <b>a frame begins with no stage</b>,
+     * and anything recorded before a call site enters one is {@link #UNKNOWN}.</p>
+     */
+    public static void reset() {
+        int[] stack = CURRENT.get();
+        stack[0] = 0;
+    }
+
     /** The stages in draw order. */
     public static int[] order() {
         return ORDER.clone();
+    }
+
+    /**
+     * The terrain stage a {@code BlockRenderLayer} ordinal belongs to.
+     *
+     * <p>The mapping lives here rather than at each call site because there are two: the recorder stamps the caller's
+     * stage when the layer is issued, and a recorded terrain operation names its stage from the same layer value after
+     * the fact. Two copies of a four-way switch is one copy too many - they would disagree the first time a layer is
+     * added.</p>
+     *
+     * <p>{@code BlockRenderLayer} is {@code SOLID, CUTOUT_MIPPED, CUTOUT, TRANSLUCENT} in 1.12, which is also the order
+     * the game draws them in.</p>
+     */
+    public static int forBlockLayer(int ordinal) {
+        return switch (ordinal) {
+            case 0 -> TERRAIN_SOLID;
+            case 1 -> TERRAIN_CUTOUT_MIPPED;
+            case 2 -> TERRAIN_CUTOUT;
+            case 3 -> TERRAIN_TRANSLUCENT;
+            default -> UNKNOWN;
+        };
     }
 }

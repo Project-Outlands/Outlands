@@ -95,7 +95,18 @@
          }
  
          GlStateManager.translate(0.0F, -f, 0.0F);
-@@ -821,6 +815,7 @@
+@@ -788,6 +782,10 @@
+ 
+     private void renderHand(float partialTicks, int pass)
+     {
++        // The first-person hand and everything drawn with it.
++        net.minecraftforge.client.render.stage.RenderStages.enter(net.minecraftforge.client.render.stage.RenderStages.HAND);
++        try
++        {
+         if (!this.debugView)
+         {
+             GlStateManager.matrixMode(5889);
+@@ -821,6 +819,7 @@
              boolean flag = this.mc.getRenderViewEntity() instanceof EntityLivingBase
                             && ((EntityLivingBase)this.mc.getRenderViewEntity()).isPlayerSleeping();
  
@@ -103,7 +114,20 @@
              if (this.mc.gameSettings.thirdPersonView == 0
                      && !flag
                      && !this.mc.gameSettings.hideGUI
-@@ -904,50 +899,67 @@
+@@ -844,6 +843,12 @@
+                 this.applyBobbing(partialTicks);
+             }
+         }
++    
++        }
++        finally
++        {
++            net.minecraftforge.client.render.stage.RenderStages.exit();
++        }
+     }
+ 
+     public void disableLightmap()
+@@ -904,50 +909,67 @@
  
                      float f4 = f2 * (f * 0.65F + 0.35F);
                      float f5 = f2 * (f * 0.65F + 0.35F);
@@ -203,7 +227,7 @@
                      }
  
                      if (f10 > 1.0F)
-@@ -955,43 +967,43 @@
+@@ -955,43 +977,43 @@
                          f10 = 1.0F;
                      }
  
@@ -273,7 +297,7 @@
                      }
  
                      if (f10 < 0.0F)
-@@ -999,23 +1011,16 @@
+@@ -999,23 +1021,16 @@
                          f10 = 0.0F;
                      }
  
@@ -303,7 +327,7 @@
                  this.lightmapTexture.updateDynamicTexture();
                  this.lightmapUpdateNeeded = false;
                  this.mc.profiler.endSection();
-@@ -1077,13 +1082,21 @@
+@@ -1077,13 +1092,21 @@
                  this.smoothCamPartialTicks = partialTicks;
                  f2 = this.smoothCamFilterX * f4;
                  f3 = this.smoothCamFilterY * f4;
@@ -327,7 +351,7 @@
              }
          }
  
-@@ -1099,7 +1112,9 @@
+@@ -1099,7 +1122,9 @@
              final int l1 = j1 - Mouse.getY() * j1 / this.mc.displayHeight - 1;
              int i2 = this.mc.gameSettings.limitFramerate;
  
@@ -338,7 +362,25 @@
              {
                  this.mc.profiler.startSection("level");
                  int j = Math.min(Minecraft.getDebugFPS(), i2);
-@@ -1156,6 +1171,10 @@
+@@ -1142,7 +1167,17 @@
+                     GlStateManager.alphaFunc(516, 0.1F);
+                     this.setupOverlayRendering();
+                     this.renderItemActivation(i1, j1, partialTicks);
++                    // The HUD and every overlay it draws are the GUI stage. Screens are tagged in
++                    // ForgeHooksClient.drawScreen, which is where vanilla's own call ends up.
++                    net.minecraftforge.client.render.stage.RenderStages.enter(net.minecraftforge.client.render.stage.RenderStages.GUI);
++                    try
++                    {
+                     this.mc.ingameGUI.renderGameOverlay(partialTicks);
++                    }
++                    finally
++                    {
++                        net.minecraftforge.client.render.stage.RenderStages.exit();
++                    }
+                 }
+ 
+                 this.mc.profiler.endSection();
+@@ -1156,6 +1191,10 @@
                  GlStateManager.loadIdentity();
                  this.setupOverlayRendering();
                  this.renderEndNanoTime = System.nanoTime();
@@ -349,7 +391,7 @@
              }
  
              if (this.mc.currentScreen != null)
-@@ -1164,7 +1183,7 @@
+@@ -1164,7 +1203,7 @@
  
                  try
                  {
@@ -358,7 +400,7 @@
                  }
                  catch (Throwable throwable)
                  {
-@@ -1213,6 +1232,16 @@
+@@ -1213,6 +1252,16 @@
                  && this.mc.renderGlobal.hasNoChunkUpdates()
                  && !this.mc.getIntegratedServer().isWorldIconSet())
          {
@@ -375,7 +417,7 @@
              BufferedImage bufferedimage = ScreenShotHelper.createScreenshot(
                                                this.mc.displayWidth, this.mc.displayHeight, this.mc.getFramebuffer()
                                            );
-@@ -1241,7 +1270,7 @@
+@@ -1241,7 +1290,7 @@
              }
              catch (IOException ioexception)
              {
@@ -384,7 +426,7 @@
              }
          }
      }
-@@ -1273,7 +1302,7 @@
+@@ -1273,7 +1322,7 @@
  
                      if (this.mc.playerController.getCurrentGameType() == GameType.SPECTATOR)
                      {
@@ -393,7 +435,7 @@
                      }
                      else
                      {
-@@ -1331,7 +1360,7 @@
+@@ -1331,7 +1380,7 @@
          GlStateManager.clear(16640);
          this.mc.profiler.endStartSection("camera");
          this.setupCameraTransform(partialTicks, pass);
@@ -402,7 +444,7 @@
          this.mc.profiler.endStartSection("frustum");
          ClippingHelperImpl.getInstance();
          this.mc.profiler.endStartSection("culling");
-@@ -1391,7 +1420,9 @@
+@@ -1391,7 +1440,9 @@
          GlStateManager.disableAlpha();
          renderglobal.renderBlockLayer(BlockRenderLayer.SOLID, partialTicks, pass, entity);
          GlStateManager.enableAlpha();
@@ -412,7 +454,7 @@
          this.mc.getTextureManager().getTexture(TextureMap.LOCATION_BLOCKS_TEXTURE).setBlurMipmap(false, false);
          renderglobal.renderBlockLayer(BlockRenderLayer.CUTOUT, partialTicks, pass, entity);
          this.mc.getTextureManager().getTexture(TextureMap.LOCATION_BLOCKS_TEXTURE).restoreLastBlurMipmap();
-@@ -1405,7 +1436,9 @@
+@@ -1405,7 +1456,9 @@
              GlStateManager.pushMatrix();
              RenderHelper.enableStandardItemLighting();
              this.mc.profiler.endStartSection("entities");
@@ -422,7 +464,7 @@
              RenderHelper.disableStandardItemLighting();
              this.disableLightmap();
          }
-@@ -1418,6 +1451,7 @@
+@@ -1418,6 +1471,7 @@
              EntityPlayer entityplayer = (EntityPlayer)entity;
              GlStateManager.disableAlpha();
              this.mc.profiler.endStartSection("outline");
@@ -430,7 +472,7 @@
              renderglobal.drawSelectionBox(entityplayer, this.mc.objectMouseOver, 0, partialTicks);
              GlStateManager.enableAlpha();
          }
-@@ -1468,6 +1502,17 @@
+@@ -1468,6 +1522,17 @@
          GlStateManager.shadeModel(7425);
          this.mc.profiler.endStartSection("translucent");
          renderglobal.renderBlockLayer(BlockRenderLayer.TRANSLUCENT, partialTicks, pass, entity);
@@ -448,7 +490,7 @@
          GlStateManager.shadeModel(7424);
          GlStateManager.depthMask(true);
          GlStateManager.enableCull();
-@@ -1480,6 +1525,9 @@
+@@ -1480,6 +1545,9 @@
              this.renderCloudsCheck(renderglobal, partialTicks, pass, d0, d1, d2);
          }
  
@@ -458,10 +500,14 @@
          this.mc.profiler.endStartSection("hand");
  
          if (this.renderHand)
-@@ -1624,6 +1672,13 @@
+@@ -1624,6 +1692,17 @@
  
      protected void renderRainSnow(float partialTicks)
      {
++        // Rain and snow, including a provider's own weather renderer.
++        net.minecraftforge.client.render.stage.RenderStages.enter(net.minecraftforge.client.render.stage.RenderStages.WEATHER);
++        try
++        {
 +        net.minecraftforge.client.IRenderHandler renderer = this.mc.world.provider.getWeatherRenderer();
 +        if (renderer != null)
 +        {
@@ -472,7 +518,7 @@
          float f = this.mc.world.getRainStrength(partialTicks);
  
          if (!(f <= 0.0F))
-@@ -1691,7 +1746,7 @@
+@@ -1691,7 +1770,7 @@
  
                          int i3 = j2;
  
@@ -481,7 +527,20 @@
                          {
                              i3 = l;
                          }
-@@ -1897,29 +1952,16 @@
+@@ -1810,6 +1889,12 @@
+             GlStateManager.alphaFunc(516, 0.1F);
+             this.disableLightmap();
+         }
++    
++        }
++        finally
++        {
++            net.minecraftforge.client.render.stage.RenderStages.exit();
++        }
+     }
+ 
+     public void setupOverlayRendering()
+@@ -1897,29 +1982,16 @@
              this.fogColorGreen = (float)vec3d3.y;
              this.fogColorBlue = (float)vec3d3.z;
          }
@@ -521,7 +580,7 @@
          }
  
          float f13 = this.fogColor2 + (this.fogColor1 - this.fogColor2) * partialTicks;
-@@ -1978,6 +2020,9 @@
+@@ -1978,6 +2050,9 @@
                  f6 = 1.0F / this.fogColorBlue;
              }
  
@@ -531,7 +590,7 @@
              this.fogColorRed = this.fogColorRed * (1.0F - f15) + this.fogColorRed * f6 * f15;
              this.fogColorGreen = this.fogColorGreen * (1.0F - f15) + this.fogColorGreen * f6 * f15;
              this.fogColorBlue = this.fogColorBlue * (1.0F - f15) + this.fogColorBlue * f6 * f15;
-@@ -1993,6 +2038,13 @@
+@@ -1993,6 +2068,13 @@
              this.fogColorBlue = f7;
          }
  
@@ -545,7 +604,7 @@
          GlStateManager.clearColor(this.fogColorRed, this.fogColorGreen, this.fogColorBlue, 0.0F);
      }
  
-@@ -2003,7 +2055,9 @@
+@@ -2003,7 +2085,9 @@
          GlStateManager.glNormal3f(0.0F, -1.0F, 0.0F);
          GlStateManager.color(1.0F, 1.0F, 1.0F, 1.0F);
          IBlockState iblockstate = ActiveRenderInfo.getBlockStateAtEntityViewpoint(this.mc.world, entity, partialTicks);
@@ -556,7 +615,7 @@
          if (entity instanceof EntityLivingBase && ((EntityLivingBase)entity).isPotionActive(MobEffects.BLINDNESS))
          {
              float f1 = 5.0F;
-@@ -2089,6 +2143,7 @@
+@@ -2089,6 +2173,7 @@
                  GlStateManager.setFogStart(f * 0.05F);
                  GlStateManager.setFogEnd(Math.min(f, 192.0F) * 0.5F);
              }

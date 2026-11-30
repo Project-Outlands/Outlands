@@ -135,6 +135,8 @@ final class FrameDump {
             VertexLayout layout = draw.layout();
             float[] mvp = state.mvp();
             out.append(index++).append(' ')
+                    .append(net.minecraftforge.client.render.stage.RenderStages.name(draw.stage()))
+                    .append(' ')
                     .append(state.program() == null ? "stream" : "program " + state.program().id())
                     .append(" mode=").append(draw.mode())
                     .append(" n=").append(draw.vertexCount())
@@ -176,7 +178,8 @@ final class FrameDump {
                     .append(" dst=(").append(copy.xOffset()).append(',').append(copy.yOffset()).append(')');
             case FrameDraws.ReadPixels read -> out.append("readpixels ").append(read.width()).append('x')
                     .append(read.height()).append(" at (").append(read.x()).append(',').append(read.y()).append(')');
-            case FrameDraws.TerrainLayer layer -> out.append("terrain layer=").append(layer.layer())
+            case FrameDraws.TerrainLayer layer -> out.append(net.minecraftforge.client.render.stage.RenderStages.name(layer.stage()))
+                    .append(" layer=").append(layer.layer())
                     .append(" chunks=").append(layer.visibleChunks() == null ? 0 : layer.visibleChunks().size());
             default -> out.append(op.getClass().getSimpleName());
         }
