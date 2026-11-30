@@ -33,7 +33,7 @@
  
  @SideOnly(Side.CLIENT)
  public class OpenGlHelper
-@@ -93,6 +94,10 @@
+@@ -93,9 +94,21 @@
      public static int GL_ARRAY_BUFFER;
      public static int GL_STATIC_DRAW;
  
@@ -43,8 +43,20 @@
 +
      public static void initializeTextures()
      {
-         ContextCapabilities contextcapabilities = GLContext.getCapabilities();
-@@ -258,7 +263,10 @@
+-        ContextCapabilities contextcapabilities = GLContext.getCapabilities();
++        // On a backend without a GL context, the contract is the answer, not the context: the shim declares what it
++        // implements (GlAnswers), and every flag below is derived from it. Reading GLContext.getCapabilities() here
++        // instead made the two disagree - the contract said framebuffer=true and this function, running later during
++        // texture setup, recomputed framebufferSupported=false from a table that had gone empty. OpenBlocks' sky block
++        // renderer then reported "Framebuffer not enabled" and drew its own grey texture.
++        ContextCapabilities contextcapabilities =
++                net.minecraftforge.client.render.state.backend.FrameStates.forNonGl() != null
++                        ? net.minecraftforge.client.render.GlAnswers.capabilities()
++                        : GLContext.getCapabilities();
+         arbMultitexture = contextcapabilities.GL_ARB_multitexture && !contextcapabilities.OpenGL13;
+         arbTextureEnvCombine = contextcapabilities.GL_ARB_texture_env_combine && !contextcapabilities.OpenGL13;
+ 
+@@ -258,7 +271,10 @@
          }
  
          shadersSupported = framebufferSupported && shadersAvailable;
@@ -56,7 +68,7 @@
          nvidia = s.contains("nvidia");
          arbVbo = !contextcapabilities.OpenGL15 && contextcapabilities.GL_ARB_vertex_buffer_object;
          vboSupported = contextcapabilities.OpenGL15 || arbVbo;
-@@ -296,8 +304,8 @@
+@@ -296,8 +312,8 @@
  
          try
          {
@@ -67,7 +79,7 @@
          }
          catch (Throwable throwable)
          {
-@@ -314,13 +322,29 @@
+@@ -314,13 +330,29 @@
          return logText;
      }
  
@@ -97,7 +109,7 @@
          if (arbShaders)
          {
              ARBShaderObjects.glAttachObjectARB(program, shaderIn);
-@@ -333,6 +357,7 @@
+@@ -333,6 +365,7 @@
  
      public static void glDeleteShader(int shaderIn)
      {
@@ -105,7 +117,7 @@
          if (arbShaders)
          {
              ARBShaderObjects.glDeleteObjectARB(shaderIn);
-@@ -345,23 +370,23 @@
+@@ -345,23 +378,23 @@
  
      public static int glCreateShader(int type)
      {
@@ -120,14 +132,12 @@
 -            ARBShaderObjects.glShaderSourceARB(shaderIn, string);
 -        }
 -        else
--        {
--            GL20.glShaderSource(shaderIn, string);
--        }
 +        if (GlShaders.active())
-+        {
+         {
+-            GL20.glShaderSource(shaderIn, string);
 +            GlShaders.shaderSource(shaderIn, StandardCharsets.UTF_8.decode(string.duplicate()).toString());
 +            return;
-+        }
+         }
 +        GL20.glShaderSource(shaderIn, StandardCharsets.UTF_8.decode(string.duplicate()));
      }
  
@@ -137,7 +147,7 @@
          if (arbShaders)
          {
              ARBShaderObjects.glCompileShaderARB(shaderIn);
-@@ -374,21 +399,25 @@
+@@ -374,21 +407,25 @@
  
      public static int glGetShaderi(int shaderIn, int pname)
      {
@@ -163,7 +173,7 @@
          if (arbShaders)
          {
              ARBShaderObjects.glUseProgramObjectARB(program);
-@@ -401,11 +430,13 @@
+@@ -401,11 +438,13 @@
  
      public static int glCreateProgram()
      {
@@ -177,7 +187,7 @@
          if (arbShaders)
          {
              ARBShaderObjects.glDeleteObjectARB(program);
-@@ -418,6 +449,7 @@
+@@ -418,6 +457,7 @@
  
      public static void glLinkProgram(int program)
      {
@@ -185,7 +195,7 @@
          if (arbShaders)
          {
              ARBShaderObjects.glLinkProgramARB(program);
-@@ -430,23 +462,26 @@
+@@ -430,23 +470,26 @@
  
      public static int glGetUniformLocation(int programObj, CharSequence name)
      {
@@ -214,7 +224,7 @@
          if (arbShaders)
          {
              ARBShaderObjects.glUniform1iARB(location, v0);
-@@ -459,168 +494,159 @@
+@@ -459,168 +502,159 @@
  
      public static void glUniform1(int location, FloatBuffer values)
      {
@@ -419,7 +429,7 @@
      }
  
      public static boolean useVbo()
-@@ -630,6 +656,11 @@
+@@ -630,6 +664,11 @@
  
      public static void glBindFramebuffer(int target, int framebufferIn)
      {
@@ -431,7 +441,7 @@
          if (framebufferSupported)
          {
              switch (framebufferType)
-@@ -684,6 +715,12 @@
+@@ -684,6 +723,12 @@
  
      public static void glDeleteFramebuffers(int framebufferIn)
      {
@@ -444,7 +454,7 @@
          if (framebufferSupported)
          {
              switch (framebufferType)
-@@ -702,6 +739,16 @@
+@@ -702,6 +747,16 @@
  
      public static int glGenFramebuffers()
      {
@@ -461,7 +471,7 @@
          if (!framebufferSupported)
          {
              return -1;
-@@ -782,6 +829,12 @@
+@@ -782,6 +837,12 @@
  
      public static int glCheckFramebufferStatus(int target)
      {
@@ -474,7 +484,7 @@
          if (!framebufferSupported)
          {
              return -1;
-@@ -804,6 +857,11 @@
+@@ -804,6 +865,11 @@
  
      public static void glFramebufferTexture2D(int target, int attachment, int textarget, int texture, int level)
      {
@@ -486,7 +496,7 @@
          if (framebufferSupported)
          {
              switch (framebufferType)
-@@ -822,6 +880,14 @@
+@@ -822,6 +888,14 @@
  
      public static void setActiveTexture(int texture)
      {
@@ -501,7 +511,7 @@
          if (arbMultitexture)
          {
              ARBMultitexture.glActiveTextureARB(texture);
-@@ -834,6 +900,9 @@
+@@ -834,6 +908,9 @@
  
      public static void setClientActiveTexture(int texture)
      {
@@ -511,7 +521,7 @@
          if (arbMultitexture)
          {
              ARBMultitexture.glClientActiveTextureARB(texture);
-@@ -846,6 +915,12 @@
+@@ -846,6 +923,12 @@
  
      public static void setLightmapTextureCoords(int target, float x, float y)
      {
@@ -524,7 +534,7 @@
          if (arbMultitexture)
          {
              ARBMultitexture.glMultiTexCoord2fARB(target, x, y);
-@@ -854,10 +929,17 @@
+@@ -854,10 +937,17 @@
          {
              GL13.glMultiTexCoord2f(target, x, y);
          }
@@ -542,20 +552,27 @@
          if (openGL14)
          {
              if (extBlendFuncSeparate)
-@@ -877,6 +959,12 @@
+@@ -877,6 +967,19 @@
  
      public static boolean isFramebufferEnabled()
      {
 +        if (net.minecraftforge.client.render.state.backend.FrameStates.forNonGl() != null)
 +        {
-+            // False, not true: the backend draws into the game's own targets, and a mod that creates a raw framebuffer
-+            // has nowhere to put it. Answering true would send it down a path whose every call is a reported gap.
-+            return false;
++            // True, and this used to say false. The old reasoning was that a mod creating a raw framebuffer has
++            // nowhere to put it - which is still true, and still answered by glGenFramebuffers returning 0 and
++            // glCheckFramebufferStatus answering "not complete", so a caller that follows GL's own protocol skips its
++            // path instead of drawing into nothing.
++            //
++            // What the false cost was every caller that means "may I use framebuffers at all": the game's own
++            // Framebuffer objects are fully backed here - targets, sampling, and now a blit between them - and a mod
++            // gated on this flag never found out. OpenBlocks' sky block renderer read it, reported "Framebuffer not
++            // enabled" and drew its own grey texture instead of the sky.
++            return framebufferSupported;
 +        }
          return framebufferSupported && Minecraft.getMinecraft().gameSettings.fboEnable;
      }
  
-@@ -891,7 +979,9 @@
+@@ -891,7 +994,9 @@
          GlStateManager.depthMask(false);
          Tessellator tessellator = Tessellator.getInstance();
          BufferBuilder bufferbuilder = tessellator.getBuffer();
@@ -566,7 +583,7 @@
          bufferbuilder.begin(1, DefaultVertexFormats.POSITION_COLOR);
          bufferbuilder.pos(0.0, 0.0, 0.0).color(0, 0, 0, 255).endVertex();
          bufferbuilder.pos(p_188785_0_, 0.0, 0.0).color(0, 0, 0, 255).endVertex();
-@@ -900,7 +990,7 @@
+@@ -900,7 +1005,7 @@
          bufferbuilder.pos(0.0, 0.0, 0.0).color(0, 0, 0, 255).endVertex();
          bufferbuilder.pos(0.0, 0.0, p_188785_0_).color(0, 0, 0, 255).endVertex();
          tessellator.draw();
@@ -575,7 +592,7 @@
          bufferbuilder.begin(1, DefaultVertexFormats.POSITION_COLOR);
          bufferbuilder.pos(0.0, 0.0, 0.0).color(255, 0, 0, 255).endVertex();
          bufferbuilder.pos(p_188785_0_, 0.0, 0.0).color(255, 0, 0, 255).endVertex();
-@@ -909,66 +999,35 @@
+@@ -909,66 +1014,35 @@
          bufferbuilder.pos(0.0, 0.0, 0.0).color(127, 127, 255, 255).endVertex();
          bufferbuilder.pos(0.0, 0.0, p_188785_0_).color(127, 127, 255, 255).endVertex();
          tessellator.draw();
@@ -590,15 +607,20 @@
 -        String s = fileIn.getAbsolutePath();
 -
 -        if (Util.getOSType() == Util.EnumOS.OSX)
--        {
++        try
+         {
 -            try
--            {
++            if (!java.awt.Desktop.isDesktopSupported())
+             {
 -                LOGGER.info(s);
 -                Runtime.getRuntime().exec(new String[] {"/usr/bin/open", s});
--                return;
--            }
++                LOGGER.warn("Desktop API is not supported");
+                 return;
+             }
 -            catch (IOException ioexception1)
--            {
++            java.awt.Desktop desktop = java.awt.Desktop.getDesktop();
++            if (!desktop.isSupported(java.awt.Desktop.Action.OPEN))
+             {
 -                LOGGER.error("Couldn't open file", ioexception1);
 -            }
 -        }
@@ -609,8 +631,9 @@
 -            try
 -            {
 -                Runtime.getRuntime().exec(s1);
--                return;
--            }
++                LOGGER.warn("Opening files is not supported.");
+                 return;
+             }
 -            catch (IOException ioexception)
 -            {
 -                LOGGER.error("Couldn't open file", ioexception);
@@ -619,8 +642,8 @@
 -
 -        boolean flag = false;
 -
-         try
-         {
+-        try
+-        {
 -            Class<?> oclass = Class.forName("java.awt.Desktop");
 -            Object object = oclass.getMethod("getDesktop").invoke(null);
 -            oclass.getMethod("browse", URI.class).invoke(object, fileIn.toURI());
@@ -632,23 +655,11 @@
 -        }
 -
 -        if (flag)
--        {
--            LOGGER.info("Opening via system class!");
--            Sys.openURL("file://" + s);
-+            if (!java.awt.Desktop.isDesktopSupported())
-+            {
-+                LOGGER.warn("Desktop API is not supported");
-+                return;
-+            }
-+            java.awt.Desktop desktop = java.awt.Desktop.getDesktop();
-+            if (!desktop.isSupported(java.awt.Desktop.Action.OPEN))
-+            {
-+                LOGGER.warn("Opening files is not supported.");
-+                return;
-+            }
 +            desktop.open(fileIn);
 +        } catch (IOException e)
-+        {
+         {
+-            LOGGER.info("Opening via system class!");
+-            Sys.openURL("file://" + s);
 +            LOGGER.error("Could not open: " + fileIn.getAbsolutePath(), e);
          }
      }

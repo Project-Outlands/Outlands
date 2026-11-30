@@ -50,7 +50,11 @@ public final class ShimCapabilities {
         // selects display lists, which no backend implements.
         OpenGlHelper.vboSupported = caps.OpenGL15 || caps.GL_ARB_vertex_buffer_object;
 
-        LOGGER.info("Declared the shim contract: framebuffer={}, shaders={}, vbo={}", framebuffer,
-                OpenGlHelper.shadersSupported, OpenGlHelper.vboSupported);
+        // Logged with the state it was derived from, because the interesting failure is not this line but a later
+        // reader disagreeing with it: the table, the native context and the override are three different things that
+        // all claim to answer "is there a framebuffer".
+        LOGGER.info("Declared the shim contract: framebuffer={}, shaders={}, vbo={} (hasGLContext={}, override={} names)",
+                framebuffer, OpenGlHelper.shadersSupported, OpenGlHelper.vboSupported,
+                org.lwjgl.opengl.Display.hasGLContext(), GLCapabilitiesOverride.get().size());
     }
 }
