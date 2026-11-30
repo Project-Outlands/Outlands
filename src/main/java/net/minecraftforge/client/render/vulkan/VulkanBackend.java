@@ -122,6 +122,16 @@ public final class VulkanBackend implements RenderBackend {
         }
         this.window = window;
         try {
+            // Declare the shim's contract to the table mods read. GlAnswers answers the callers inside this project
+            // and has been answering them since the contract existed; mods ask GLContext.getCapabilities(), which
+            // reads the native context or the names installed here, and nothing installed them. A mod that branches
+            // on "is there a framebuffer / a blit / a shader" was therefore told no, and picked its degraded or its
+            // throwing path - OpenBlocks' sky block renderer died on exactly that during the world render.
+            //
+            // Before VulkanContext.create, so the table is in place before anything the device brings up can read it.
+            org.lwjgl.opengl.GLCapabilitiesOverride.set(
+                    net.minecraftforge.client.render.GlAnswers.declaredCapabilityNames());
+            org.lwjgl.opengl.GLContext.refreshCapabilities();
             context = VulkanContext.create(window);
             // The swapchain first: it is what decides the attachment formats, and the pipeline has to be built for
             // exactly those.

@@ -75,6 +75,50 @@ public final class GlAnswers {
      * <p>Public because the Vulkan backend hands this back rather than describing the same set twice.</p>
      */
     public static ContextCapabilities declareShimContract() {
+        return new ContextCapabilities(declaredCapabilityNames());
+    }
+
+    /**
+     * The contract as capability <b>names</b>, which is the form {@link org.lwjgl.opengl.GLCapabilitiesOverride}
+     * installs.
+     *
+     * <p><b>Why both forms exist.</b> {@link #declareShimContract()} answers the callers that ask this project, and it
+     * was answering them correctly: vanilla's framebuffer support, the shader modules and the outline pass all work.
+     * Mods do not ask this project - they ask {@code GLContext.getCapabilities()}, which reads the native context or
+     * the names installed through {@code GLCapabilitiesOverride}, and nothing was ever installed. So a mod that
+     * branches on a capability was told "nothing is supported", and OpenBlocks' framebuffer blitter took its
+     * unsupported-implementation branch, whose {@code getReadConst} throws. Measured: entering a world crashed in
+     * {@code SkyBlockRenderer.preTerrainRenderHook} before anything drew.
+     *
+     * <p>One list, two consumers. The flags below are the single statement of the contract; the name set is derived
+     * from it, and a test asserts the two agree.</p>
+     */
+    public static java.util.Set<String> declaredCapabilityNames() {
+        java.util.Set<String> names = new java.util.LinkedHashSet<>();
+        if (CONTRACT.OpenGL13) names.add("OpenGL13");
+        if (CONTRACT.OpenGL14) names.add("OpenGL14");
+        if (CONTRACT.OpenGL15) names.add("OpenGL15");
+        if (CONTRACT.OpenGL20) names.add("OpenGL20");
+        if (CONTRACT.OpenGL21) names.add("OpenGL21");
+        if (CONTRACT.GL_ARB_shader_objects) names.add("GL_ARB_shader_objects");
+        if (CONTRACT.GL_ARB_vertex_shader) names.add("GL_ARB_vertex_shader");
+        if (CONTRACT.GL_ARB_fragment_shader) names.add("GL_ARB_fragment_shader");
+        if (CONTRACT.GL_ARB_framebuffer_object) names.add("GL_ARB_framebuffer_object");
+        if (CONTRACT.GL_EXT_blend_func_separate) names.add("GL_EXT_blend_func_separate");
+        if (CONTRACT.GL_NV_fog_distance) names.add("GL_NV_fog_distance");
+        if (CONTRACT.GL_ARB_multitexture) names.add("GL_ARB_multitexture");
+        if (CONTRACT.GL_ARB_texture_env_combine) names.add("GL_ARB_texture_env_combine");
+        if (CONTRACT.GL_ARB_vertex_buffer_object) names.add("GL_ARB_vertex_buffer_object");
+        if (CONTRACT.GL_EXT_framebuffer_blit) names.add("GL_EXT_framebuffer_blit");
+        return java.util.Collections.unmodifiableSet(names);
+    }
+
+    /**
+     * The contract's flags, built once from the capabilities below and reused by both forms.
+     */
+    private static final ContextCapabilities CONTRACT = buildContract();
+
+    private static ContextCapabilities buildContract() {
         // blank(), not new ContextCapabilities(): the latter calls GL.getCapabilities() and there is no
         // context to ask.
         ContextCapabilities caps = ContextCapabilities.blank();
@@ -110,6 +154,14 @@ public final class GlAnswers {
         caps.GL_ARB_multitexture = true;
         caps.GL_ARB_texture_env_combine = true;
         caps.GL_ARB_vertex_buffer_object = true;
+        // The blit, which OpenBlocks branches on and which the shim accepts and reports as a gap rather than doing.
+        //
+        // <p>Advertising an entry that reports is a deliberate call, and it is the lesser of two failures: without it
+        // OpenBlocks' FramebufferBlitter picks its unsupported implementation, whose getReadConst throws during the
+        // world render, so the game dies before drawing anything. With it the call reaches the facade, the facade says
+        // once that a blit between attachments is not implemented, and the picture is missing that effect. Same rule as
+        // every other report-once entry: a named gap, not a crash and not a silent success.</p>
+        caps.GL_EXT_framebuffer_blit = true;
         return caps;
     }
 }
