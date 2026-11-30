@@ -231,6 +231,22 @@ final class VulkanRenderTarget implements RenderTarget, FrameRenderTarget {
         currentLayout = org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
     }
 
+    /**
+     * Moves this target's colour image into a transfer layout, because a blit is about to read it or write it.
+     *
+     * <p>The way back is {@link #prepareForRendering}, which names {@link #currentLayout} as the old layout - so the
+     * only thing this has to do is leave that field telling the truth.</p>
+     */
+    void prepareForBlit(VkCommandBuffer commandBuffer, boolean destination) {
+        int layout = destination
+                ? org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL
+                : org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            VulkanImage.transitionForTransfer(commandBuffer, stack, color.image(), currentLayout, layout);
+        }
+        currentLayout = layout;
+    }
+
     /** Yes: this image is sampled by vanilla's post-processing shaders, which assume GL's bottom-up texture origin. */
     @Override
     public boolean flipsVertically() {

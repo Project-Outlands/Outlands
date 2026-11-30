@@ -61,7 +61,16 @@
          if (OpenGlHelper.isFramebufferEnabled())
          {
              this.unbindFramebufferTexture();
-@@ -94,6 +126,13 @@
+@@ -78,7 +110,7 @@
+                 this.framebufferTexture = -1;
+             }
+ 
+-            if (this.framebufferObject > -1)
++            if (this.framebufferObject > 0)
+             {
+                 OpenGlHelper.glBindFramebuffer(OpenGlHelper.GL_FRAMEBUFFER, 0);
+                 OpenGlHelper.glDeleteFramebuffers(this.framebufferObject);
+@@ -94,6 +126,19 @@
          this.framebufferTextureWidth = width;
          this.framebufferTextureHeight = height;
  
@@ -69,13 +78,19 @@
 +        {
 +            this.backend.create(width, height, this.useDepth);
 +            this.framebufferTexture = this.backend.textureId();
++            // The GL name of this framebuffer is its colour attachment's handle on this path, because no GL
++            // framebuffer object is ever created. Mods bind a framebuffer by this number (OpenBlocks' blitter binds
++            // read and draw separately and then calls glBlitFramebuffer), so it has to mean something: it is the
++            // handle the renderer resolves a target by, and 0 is the window - which is GL's own name for the default
++            // framebuffer.
++            this.framebufferObject = this.framebufferTexture;
 +            return;
 +        }
 +
          if (!OpenGlHelper.isFramebufferEnabled())
          {
              this.framebufferClear();
-@@ -117,8 +156,17 @@
+@@ -117,8 +162,17 @@
              if (this.useDepth)
              {
                  OpenGlHelper.glBindRenderbuffer(OpenGlHelper.GL_RENDERBUFFER, this.depthBuffer);
@@ -93,7 +108,7 @@
              }
  
              this.framebufferClear();
-@@ -128,6 +176,12 @@
+@@ -128,6 +182,12 @@
  
      public void setFramebufferFilter(int framebufferFilterIn)
      {
@@ -106,7 +121,7 @@
          if (OpenGlHelper.isFramebufferEnabled())
          {
              this.framebufferFilter = framebufferFilterIn;
-@@ -142,6 +196,7 @@
+@@ -142,6 +202,7 @@
  
      public void checkFramebufferComplete()
      {
@@ -114,7 +129,7 @@
          int i = OpenGlHelper.glCheckFramebufferStatus(OpenGlHelper.GL_FRAMEBUFFER);
  
          if (i != OpenGlHelper.GL_FRAMEBUFFER_COMPLETE)
-@@ -171,7 +226,11 @@
+@@ -171,7 +232,11 @@
  
      public void bindFramebufferTexture()
      {
@@ -127,7 +142,7 @@
          {
              GlStateManager.bindTexture(this.framebufferTexture);
          }
-@@ -179,7 +238,8 @@
+@@ -179,7 +244,8 @@
  
      public void unbindFramebufferTexture()
      {
@@ -137,7 +152,7 @@
          {
              GlStateManager.bindTexture(0);
          }
-@@ -187,6 +247,20 @@
+@@ -187,6 +253,20 @@
  
      public void bindFramebuffer(boolean p_147610_1_)
      {
@@ -158,7 +173,7 @@
          if (OpenGlHelper.isFramebufferEnabled())
          {
              OpenGlHelper.glBindFramebuffer(OpenGlHelper.GL_FRAMEBUFFER, this.framebufferObject);
-@@ -200,6 +274,7 @@
+@@ -200,6 +280,7 @@
  
      public void unbindFramebuffer()
      {
@@ -166,7 +181,7 @@
          if (OpenGlHelper.isFramebufferEnabled())
          {
              OpenGlHelper.glBindFramebuffer(OpenGlHelper.GL_FRAMEBUFFER, 0);
-@@ -221,7 +296,15 @@
+@@ -221,7 +302,15 @@
  
      public void framebufferRenderExt(int width, int height, boolean p_178038_3_)
      {
@@ -183,7 +198,7 @@
          {
              GlStateManager.colorMask(true, true, true, false);
              GlStateManager.disableDepth();
-@@ -265,6 +348,9 @@
+@@ -265,6 +354,9 @@
  
      public void framebufferClear()
      {
@@ -193,7 +208,7 @@
          this.bindFramebuffer(true);
          GlStateManager.clearColor(this.framebufferColor[0], this.framebufferColor[1], this.framebufferColor[2], this.framebufferColor[3]);
          int i = 16384;
-@@ -278,4 +364,46 @@
+@@ -278,4 +370,46 @@
          GlStateManager.clear(i);
          this.unbindFramebuffer();
      }

@@ -38,7 +38,8 @@ public final class FrameDraws {
     private static final int GL_QUADS = 7;
 
     /** One thing the frame asked a backend to do, in the order it asked. */
-    public sealed interface Operation permits Draw, FramebufferCopy, ReadPixels, TerrainLayer, Clear, TargetBind {
+    public sealed interface Operation permits Draw, FramebufferCopy, ReadPixels, TerrainLayer, Clear, TargetBind,
+            Blit {
 
         /**
          * Which class of thing this operation draws, as {@link RenderStages} names them.
@@ -189,6 +190,22 @@ public final class FrameDraws {
      */
     public record FramebufferCopy(int texture, int level, int xOffset, int yOffset, int x, int y, int width,
                                   int height) implements Operation {}
+
+    /**
+     * One {@code glBlitFramebuffer}: a rectangle of one framebuffer copied into another, in place in the sequence.
+     *
+     * <p><b>Both ends are texture handles.</b> {@code 0} is the window's image, anything else is a render target's
+     * colour attachment - the same numbers the game's {@code Framebuffer.framebufferObject} carries on this path, which
+     * is what a mod naming a GL framebuffer is really naming.</p>
+     *
+     * <p><b>Colour only.</b> GL's mask can also select depth and stencil; the facade reports that once and the colour
+     * part still runs, because a caller that asked for both usually wants the picture. Scaling is expressed by the two
+     * rectangles rather than by the filter, which is why both carry their own corners.</p>
+     */
+    public record Blit(int source, int destination,
+                       int sourceX0, int sourceY0, int sourceX1, int sourceY1,
+                       int destinationX0, int destinationY0, int destinationX1, int destinationY1,
+                       int filter) implements Operation {}
 
     /**
      * One {@code glReadPixels}: the framebuffer into the caller's buffer, at this point in the sequence.
@@ -449,6 +466,25 @@ public final class FrameDraws {
         }
         synchronized (LOCK) {
             ACTIVE_DRAWS.add(new ReadPixels(x, y, width, height, format, type, destination));
+        }
+        return true;
+    }
+
+    /**
+     * Records one {@code glBlitFramebuffer}.
+     *
+     * @return {@code false} when nothing is collecting, which means there is no frame to blit inside
+     */
+    public static boolean recordBlit(int source, int destination,
+                                     int sourceX0, int sourceY0, int sourceX1, int sourceY1,
+                                     int destinationX0, int destinationY0, int destinationX1, int destinationY1,
+                                     int filter) {
+        if (!collecting) {
+            return false;
+        }
+        synchronized (LOCK) {
+            ACTIVE_DRAWS.add(new Blit(source, destination, sourceX0, sourceY0, sourceX1, sourceY1,
+                    destinationX0, destinationY0, destinationX1, destinationY1, filter));
         }
         return true;
     }

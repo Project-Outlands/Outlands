@@ -167,7 +167,7 @@ final class VulkanImage implements AutoCloseable {
                                              int format) {
         return create(device, context, width, height, format,
                 VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT
-                        | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
+                        | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
                 org.lwjgl.vulkan.VK10.VK_IMAGE_ASPECT_COLOR_BIT, "colour attachment");
     }
 
@@ -526,6 +526,20 @@ final class VulkanImage implements AutoCloseable {
 
 
     /** A layout transition for an image this object does not own, such as the frame's colour attachment. */
+    /**
+     * Moves an image this class does not own into a transfer layout, or back out of one.
+     *
+     * <p>For the blit, whose two ends can both be bare handles - the window's image, a render target's - and neither is
+     * a {@code VulkanImage}. The stages and access masks are the copy stages on both sides, which is what a transfer
+     * is.</p>
+     */
+    static void transitionForTransfer(VkCommandBuffer commandBuffer, MemoryStack stack, long image, int oldLayout,
+                                      int newLayout) {
+        transitionExternal(commandBuffer, stack, image, oldLayout, newLayout,
+                org.lwjgl.vulkan.VK13.VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                org.lwjgl.vulkan.VK13.VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, 0, 0);
+    }
+
     private static void transitionExternal(VkCommandBuffer commandBuffer, MemoryStack stack, long image,
                                            int oldLayout, int newLayout, long sourceStage, long sourceAccess,
                                            int width, int height) {

@@ -445,6 +445,17 @@ final class VulkanStream implements AutoCloseable {
                     boundIndexBuffer = 0L;
                     continue;
                 }
+                if (op instanceof FrameDraws.Blit blit) {
+                    // The same split a framebuffer copy needs, for the same reason: a transfer cannot happen inside a
+                    // rendering instance. Both ends are resolved by handle, so either can be the window or a target.
+                    vkCmdEndRendering(commandBuffer);
+                    recordBlit(commandBuffer, blit, windowTarget, stack);
+                    current.prepareForRendering(commandBuffer);
+                    current.beginRendering(commandBuffer);
+                    appliedViewport[0] = Integer.MIN_VALUE;
+                    appliedScissor[0] = Integer.MIN_VALUE;
+                    continue;
+                }
                 if (op instanceof FrameDraws.ReadPixels read) {
                     // The same split as a framebuffer copy, and for the same reason: the copy reads the image the
                     // instance is painting, so the instance is closed around it and reopened with LOAD afterwards.
@@ -960,6 +971,88 @@ final class VulkanStream implements AutoCloseable {
      * <p>A missing target is a released one - a framebuffer deleted while a draw list still referred to it - and
      * continuing would draw into freed memory, so it is an exception that names the handle.</p>
      */
+    /**
+     * Records one {@code glBlitFramebuffer} as a {@code vkCmdBlitImage}.
+     *
+     * <p><b>Both ends by handle.</b> {@code 0} is the window's image, anything else is looked up among the targets the
+     * game created - a mod naming a GL framebuffer is naming one of those, because that is the id the game's
+     * {@code Framebuffer} carries on this path.</p>
+     *
+     * <p><b>The rectangles are GL's, and the images are not.</b> GL counts from the bottom of the framebuffer, Vulkan
+     * from the top, so each end's rows are flipped against its own height - a blit between two differently sized
+     * framebuffers flips them by different amounts, which is why this is not one shared offset.</p>
+     *
+     * <p><b>Colour only.</b> A depth or stencil mask is reported by the facade before it gets here; the colour part runs
+     * because a caller asking for both usually wants the picture.</p>
+     */
+    private void recordBlit(VkCommandBuffer commandBuffer, FrameDraws.Blit blit, FrameRenderTarget windowTarget,
+                            MemoryStack stack) {
+        FrameRenderTarget source = blit.source() == 0 ? windowTarget : targetByHandle(blit.source());
+        FrameRenderTarget destination = blit.destination() == 0 ? windowTarget : targetByHandle(blit.destination());
+        if (source == null || destination == null) {
+            return;
+        }
+        if (source == destination) {
+            // GL forbids a blit from a framebuffer to itself; nothing to do, and drawing it would be a validation
+            // error about overlapping regions.
+            return;
+        }
+        // Out of the attachment layout, at both ends, by whatever route each end needs (a target tracks its own).
+        if (source instanceof VulkanRenderTarget target) {
+            target.prepareForBlit(commandBuffer, false);
+        } else {
+            VulkanImage.transitionForTransfer(commandBuffer, stack, source.colorImage(),
+                    org.lwjgl.vulkan.VK13.VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL,
+                    org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+        }
+        if (destination instanceof VulkanRenderTarget target) {
+            target.prepareForBlit(commandBuffer, true);
+        } else {
+            VulkanImage.transitionForTransfer(commandBuffer, stack, destination.colorImage(),
+                    org.lwjgl.vulkan.VK13.VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL,
+                    org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+        }
+
+        try (MemoryStack region = MemoryStack.stackPush()) {
+            org.lwjgl.vulkan.VkImageBlit.Buffer blitRegion = org.lwjgl.vulkan.VkImageBlit.calloc(1, region);
+            blitRegion.get(0).srcSubresource().aspectMask(org.lwjgl.vulkan.VK10.VK_IMAGE_ASPECT_COLOR_BIT)
+                    .mipLevel(0).baseArrayLayer(0).layerCount(1);
+            blitRegion.get(0).dstSubresource().aspectMask(org.lwjgl.vulkan.VK10.VK_IMAGE_ASPECT_COLOR_BIT)
+                    .mipLevel(0).baseArrayLayer(0).layerCount(1);
+            // GL's y is bottom-up; the images' is top-down.
+            blitRegion.get(0).srcOffsets(0).set(blit.sourceX0(), source.height() - blit.sourceY1(), 0);
+            blitRegion.get(0).srcOffsets(1).set(blit.sourceX1(), source.height() - blit.sourceY0(), 1);
+            blitRegion.get(0).dstOffsets(0).set(blit.destinationX0(), destination.height() - blit.destinationY1(), 0);
+            blitRegion.get(0).dstOffsets(1).set(blit.destinationX1(), destination.height() - blit.destinationY0(), 1);
+            org.lwjgl.vulkan.VK10.vkCmdBlitImage(commandBuffer, source.colorImage(),
+                    org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                    destination.colorImage(), org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                    blitRegion, blit.filter() == 9729
+                            ? org.lwjgl.vulkan.VK10.VK_FILTER_LINEAR
+                            : org.lwjgl.vulkan.VK10.VK_FILTER_NEAREST);
+        }
+
+        if (destination instanceof VulkanRenderTarget target) {
+            target.prepareForRendering(commandBuffer);
+        } else {
+            VulkanImage.transitionForTransfer(commandBuffer, stack, destination.colorImage(),
+                    org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                    org.lwjgl.vulkan.VK13.VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL);
+        }
+        if (source instanceof VulkanRenderTarget target) {
+            target.prepareForRendering(commandBuffer);
+        } else {
+            VulkanImage.transitionForTransfer(commandBuffer, stack, source.colorImage(),
+                    org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                    org.lwjgl.vulkan.VK13.VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL);
+        }
+    }
+
+    /** A render target by the texture handle the game samples it under, or {@code null} when there is none. */
+    private FrameRenderTarget targetByHandle(int handle) {
+        return renderTargets == null ? null : renderTargets.byTextureId(handle);
+    }
+
     private FrameRenderTarget resolveTarget(FrameDraws.TargetBind bind) {
         FrameRenderTarget target = renderTargets == null ? null : renderTargets.byTextureId(bind.target());
         if (target == null) {

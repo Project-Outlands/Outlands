@@ -1151,14 +1151,70 @@ public final class FrameShim implements ShimGl.Impl {
         return 0;
     }
 
+    /**
+     * The framebuffer GL is reading from and the one it is drawing into, by the id the game's objects carry.
+     *
+     * <p><b>What those ids are on this path.</b> A {@code Framebuffer} whose attachments this renderer owns never calls
+     * {@code glGenFramebuffers}, so its {@code framebufferObject} would be -1 and every mod that binds it by that number
+     * would be binding nothing - which is what OpenBlocks' blitter does. The game's own {@code framebufferObject} is
+     * therefore its colour texture handle (0 for the window), and these two fields are the ids it last bound.</p>
+     *
+     * <p><b>Read and draw are tracked separately</b> because GL does: a blit reads one framebuffer and writes another,
+     * and a caller that binds them one at a time - {@code glBindFramebuffer(GL_READ_FRAMEBUFFER, …)} then the draw one -
+     * is describing exactly that.</p>
+     */
+    private int readFramebuffer;
+    private int drawFramebuffer;
+
+    private static final int GL_READ_FRAMEBUFFER = 36008;
+    private static final int GL_DRAW_FRAMEBUFFER = 36009;
+
     @Override
     public void glBindFramebuffer(int target, int framebuffer) {
         if (state() == null) {
             org.lwjgl.opengl.GL30.glBindFramebuffer(target, framebuffer);
             return;
         }
-        FrameStates.reportSkippedOnce("glBindFramebuffer",
-                "a framebuffer the mod created has no render target here, so the binding is ignored");
+        if (target == GL_READ_FRAMEBUFFER || target == 36160) {
+            readFramebuffer = framebuffer;
+        }
+        if (target == GL_DRAW_FRAMEBUFFER || target == 36160) {
+            // Only the draw side moves where the frame is painting, and only when it actually changes.
+            if (drawFramebuffer != framebuffer) {
+                drawFramebuffer = framebuffer;
+                // No viewport: GL's binding does not move it, and the size a TargetBind carries is only for that.
+                if (!net.minecraftforge.client.render.vertex.FrameDraws.recordTargetBind(framebuffer, 0, 0, false)) {
+                    FrameStates.reportSkippedOnce("glBindFramebuffer",
+                            "there is no frame collecting, so a framebuffer binding outside it has nowhere to go");
+                }
+            }
+        }
+    }
+
+    /**
+     * {@code glBlitFramebuffer}: one rectangle of the read framebuffer into the draw framebuffer.
+     *
+     * <p>Recorded rather than performed, because the frame is built before it is replayed: the copy has to happen in its
+     * place in the sequence, and a transfer cannot happen inside a rendering instance.</p>
+     */
+    @Override
+    public void glBlitFramebuffer(int srcX0, int srcY0, int srcX1, int srcY1, int dstX0, int dstY0, int dstX1,
+                                  int dstY1, int mask, int filter) {
+        if (state() == null) {
+            ShimGl.REAL_GL.glBlitFramebuffer(srcX0, srcY0, srcX1, srcY1, dstX0, dstY0, dstX1, dstY1, mask, filter);
+            return;
+        }
+        if ((mask & ~0x4000) != 0) {
+            // GL_COLOR_BUFFER_BIT is 0x4000; anything else is depth or stencil, and only colour is transferred.
+            FrameStates.reportSkippedOnce("glBlitFramebuffer(mask)",
+                    "depth and stencil blits are not implemented, so only the colour part is copied; a caller that"
+                            + " asked for the depth buffer as well gets the picture without it");
+        }
+        if (!net.minecraftforge.client.render.vertex.FrameDraws.recordBlit(readFramebuffer, drawFramebuffer,
+                srcX0, srcY0, srcX1, srcY1, dstX0, dstY0, dstX1, dstY1, filter)) {
+            FrameStates.reportSkippedOnce("glBlitFramebuffer", "there is no frame collecting, so there is nothing to"
+                    + " blit inside; the call happens before the renderer's frame or after it was handed over");
+        }
     }
 
     @Override
@@ -1705,26 +1761,6 @@ public final class FrameShim implements ShimGl.Impl {
                 "it selects the attachment a read-back would use, and read-back is not implemented yet");
     }
 
-    /**
-     * {@code glBlitFramebuffer}.
-     *
-     * <p>Caught rather than passed through, which is the whole point: journeymap calls it, and a call into
-     * {@code liblwjgl_opengl} with no GL context is a segfault, not an exception - the same shape as the crash this
-     * backend already had once. A real implementation is a copy between attachments, which the render target layer
-     * already knows how to do for {@code glCopyTexSubImage2D}.</p>
-     */
-    @Override
-    public void glBlitFramebuffer(int srcX0, int srcY0, int srcX1, int srcY1, int dstX0, int dstY0, int dstX1,
-                                  int dstY1, int mask, int filter) {
-        FrameState state = state();
-        if (state == null) {
-            ShimGl.REAL_GL.glBlitFramebuffer(srcX0, srcY0, srcX1, srcY1, dstX0, dstY0, dstX1, dstY1, mask, filter);
-            return;
-        }
-        FrameStates.reportSkippedOnce("glBlitFramebuffer",
-                "a blit between attachments needs the render target layer's copy path, which only"
-                        + " glCopyTexSubImage2D uses today; nothing is copied");
-    }
 
     /**
      * {@code glGetTexLevelParameteri}: the size of a texture the game uploaded.
