@@ -1,0 +1,49 @@
+package net.minecraftforge.client.render.api;
+
+import net.minecraftforge.client.render.vertex.VertexLayout;
+
+import java.util.EnumMap;
+import java.util.Map;
+
+/**
+ * A graphics program: its stages, the vertices it reads, and how those vertices become primitives.
+ *
+ * <p><b>The layout is declared, not inferred.</b> Vulkan's vertex input is pipeline state, so a program has to know
+ * its attributes before it is built; GL could infer it from whichever pointer call ran last, which is exactly the
+ * coupling this API does not want. Declaring it here also means the mesh and the program cannot disagree: the mesh's
+ * layout has to equal the program's {@link #layout()}.</p>
+ *
+ * <p><b>v1 takes the layouts the backend can feed.</b> The shim's normalised layout is what a mesh is written in today;
+ * a program that reads something else is refused by name rather than drawn with the wrong strides.</p>
+ */
+public record ProgramDesc(Map<Stage, String> sources, VertexLayout layout, Topology topology) {
+
+    public ProgramDesc {
+        if (sources == null || sources.isEmpty()) {
+            throw new IllegalArgumentException("a program needs at least one stage");
+        }
+        EnumMap<Stage, String> copy = new EnumMap<>(Stage.class);
+        for (Map.Entry<Stage, String> entry : sources.entrySet()) {
+            if (entry.getKey() == null || entry.getValue() == null || entry.getValue().isBlank()) {
+                throw new IllegalArgumentException("a program stage needs a name and a source");
+            }
+            copy.put(entry.getKey(), entry.getValue());
+        }
+        if (!copy.containsKey(Stage.VERTEX) || !copy.containsKey(Stage.FRAGMENT)) {
+            throw new IllegalArgumentException("v1 draws with a vertex and a fragment stage, got " + copy.keySet());
+        }
+        sources = java.util.Collections.unmodifiableMap(copy);
+        if (layout == null || topology == null) {
+            throw new IllegalArgumentException("a program needs a vertex layout and a topology");
+        }
+    }
+
+    /** The vertex stage's source. */
+    public String source(Stage stage) {
+        String source = sources.get(stage);
+        if (source == null) {
+            throw new IllegalArgumentException("this program has no " + stage + " stage");
+        }
+        return source;
+    }
+}

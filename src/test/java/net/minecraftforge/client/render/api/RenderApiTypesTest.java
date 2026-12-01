@@ -1,0 +1,166 @@
+package net.minecraftforge.client.render.api;
+
+import net.minecraft.client.renderer.vertex.DefaultVertexFormats;
+import net.minecraftforge.client.render.vertex.VertexLayout;
+import org.junit.jupiter.api.Test;
+
+import java.util.ArrayList;
+import java.util.EnumMap;
+import java.util.List;
+import java.util.Map;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * The descriptor types refuse what the contract says they refuse, at the moment they are built.
+ *
+ * <p><b>Why records validate at all.</b> A malformed descriptor that is accepted here becomes a wrong picture later,
+ * and a wrong picture is the single most expensive kind of bug in a renderer: there is nothing to read, only an image
+ * to compare against an expectation. Everything that can be stated as a rule about the values is therefore stated in
+ * the constructor, where the mod's own stack frame is still on the trace.</p>
+ *
+ * <p>The second theme is that arrays and maps are <em>copied</em>. A descriptor outlives the call that built it, and a
+ * caller mutating its own colour array afterwards must not change what the frame draws.</p>
+ */
+class RenderApiTypesTest {
+
+    @Test
+    void aTwoDimensionalTextureIsOneImageAndSaysSo() {
+        TextureDesc one = TextureDesc.of(64, 32, TextureFormat.RGBA8_UNORM);
+        assertEquals(1, one.layers());
+        assertEquals(Dimensions.D2, one.dims());
+
+        assertThrows(IllegalArgumentException.class,
+                () -> new TextureDesc(64, 32, 3, 1, Dimensions.D2, TextureFormat.RGBA8_UNORM, true),
+                "three layers of a 2D texture is an array, and calling it 2D would hide the layer index");
+        assertThrows(IllegalArgumentException.class,
+                () -> new TextureDesc(64, 32, 1, 4, Dimensions.D2, TextureFormat.RGBA8_UNORM, true));
+        assertThrows(IllegalArgumentException.class,
+                () -> new TextureDesc(64, 32, 5, 1, Dimensions.CUBE, TextureFormat.RGBA8_UNORM, true),
+                "a cube has six faces");
+        assertThrows(IllegalArgumentException.class,
+                () -> new TextureDesc(0, 32, 1, 1, Dimensions.D2, TextureFormat.RGBA8_UNORM, true));
+    }
+
+    @Test
+    void depthCannotBeWrittenWithoutBeingTested() {
+        assertThrows(IllegalArgumentException.class, () -> new Depth(false, true, Depth.Compare.LESS),
+                "writing depth without testing it writes the value the draw never compared");
+        assertFalse(Depth.OFF.test());
+        assertNull(Depth.OFF.compare(), "no test means no comparison, and saying LESS would be a lie that reads as one");
+        assertEquals(Depth.Compare.LESS_OR_EQUAL, Depth.READ.compare());
+        assertTrue(Depth.READ_WRITE.write());
+    }
+
+    @Test
+    void aMeshCarriesItsOwnIndexSize() {
+        VertexLayout layout = VertexLayout.of(DefaultVertexFormats.POSITION);
+        assertEquals(0, new MeshDesc(layout, IndexType.NONE, Topology.TRIANGLES).indexSize());
+        assertEquals(2, new MeshDesc(layout, IndexType.U16, Topology.TRIANGLES).indexSize());
+        assertEquals(4, new MeshDesc(layout, IndexType.U32, Topology.TRIANGLES).indexSize());
+    }
+
+    @Test
+    void aPassSaysWhatItDoesWithEveryAttachment() {
+        Texture color = RenderApi.get().texture(TextureDesc.of(8, 8, TextureFormat.RGBA8_UNORM));
+        Target target = RenderApi.get().target(TargetDesc.color(color));
+        List<AttachmentOp> ops = new ArrayList<>();
+        ops.add(AttachmentOp.clear(color, 0F, 0F, 0F, 1F));
+        PassDesc pass = new PassDesc(target, ops, null);
+
+        ops.clear();
+
+        assertEquals(1, pass.ops().size(), "the ops list is the pass's, not the caller's");
+        assertThrows(IllegalArgumentException.class, () -> new PassDesc(target, List.of(), null),
+                "a pass that says nothing about its contents would inherit whatever the last pass left");
+        assertThrows(IllegalArgumentException.class, () -> new PassDesc(null, pass.ops(), null));
+        assertNull(pass.anchor(), "no anchor means 'where I was called from', which is the normal case");
+        assertEquals("after:terrain.layer", pass.at("after:terrain.layer").anchor());
+    }
+
+    @Test
+    void keepingAnAttachmentHasNoClearValueAndClearingCopiesIts() {
+        Texture color = RenderApi.get().texture(TextureDesc.of(8, 8, TextureFormat.RGBA8_UNORM));
+
+        assertNull(AttachmentOp.keep(color).clearValue());
+
+        float[] written = {0.25F, 0.5F, 0.75F, 1F};
+        AttachmentOp op = new AttachmentOp(color, Content.CLEAR, written);
+        written[0] = 9F;
+
+        assertEquals(0.25F, op.clearValue()[0], "the op owns its value; the caller's array is history");
+        op.clearValue()[0] = 42F;
+        assertEquals(0.25F, op.clearValue()[0], "and reading it hands out a copy, so a record stays a value");
+        assertThrows(IllegalArgumentException.class, () -> new AttachmentOp(color, Content.CLEAR, new float[] {1F}),
+                "clearing needs four channels");
+        assertThrows(IllegalArgumentException.class, () -> new AttachmentOp(color, Content.CLEAR, null));
+    }
+
+    @Test
+    void aProgramNeedsBothStagesAndDoesNotLetTheCallerEditThemAfterwards() {
+        VertexLayout layout = VertexLayout.of(DefaultVertexFormats.POSITION);
+        Map<Stage, String> sources = new EnumMap<>(Stage.class);
+        sources.put(Stage.VERTEX, "#version 120\nvoid main() {}\n");
+        sources.put(Stage.FRAGMENT, "#version 120\nvoid main() {}\n");
+        ProgramDesc program = new ProgramDesc(sources, layout, Topology.TRIANGLES);
+
+        sources.remove(Stage.FRAGMENT);
+        assertEquals(2, program.sources().size(), "the program owns its sources");
+        assertThrows(UnsupportedOperationException.class,
+                () -> program.sources().put(Stage.VERTEX, "something else"));
+
+        assertThrows(IllegalArgumentException.class,
+                () -> new ProgramDesc(Map.of(Stage.VERTEX, "#version 120\nvoid main() {}\n"), layout,
+                        Topology.TRIANGLES),
+                "v1 draws with two stages, and a program that says it has one cannot be built");
+        Map<Stage, String> blank = new EnumMap<>(Stage.class);
+        blank.put(Stage.VERTEX, "#version 120\nvoid main() {}\n");
+        blank.put(Stage.FRAGMENT, "   ");
+        assertThrows(IllegalArgumentException.class, () -> new ProgramDesc(blank, layout, Topology.TRIANGLES));
+    }
+
+    @Test
+    void aDrawCallSaysEverythingItNeeds() {
+        VertexLayout layout = VertexLayout.of(DefaultVertexFormats.POSITION);
+        Texture color = RenderApi.get().texture(TextureDesc.of(8, 8, TextureFormat.RGBA8_UNORM));
+        Target target = RenderApi.get().target(TargetDesc.color(color));
+        Pass pass = RenderApi.get().pass(PassDesc.clearing(target, color, 0F, 0F, 0F, 1F, null));
+        Program program = RenderApi.get().program(RenderApisTest.program(layout));
+        Mesh mesh = RenderApi.get().mesh(new MeshDesc(layout, IndexType.NONE, Topology.TRIANGLES));
+
+        DrawCall call = DrawCall.of(program, null, mesh);
+        assertEquals(Blend.REPLACE, call.blend());
+        assertEquals(Cull.BACK, call.cull(), "the winding is fixed by the contract, so the default can be specific");
+        assertEquals(1, call.instances());
+        assertNull(call.scissorBox());
+
+        assertThrows(IllegalArgumentException.class, () -> DrawCall.of(program, null, mesh).blending(null));
+        assertThrows(IllegalArgumentException.class,
+                () -> new DrawCall(program, null, mesh, Blend.ALPHA, Depth.READ, Cull.BACK, 0, false, null),
+                "a draw draws at least once");
+        assertThrows(IllegalArgumentException.class,
+                () -> new DrawCall(program, null, mesh, Blend.ALPHA, Depth.READ, Cull.BACK, 1, true, null),
+                "scissor enabled with no box would cut everything or nothing, and the two are indistinguishable");
+        assertNotNull(pass);
+    }
+
+    @Test
+    void aTargetIsAtLeastOneAttachmentAndDoesNotShareTheCallersList() {
+        Texture color = RenderApi.get().texture(TextureDesc.of(8, 8, TextureFormat.RGBA8_UNORM));
+        List<Texture> colors = new ArrayList<>();
+        colors.add(color);
+        TargetDesc target = new TargetDesc(colors, null);
+
+        colors.clear();
+
+        assertEquals(1, target.colors().size());
+        assertNull(target.depth());
+        assertThrows(IllegalArgumentException.class, () -> new TargetDesc(List.of(), null),
+                "a target with nothing attached has nowhere to draw");
+    }
+}

@@ -1,0 +1,78 @@
+package net.minecraftforge.client.render.api;
+
+/**
+ * The render surface a mod talks to, whichever backend is drawing.
+ *
+ * <p><b>Why one interface and not three.</b> The three backends (Vulkan, the game's own GL, SDL_GPU) differ in what
+ * they can do, not in what a target, a program or a draw means. Those meanings are this interface; what they can do is
+ * {@link #caps()}. A mod writes one implementation per effect and asks about capabilities once.</p>
+ *
+ * <p><b>Objects are created once, draws are recorded per frame.</b> {@code texture/sampler/target/program/compute/
+ * mesh/storage} create objects and may be called from any thread; {@code pass/uniforms/draw} record work and are
+ * render-thread only. A mod that creates a texture from a worker is doing something legal; one that draws from a
+ * worker is not, and the backend reports it rather than racing.</p>
+ *
+ * <p><b>Never null.</b> {@link #get()} answers in every session, including the vanilla backend where no API exists: a
+ * mod that probes at {@code preInit} gets an object that refuses by name, rather than a null check it might forget and
+ * a {@code NullPointerException} in a place that says nothing about rendering.</p>
+ */
+public interface RenderApi {
+
+    /**
+     * The API for this session.
+     *
+     * <p>Returns the selected backend's implementation, or - when the selected backend offers none - an object whose
+     * every creation call refuses with {@link UnsupportedCapability} and whose {@link #caps()} claims nothing. Never
+     * null.</p>
+     */
+    static RenderApi get() {
+        return RenderApis.get();
+    }
+
+    /** What this backend can do. Never null; claims nothing when no API is installed. */
+    Caps caps();
+
+    /** A texture. Cached by description, so asking twice for the same one is the same texture. */
+    Texture texture(TextureDesc desc);
+
+    /** A sampler. Cached by description. */
+    Sampler sampler(SamplerDesc desc);
+
+    /** A target: the attachments one pass renders into. */
+    Target target(TargetDesc desc);
+
+    /** A graphics program, compiled and cached by source hash. */
+    Program program(ProgramDesc desc);
+
+    /** A compute program. Refused unless {@link CapabilityGroup#COMPUTE} is present. */
+    Compute compute(ComputeDesc desc);
+
+    /** Geometry the API owns, uploaded once and drawn many times. */
+    Mesh mesh(MeshDesc desc);
+
+    /** A shader-visible buffer. Refused unless {@link CapabilityGroup#STORAGE_BUFFERS} is present. */
+    Storage storage(StorageDesc desc);
+
+    /** A pass: where the draws that name it land, and what happens to its attachments first. */
+    Pass pass(PassDesc desc);
+
+    /** A fresh set of values for one draw. */
+    Uniforms uniforms();
+
+    /** Records one draw into the current frame, at this moment. */
+    void draw(Pass pass, DrawCall call);
+
+    /** The same, with the draw parameters read from a buffer. Refused unless {@link CapabilityGroup#INDIRECT_DRAW}. */
+    void drawIndirect(Pass pass, DrawCall call, DrawIndirect commands);
+
+    /** Records one dispatch. Refused unless {@link CapabilityGroup#COMPUTE}. */
+    void dispatch(Pass pass, Compute compute, DispatchSize groups);
+
+    /**
+     * Draws a mesh over the whole of the pass's target, with no vertex buffer of its own.
+     *
+     * <p>A separate entry point because it is a separate thing: the geometry is three vertices the backend generates,
+     * and a mod that had to upload them would be uploading the same triangle in every effect that needs one.</p>
+     */
+    void fullscreenPass(Pass pass, DrawCall call);
+}
