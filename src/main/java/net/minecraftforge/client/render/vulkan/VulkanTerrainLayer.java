@@ -311,12 +311,10 @@ final class VulkanTerrainLayer implements AutoCloseable {
                             + " drawn at all");
             return 0;
         }
-        {
-            // One line per (program, layer) for the whole session: a program-bearing layer is rare, and what this
-            // answers - was the geometry submitted, and which texture did the sampler resolve to - is exactly what
-            // cannot be told from the picture afterwards.
-            String key = "program " + programState.program().id();
-            if (TRACE_ONCE.add(key)) {
+        // One line per (program, layer) for the whole session: a program-bearing layer is rare, and what this answers -
+        // was the geometry submitted, and which texture did the sampler resolve to - is exactly what cannot be told
+        // from the picture afterwards.
+        if (TRACE_ONCE.add("program " + programState.program().id())) {
             StringBuilder units = new StringBuilder();
             int[] samplers = programState.programSamplers();
             for (int i = 0; i < samplers.length; i++) {
@@ -334,13 +332,35 @@ final class VulkanTerrainLayer implements AutoCloseable {
                     programState.alphaTest(), programState.depthTest(), programState.blend(), programState.cull(),
                     held, units, String.join(" ", resolved),
                     net.minecraftforge.client.render.ChunkMeshCapture.capturedPerLayer());
+        }
+        // The layer's matrix, taken before the program's own push overwrites the block: it maps *world* coordinates
+        // to clip space, which is what the compact vertices plus the per-chunk offset produce. The program's draw
+        // state carries the game's own model-view, which in this phase is camera-relative - vanilla translates each
+        // chunk as it draws it - so using that one put the geometry a render distance away from the camera and the
+        // layer drew nothing visible at all.
+        java.nio.ByteBuffer layerMvp = org.lwjgl.system.MemoryUtil.memAlloc(64);
+        try {
+            for (int i = 0; i < 64; i++) {
+                layerMvp.put(i, constants.get(i));
             }
+            VulkanPipeline pipeline = programs.record(commandBuffer, slot, programState,
+                    VulkanPipeline.VK10Topology.TRIANGLE_LIST, false, constants, true);
+            if (pipeline == null) {
+                return 0;
+            }
+            layerMvp.position(0).limit(64);
+            vkCmdPushConstants(commandBuffer, pipeline.layout(),
+                    VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, layerMvp);
+            return recordProgramSlices(commandBuffer, slot, pipeline, programState, renderSlices, count, cullFrustum);
+        } finally {
+            org.lwjgl.system.MemoryUtil.memFree(layerMvp);
         }
-        VulkanPipeline pipeline = programs.record(commandBuffer, slot, programState,
-                VulkanPipeline.VK10Topology.TRIANGLE_LIST, false, constants, true);
-        if (pipeline == null) {
-            return 0;
-        }
+    }
+
+    /** The per-chunk draws themselves, once the program's pipeline and matrix are bound. */
+    private int recordProgramSlices(VkCommandBuffer commandBuffer, int slot, VulkanPipeline pipeline,
+                                    net.minecraftforge.client.render.vertex.DrawState programState,
+                                    List<TerrainSlice> renderSlices, int count, boolean cullFrustum) {
         vkCmdBindIndexBuffer(commandBuffer, arenaPool.indexBuffer().handle(), 0L,
                 org.lwjgl.vulkan.VK10.VK_INDEX_TYPE_UINT32);
         long boundSlab = -1L;
