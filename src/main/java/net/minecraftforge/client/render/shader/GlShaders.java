@@ -71,8 +71,13 @@ public final class GlShaders {
      * <p>A sampler is a texture binding; anything else is bytes at an offset in the program's block. That is the whole
      * distinction: Vulkan has no scalar uniforms, so a {@code glUniform4f} becomes a write into a fixed-size block at
      * the offset the compiler chose.</p>
+     *
+     * @param size        the member's size in bytes, padding included: std140 rounds array elements and matrix columns
+     *                    up to 16 bytes, so this is not the same as the sum of the floats it holds
+     * @param arrayStride the distance between array elements inside the block, or 0 when this is not an array - which
+     *                    is what a writer needs to place the second element and cannot derive from the packed size
      */
-    public record Uniform(int location, String name, boolean sampler, int offset, int size,
+    public record Uniform(int location, String name, boolean sampler, int offset, int size, int arrayStride,
                           int descriptorSet, int binding) {}
 
     /** One linked program: its stages, their interface, and the bytes the game has written into its uniforms. */
@@ -522,7 +527,7 @@ public final class GlShaders {
         int blockSize = 0;
         for (SpirvReflection.Module module : modules) {
             for (SpirvReflection.Sampler sampler : module.samplers()) {
-                Uniform uniform = new Uniform(location++, sampler.name(), true, 0, 4,
+                Uniform uniform = new Uniform(location++, sampler.name(), true, 0, 4, 0,
                         sampler.set(), sampler.binding());
                 existing.uniforms.add(uniform);
                 existing.uniformsByName.put(uniform.name(), uniform);
@@ -533,7 +538,7 @@ public final class GlShaders {
                 blockSize = Math.max(blockSize, block.size());
                 for (SpirvReflection.Member member : block.members()) {
                     Uniform uniform = new Uniform(location++, member.name(), false, member.offset(),
-                            member.size(), block.set(), block.binding());
+                            member.size(), member.arrayStride(), block.set(), block.binding());
                     existing.uniforms.add(uniform);
                     existing.uniformsByName.put(uniform.name(), uniform);
                 }
@@ -732,21 +737,24 @@ public final class GlShaders {
         if (uniform == null || matrices == null) {
             return;
         }
-        float[] values = new float[16];
         FloatBuffer view = matrices.duplicate();
         view.rewind();
         if (view.remaining() < 16) {
             return;
         }
-        view.get(values);
-        if (transpose) {
-            values = transpose4(values);
-        }
-        ByteBuffer target = ByteBuffer.wrap(currentProgramOf(location).blockBytes())
-                .order(java.nio.ByteOrder.nativeOrder());
-        int base = uniform.offset();
-        for (int i = 0; i < 16 && base + i * 4 + 4 <= target.capacity(); i++) {
-            target.putFloat(base + i * 4, values[i]);
+        Program program = currentProgramOf(location);
+        ByteBuffer target = ByteBuffer.wrap(program.blockBytes()).order(java.nio.ByteOrder.nativeOrder());
+        // One matrix is 64 bytes in std140 and array elements follow each other at that same distance, so a buffer of
+        // several matrices is written whole rather than only its first.
+        int elements = Math.min(view.remaining() / 16, uniform.size() / 64);
+        float[] values = new float[16];
+        for (int element = 0; element < elements; element++) {
+            view.get(values);
+            float[] written = transpose ? transpose4(values) : values;
+            int base = uniform.offset() + element * 64;
+            for (int i = 0; i < 16 && base + i * 4 + 4 <= target.capacity(); i++) {
+                target.putFloat(base + i * 4, written[i]);
+            }
         }
     }
 
@@ -779,27 +787,33 @@ public final class GlShaders {
         if (program == null) {
             return;
         }
-        int count = order * order;
-        float[] values = new float[count];
+        int components = order * order;
+        // Within one matrix the columns are written as they arrive, which is what a mat4's std140 layout amounts to
+        // anyway (four 16-byte columns, no gaps). Between the matrices of an array the member's own stride applies.
+        int elementBytes = uniform.arrayStride() > 0 ? uniform.arrayStride() : components * Float.BYTES;
         FloatBuffer view = matrices.duplicate();
         view.rewind();
-        if (view.remaining() < count) {
+        if (view.remaining() < components) {
             return;
         }
-        view.get(values);
-        if (transpose) {
-            float[] transposed = new float[count];
-            for (int row = 0; row < order; row++) {
-                for (int column = 0; column < order; column++) {
-                    transposed[column * order + row] = values[row * order + column];
+        ByteBuffer target = ByteBuffer.wrap(program.blockBytes()).order(java.nio.ByteOrder.nativeOrder());
+        int elements = Math.min(view.remaining() / components, uniform.size() / elementBytes);
+        float[] values = new float[components];
+        for (int element = 0; element < elements; element++) {
+            view.get(values);
+            float[] written = values;
+            if (transpose) {
+                written = new float[components];
+                for (int row = 0; row < order; row++) {
+                    for (int column = 0; column < order; column++) {
+                        written[column * order + row] = values[row * order + column];
+                    }
                 }
             }
-            values = transposed;
-        }
-        ByteBuffer target = ByteBuffer.wrap(program.blockBytes()).order(java.nio.ByteOrder.nativeOrder());
-        int base = uniform.offset();
-        for (int i = 0; i < count && base + i * 4 + 4 <= target.capacity(); i++) {
-            target.putFloat(base + i * 4, values[i]);
+            int base = uniform.offset() + element * elementBytes;
+            for (int i = 0; i < components && base + i * 4 + 4 <= target.capacity(); i++) {
+                target.putFloat(base + i * 4, written[i]);
+            }
         }
     }
 
@@ -829,7 +843,7 @@ public final class GlShaders {
                 .putFloat(uniform.offset() + offset, value);
     }
 
-    private static void writeFloats(int location, FloatBuffer values, int count) {
+    private static void writeFloats(int location, FloatBuffer values, int components) {
         Uniform uniform = uniformAt(location);
         if (uniform == null || values == null) {
             return;
@@ -840,17 +854,29 @@ public final class GlShaders {
         }
         FloatBuffer view = values.duplicate();
         view.rewind();
+        int packedElement = components * Float.BYTES;
+        int stride = uniform.arrayStride() > 0 ? uniform.arrayStride() : packedElement;
+        int elements = Math.min(view.remaining() / components, uniform.size() / stride);
+        if (elements <= 0) {
+            return;
+        }
         ByteBuffer target = ByteBuffer.wrap(program.blockBytes()).order(java.nio.ByteOrder.nativeOrder());
-        int base = uniform.offset();
-        for (int i = 0; i < count && i < view.remaining(); i++) {
-            if (base + i * 4 + 4 > target.capacity()) {
-                break;
+        for (int element = 0; element < elements; element++) {
+            int base = uniform.offset() + element * stride;
+            for (int component = 0; component < components; component++) {
+                int at = base + component * Float.BYTES;
+                if (at + Float.BYTES > target.capacity()) {
+                    return;
+                }
+                target.putFloat(at, view.get(element * components + component));
             }
-            target.putFloat(base + i * 4, view.get(i));
         }
     }
 
-    private static void writeInts(int location, IntBuffer values, int count) {
+    /** std140's array stride: every element of an array of scalars or vectors occupies this many bytes. */
+    private static final int STD140_ARRAY_STRIDE = 16;
+
+    private static void writeInts(int location, IntBuffer values, int components) {
         Uniform uniform = uniformAt(location);
         if (uniform == null || values == null) {
             return;
@@ -861,15 +887,25 @@ public final class GlShaders {
         }
         IntBuffer view = values.duplicate();
         view.rewind();
+        int packedElement = components * Integer.BYTES;
+        int stride = uniform.arrayStride() > 0 ? uniform.arrayStride() : packedElement;
+        int elements = Math.min(view.remaining() / components, uniform.size() / stride);
+        if (elements <= 0) {
+            return;
+        }
         ByteBuffer target = ByteBuffer.wrap(program.blockBytes()).order(java.nio.ByteOrder.nativeOrder());
-        int base = uniform.offset();
-        for (int i = 0; i < count && i < view.remaining(); i++) {
-            if (base + i * 4 + 4 > target.capacity()) {
-                break;
+        for (int element = 0; element < elements; element++) {
+            int base = uniform.offset() + element * stride;
+            for (int component = 0; component < components; component++) {
+                int at = base + component * Integer.BYTES;
+                if (at + Integer.BYTES > target.capacity()) {
+                    return;
+                }
+                target.putInt(at, view.get(element * components + component));
             }
-            target.putInt(base + i * 4, view.get(i));
         }
     }
+
 
     /**
      * The program a uniform location belongs to, asked of the bound program first.

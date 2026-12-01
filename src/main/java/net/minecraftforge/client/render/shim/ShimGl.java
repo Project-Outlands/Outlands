@@ -575,6 +575,10 @@ public final class ShimGl {
         /** {@code glBufferData} from a {@code ShortBuffer}. */
         default void glBufferData(int target, java.nio.ShortBuffer data, int usage) {}
 
+        /** {@code glBufferData} from a {@code DoubleBuffer}: eight bytes a double, for a double-precision vertex. */
+        default void glBufferData(int target, java.nio.DoubleBuffer data, int usage) {}
+
+
         /** {@code glBufferData} with a size and no data: an allocation, or a reallocation to a larger store. */
         default void glBufferData(int target, long size, int usage) {}
 
@@ -2541,6 +2545,10 @@ public final class ShimGl {
     }
 
     public static void glBufferData(int target, java.nio.ShortBuffer data, int usage) {
+        impl.glBufferData(target, data, usage);
+    }
+
+    public static void glBufferData(int target, java.nio.DoubleBuffer data, int usage) {
         impl.glBufferData(target, data, usage);
     }
 

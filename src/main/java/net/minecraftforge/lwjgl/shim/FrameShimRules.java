@@ -258,6 +258,10 @@ public final class FrameShimRules implements ShimRewriteRules {
             gl20("glGetAttribLocation", "(ILjava/lang/CharSequence;)I"),
             gl15("glBufferData", "(ILjava/nio/FloatBuffer;I)V"),
             gl15("glBufferData", "(ILjava/nio/ShortBuffer;I)V"),
+            // Betweenlands' Mesh uploads double-precision positions and draws them with
+            // glVertexPointer(3, GL_DOUBLE, ...). Routed for the same reason as the float form: an unrouted call lands
+            // in liblwjgl_opengl, where a Vulkan window has no context behind it.
+            gl15("glBufferData", "(ILjava/nio/DoubleBuffer;I)V"),
             gl15("glBufferData", "(IJI)V"),
             gl30("glGenVertexArrays", "()I"),
             gl30("glBindVertexArray", "(I)V"),

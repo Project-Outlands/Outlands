@@ -349,7 +349,7 @@ public final class SpirvReflection {
                     Map<Integer, Integer> offsets = memberOffsets.getOrDefault(
                             (resolved.declarationId << 8) | i, Map.of());
                     int offset = offsets.getOrDefault(DECORATION_OFFSET, 0);
-                    int size = types.sizeOf(memberId, constants);
+                    int size = types.paddedSizeOf(memberId, constants, decorations);
                     members.add(new Member(memberNameOf(memberNames, resolved, i,
                             nameOf(names, memberId, "member" + i)), offset, size, arrayStrideOf(memberId, types, decorations)));
                     blockSize = Math.max(blockSize, offset + size);
@@ -491,6 +491,40 @@ public final class SpirvReflection {
         }
 
         /** The declared size of a type as a block member, in bytes. Offsets come from the module, so no padding. */
+        /**
+         * The bytes a member occupies in its block, including std140's padding.
+         *
+         * <p><b>Why this is not just the sum of the components.</b> std140 rounds every array element up to 16 bytes and
+         * every matrix column to 16, so {@code vec3 lights[4]} occupies 64 bytes rather than the 48 its floats measure
+         * and {@code mat3} occupies 48 rather than 36. Using the packed figure for a block's extent truncates the
+         * buffer a program is given: the elements past the first had nowhere to be written, which is how an array of
+         * lights ended up lit only at index 0 even after the writer knew about the stride.</p>
+         */
+        int paddedSizeOf(int id, Map<Integer, long[]> constants, Map<Integer, int[]> decorations) {
+            Type type = resolve(id);
+            if (type == null) {
+                return 0;
+            }
+            return switch (type.kind) {
+                case ARRAY -> {
+                    long[] length = constants.get(type.arrayStrideOrMemberCount);
+                    long count = length == null ? 0 : length[0];
+                    int element = Math.max(1, sizeOf(type.memberOrComponent, constants));
+                    int stride = Math.max(element, arrayStrideOf(id, this, decorations));
+                    yield (int) (stride * count);
+                }
+                case MATRIX -> {
+                    int column = Math.max(1, sizeOf(type.memberOrComponent, constants));
+                    yield roundTo16(column) * type.arrayStrideOrMemberCount;
+                }
+                default -> sizeOf(id, constants);
+            };
+        }
+
+        private static int roundTo16(int bytes) {
+            return (bytes + 15) & ~15;
+        }
+
         int sizeOf(int id, Map<Integer, long[]> constants) {
             Type type = byId.get(id);
             if (type == null) {

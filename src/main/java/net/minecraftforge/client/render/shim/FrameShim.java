@@ -2052,6 +2052,15 @@ public final class FrameShim implements ShimGl.Impl {
     }
 
     @Override
+    public void glBufferData(int target, java.nio.DoubleBuffer data, int usage) {
+        // Straight bytes: the buffer objects keep what a mod uploaded, and a client array declared GL_DOUBLE reads it
+        // back eight bytes an element (ClientArrays has carried that width since it was written).
+        java.nio.ByteBuffer bytes = org.lwjgl.system.MemoryUtil.memByteBuffer(
+                org.lwjgl.system.MemoryUtil.memAddress(data), data.remaining() * Double.BYTES);
+        glBufferData(target, bytes, usage);
+    }
+
+    @Override
     public void glBufferData(int target, long size, int usage) {
         FrameStates.reportSkippedOnce("glBufferData(size)",
                 "the shim's buffer objects are filled by uploads, not by pre-allocating a store; a caller that"
