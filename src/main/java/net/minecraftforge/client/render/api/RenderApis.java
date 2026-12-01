@@ -133,6 +133,11 @@ public final class RenderApis {
         }
 
         @Override
+        public void captureScene(SceneSource source, Texture into) {
+            reportOnce("capturing the frame");
+        }
+
+        @Override
         public void draw(Pass pass, DrawCall call) {
             reportOnce("drawing");
         }

@@ -201,7 +201,10 @@ final class VulkanImage implements AutoCloseable {
                                              int format) {
         return create(device, context, width, height, format,
                 org.lwjgl.vulkan.VK10.VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT
-                        | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
+                        | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT
+                        // TRANSFER_DST as well: a scene capture copies the frame's depth into an image like this one,
+                        // and a copy into an image without that usage bit is rejected at record time.
+                        | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
                 org.lwjgl.vulkan.VK10.VK_IMAGE_ASPECT_DEPTH_BIT, "sampled depth attachment");
     }
 
@@ -449,6 +452,63 @@ final class VulkanImage implements AutoCloseable {
         return yOffset + height - 1 - row;
     }
 
+    /**
+     * Copies a rectangle of the frame's colour into this image by blitting it.
+     *
+     * <p>For a destination whose format is not the frame's, which is every capture the render API takes: the frame is
+     * {@code B8G8R8A8} and a mod's texture is {@code R8G8B8A8}, so a byte-for-byte copy swaps red and blue - measured,
+     * a captured corner came back with its colours transposed. A blit converts between the two by the formats' own
+     * channel definitions, and its flipped destination offsets give the same row order the buffer path produces.</p>
+     */
+    void blitFromFramebuffer(VkCommandBuffer commandBuffer, FrameDraws.FramebufferCopy copy, FrameRenderTarget target) {
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            transitionExternal(commandBuffer, stack, target.colorImage(),
+                    org.lwjgl.vulkan.VK13.VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL,
+                    org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                    org.lwjgl.vulkan.VK13.VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                    org.lwjgl.vulkan.VK13.VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+                    target.width(), target.height());
+            transition(commandBuffer, stack,
+                    initialised ? org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL
+                            : org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_UNDEFINED,
+                    org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                    org.lwjgl.vulkan.VK13.VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
+                    org.lwjgl.vulkan.VK13.VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
+                    org.lwjgl.vulkan.VK10.VK_IMAGE_ASPECT_COLOR_BIT);
+
+            int topDownY = target.height() - copy.y() - copy.height();
+            org.lwjgl.vulkan.VkImageBlit.Buffer region = org.lwjgl.vulkan.VkImageBlit.calloc(1, stack);
+            region.get(0).srcSubresource().aspectMask(org.lwjgl.vulkan.VK10.VK_IMAGE_ASPECT_COLOR_BIT)
+                    .mipLevel(0).baseArrayLayer(0).layerCount(1);
+            region.get(0).dstSubresource().aspectMask(org.lwjgl.vulkan.VK10.VK_IMAGE_ASPECT_COLOR_BIT)
+                    .mipLevel(0).baseArrayLayer(0).layerCount(1);
+            // Source rows top-down, destination rows inverted: the same orientation the buffer path produces.
+            region.get(0).srcOffsets(0).set(copy.x(), topDownY, 0);
+            region.get(0).srcOffsets(1).set(copy.x() + copy.width(), topDownY + copy.height(), 1);
+            region.get(0).dstOffsets(0).set(copy.xOffset(), copy.yOffset() + copy.height(), 0);
+            region.get(0).dstOffsets(1).set(copy.xOffset() + copy.width(), copy.yOffset(), 1);
+            org.lwjgl.vulkan.VK10.vkCmdBlitImage(commandBuffer, target.colorImage(),
+                    org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, image,
+                    org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, region,
+                    org.lwjgl.vulkan.VK10.VK_FILTER_NEAREST);
+            recordCopy();
+
+            transition(commandBuffer, stack,
+                    org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                    org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                    org.lwjgl.vulkan.VK13.VK_PIPELINE_STAGE_2_COPY_BIT,
+                    org.lwjgl.vulkan.VK13.VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                    org.lwjgl.vulkan.VK10.VK_IMAGE_ASPECT_COLOR_BIT);
+            initialised = true;
+            transitionExternal(commandBuffer, stack, target.colorImage(),
+                    org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                    org.lwjgl.vulkan.VK13.VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL,
+                    org.lwjgl.vulkan.VK13.VK_PIPELINE_STAGE_2_COPY_BIT,
+                    org.lwjgl.vulkan.VK13.VK_ACCESS_2_TRANSFER_READ_BIT,
+                    target.width(), target.height());
+        }
+    }
+
     void copyFromFramebuffer(VkCommandBuffer commandBuffer, FrameDraws.FramebufferCopy copy,
                              FrameRenderTarget target, long staging) {
         try (MemoryStack stack = MemoryStack.stackPush()) {
@@ -655,10 +715,14 @@ final class VulkanImage implements AutoCloseable {
      * they are: the destination is created with the attachment's own format, and the filter must be NEAREST.</p>
      */
     void copyDepthFrom(VkCommandBuffer commandBuffer, FrameDraws.FramebufferCopy copy, long sourceDepthImage,
-                       int sourceWidth, int sourceHeight) {
+                       int sourceWidth, int sourceHeight, long staging) {
+        // The DEPTH aspect alone. The image is a combined format, but a buffer copy addresses one aspect at a time and
+        // the two planes are stored one after the other - naming both and stepping a combined texel size reads the
+        // stencil plane as if it were depth, which is a copy that "works" and produces nothing usable.
+        int aspects = org.lwjgl.vulkan.VK10.VK_IMAGE_ASPECT_DEPTH_BIT;
+        int bytesPerTexel = depthBytesPerTexel();
         try (MemoryStack stack = MemoryStack.stackPush()) {
-            transitionAspect(commandBuffer, stack, sourceDepthImage,
-                    org.lwjgl.vulkan.VK10.VK_IMAGE_ASPECT_DEPTH_BIT,
+            transitionAspect(commandBuffer, stack, sourceDepthImage, aspects,
                     org.lwjgl.vulkan.VK13.VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL,
                     org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
             transition(commandBuffer, stack,
@@ -667,23 +731,50 @@ final class VulkanImage implements AutoCloseable {
                     org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
                     org.lwjgl.vulkan.VK13.VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
                     org.lwjgl.vulkan.VK13.VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
-                    org.lwjgl.vulkan.VK10.VK_IMAGE_ASPECT_DEPTH_BIT);
+                    aspects);
 
+            // Through a buffer, not with a blit. Blitting a depth format is an *optional* device feature -
+            // VK_FORMAT_FEATURE_BLIT_SRC_BIT is routinely absent for depth/stencil - and an unsupported blit is not an
+            // error anybody sees: it is a copy that does not happen. Measured: the captured depth came back as the
+            // clear value everywhere, and once the aspect mask was fixed, as the image's initial zeros. A copy is
+            // core, needs only TRANSFER usage, and is what the colour path already does.
             int topDownY = sourceHeight - copy.y() - copy.height();
-            org.lwjgl.vulkan.VkImageBlit.Buffer region = org.lwjgl.vulkan.VkImageBlit.calloc(1, stack);
-            region.get(0).srcSubresource().aspectMask(org.lwjgl.vulkan.VK10.VK_IMAGE_ASPECT_DEPTH_BIT)
-                    .mipLevel(0).baseArrayLayer(0).layerCount(1);
-            region.get(0).dstSubresource().aspectMask(org.lwjgl.vulkan.VK10.VK_IMAGE_ASPECT_DEPTH_BIT)
-                    .mipLevel(0).baseArrayLayer(0).layerCount(1);
-            // Source rows top-down, destination rows inverted: that is the GL orientation the copy path keeps.
-            region.get(0).srcOffsets(0).set(copy.x(), topDownY, 0);
-            region.get(0).srcOffsets(1).set(copy.x() + copy.width(), topDownY + copy.height(), 1);
-            region.get(0).dstOffsets(0).set(copy.xOffset(), copy.yOffset() + copy.height(), 0);
-            region.get(0).dstOffsets(1).set(copy.xOffset() + copy.width(), copy.yOffset(), 1);
-            org.lwjgl.vulkan.VK10.vkCmdBlitImage(commandBuffer, sourceDepthImage,
-                    org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, image,
-                    org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, region,
-                    org.lwjgl.vulkan.VK10.VK_FILTER_NEAREST);
+            VkBufferImageCopy.Buffer toBuffer = VkBufferImageCopy.calloc(1, stack);
+            toBuffer.get(0).bufferOffset(0L).bufferRowLength(0).bufferImageHeight(0);
+            toBuffer.get(0).imageOffset().x(copy.x()).y(topDownY).z(0);
+            toBuffer.get(0).imageExtent().width(copy.width()).height(copy.height()).depth(1);
+            toBuffer.get(0).imageSubresource().aspectMask(aspects).mipLevel(0).baseArrayLayer(0).layerCount(1);
+            org.lwjgl.vulkan.VK10.vkCmdCopyImageToBuffer(commandBuffer, sourceDepthImage,
+                    org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, staging, toBuffer);
+
+            // The buffer was just written and is read by the copies below: a write-then-read on one buffer is a
+            // hazard, and without this barrier the second copy is free to read what the buffer held before - zeros.
+            // The colour path learned that the hard way, on the main menu's backdrop.
+            org.lwjgl.vulkan.VkMemoryBarrier2.Buffer bufferBarrier = org.lwjgl.vulkan.VkMemoryBarrier2.calloc(1, stack);
+            bufferBarrier.get(0)
+                    .sType$Default()
+                    .srcStageMask(org.lwjgl.vulkan.VK13.VK_PIPELINE_STAGE_2_COPY_BIT)
+                    .srcAccessMask(org.lwjgl.vulkan.VK13.VK_ACCESS_2_TRANSFER_WRITE_BIT)
+                    .dstStageMask(org.lwjgl.vulkan.VK13.VK_PIPELINE_STAGE_2_COPY_BIT)
+                    .dstAccessMask(org.lwjgl.vulkan.VK13.VK_ACCESS_2_TRANSFER_READ_BIT);
+            org.lwjgl.vulkan.VkDependencyInfo bufferDependency = org.lwjgl.vulkan.VkDependencyInfo.calloc(stack)
+                    .sType$Default()
+                    .pMemoryBarriers(bufferBarrier);
+            org.lwjgl.vulkan.VK13.vkCmdPipelineBarrier2(commandBuffer, bufferDependency);
+
+            // Rows reversed, which is what the GL call means and what puts a depth capture's v = 0 at the bottom -
+            // the same convention the colour capture has, so the two can be sampled with one set of uvs.
+            VkBufferImageCopy.Buffer oneRow = VkBufferImageCopy.calloc(1, stack);
+            oneRow.get(0).bufferRowLength(0).bufferImageHeight(0);
+            oneRow.get(0).imageOffset().x(copy.xOffset()).z(0);
+            oneRow.get(0).imageExtent().width(copy.width()).height(1).depth(1);
+            oneRow.get(0).imageSubresource().aspectMask(aspects).mipLevel(0).baseArrayLayer(0).layerCount(1);
+            for (int row = 0; row < copy.height(); row++) {
+                oneRow.get(0).bufferOffset((long) row * copy.width() * bytesPerTexel);
+                oneRow.get(0).imageOffset().y(copy.yOffset() + copy.height() - 1 - row);
+                org.lwjgl.vulkan.VK10.vkCmdCopyBufferToImage(commandBuffer, staging, image,
+                        org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, oneRow);
+            }
             recordCopy();
 
             transition(commandBuffer, stack,
@@ -693,11 +784,19 @@ final class VulkanImage implements AutoCloseable {
                     org.lwjgl.vulkan.VK13.VK_ACCESS_2_TRANSFER_WRITE_BIT,
                     org.lwjgl.vulkan.VK10.VK_IMAGE_ASPECT_DEPTH_BIT);
             initialised = true;
-            transitionAspect(commandBuffer, stack, sourceDepthImage,
-                    org.lwjgl.vulkan.VK10.VK_IMAGE_ASPECT_DEPTH_BIT,
+            transitionAspect(commandBuffer, stack, sourceDepthImage, aspects,
                     org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
                     org.lwjgl.vulkan.VK13.VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL);
         }
+    }
+
+    /** Bytes one depth value occupies in a buffer, which is the format's depth plane and not the whole texel. */
+    private int depthBytesPerTexel() {
+        return switch (format) {
+            case org.lwjgl.vulkan.VK10.VK_FORMAT_D16_UNORM,
+                 org.lwjgl.vulkan.VK10.VK_FORMAT_D16_UNORM_S8_UINT -> 2;
+            default -> 4;
+        };
     }
 
     /**

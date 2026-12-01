@@ -59,6 +59,18 @@ public interface RenderApi {
     /** A fresh set of values for one draw. */
     Uniforms uniforms();
 
+    /**
+     * Copies what the frame has drawn so far into {@code into}, at this point in the frame.
+     *
+     * <p>Refused unless {@link CapabilityGroup#SCENE_INPUTS} is present. The copy is recorded where the call is made,
+     * so a draw after it samples the frame as it stood; a draw before it does not. The rectangle is the current
+     * target's lower-left corner, as large as the texture and clipped to the target - a texture larger than the target
+     * captures all there is rather than failing.</p>
+     *
+     * @param source {@code COLOR} for an {@code RGBA8} texture, {@code DEPTH} for a {@code DEPTH32} one
+     */
+    void captureScene(SceneSource source, Texture into);
+
     /** Records one draw into the current frame, at this moment. */
     void draw(Pass pass, DrawCall call);
 

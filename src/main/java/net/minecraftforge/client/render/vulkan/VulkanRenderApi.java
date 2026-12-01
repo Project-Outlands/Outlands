@@ -123,7 +123,10 @@ final class VulkanRenderApi implements RenderApi {
                 // A depth texture is an attachment in one pass and a sampled image in the next: written by a
                 // fragment stage's gl_FragDepth, then read back as a gradient - measured, strictly monotonic across
                 // the quad and constant down a column, which is what "the depth is the depth" looks like.
-                CapabilityGroup.DEPTH_AS_TEXTURE);
+                CapabilityGroup.DEPTH_AS_TEXTURE,
+                // The frame's own colour and depth are reachable as copies: a mod can take a snapshot at a point in
+                // the frame and sample it in a later draw - which is what every effect that distorts the world needs.
+                CapabilityGroup.SCENE_INPUTS);
         if (attachments > 1) {
             // Only because it is implemented: a pass writes several attachments, a pipeline declares all of them, and
             // each attachment takes its own clear. Measured before this line existed - see the commit that added it.
@@ -252,6 +255,29 @@ final class VulkanRenderApi implements RenderApi {
         if (!FrameDraws.record(new FrameDraws.ApiDraw(call, RenderStages.current()))) {
             throw new IllegalStateException("a draw was recorded outside a frame: the backend is not collecting, which"
                     + " means nothing would ever replay it and the draw would vanish without a trace");
+        }
+    }
+
+    @Override
+    public void captureScene(net.minecraftforge.client.render.api.SceneSource source, Texture into) {
+        if (!caps().supports(CapabilityGroup.SCENE_INPUTS)) {
+            throw UnsupportedCapability.of(CapabilityGroup.SCENE_INPUTS, backendId);
+        }
+        if (!(into instanceof ApiTexture texture)) {
+            throw new IllegalArgumentException("this texture was not created by this renderer's API: " + into);
+        }
+        boolean depth = source == net.minecraftforge.client.render.api.SceneSource.DEPTH;
+        boolean depthTexture = texture.desc.format() == net.minecraftforge.client.render.api.TextureFormat.DEPTH32;
+        if (depth != depthTexture) {
+            throw new IllegalArgumentException("a " + source + " capture needs a " + (depth ? "DEPTH32" : "colour")
+                    + " texture, and " + texture.desc + " is not one: the copy moves values of one format between two"
+                    + " images, so the two have to agree");
+        }
+        // The rectangle is the texture's own size, clipped to the frame at replay: a capture is sized by what
+        // receives it, and the API cannot know the target's extent at the moment the mod records this.
+        if (!FrameDraws.record(new FrameDraws.FramebufferCopy(texture.handle(), 0, 0, 0, 0, 0,
+                texture.desc.width(), texture.desc.height(), depth))) {
+            throw new IllegalStateException("a scene capture was recorded outside a frame: nothing would replay it");
         }
     }
 

@@ -658,11 +658,23 @@ final class VulkanTextures implements AutoCloseable {
     void copyFromFramebuffer(VkCommandBuffer commandBuffer, FrameDraws.FramebufferCopy copy, FrameRenderTarget target,
                              int slot) {
         Entry entry = entries.get(copy.texture());
+        boolean adoptedDestination = false;
+        if (entry == null) {
+            // A texture the render API owns: its image is the mod's, and it receives a scene capture the same way.
+            entry = adopted.get(copy.texture());
+            adoptedDestination = entry != null;
+        }
         if (entry == null) {
             // Resolved by prepareTextures, which runs before the instance opens; landing here means a copy whose
             // destination the frame never declared, so nothing can receive it.
             throw new IllegalStateException("framebuffer copy into texture " + copy.texture()
                     + " that was never resolved for this frame");
+        }
+        // Clipped, because the caller may name a rectangle larger than the frame - a scene capture is sized by the
+        // texture that receives it, and a texture larger than the window is an ordinary thing to want.
+        copy = clip(copy, target.width(), target.height());
+        if (copy == null) {
+            return;
         }
         if (copy.depth()) {
             long sourceDepth = target.depthImage();
@@ -681,7 +693,18 @@ final class VulkanTextures implements AutoCloseable {
                                 + " run");
                 return;
             }
-            entry.image().copyDepthFrom(commandBuffer, copy, sourceDepth, target.width(), target.height());
+            VulkanBuffer depthStaging = VulkanBuffer.createTransfer(context.device(), context,
+                    copy.width() * copy.height() * 4);
+            pendingStaging[slot].add(depthStaging);
+            entry.image().copyDepthFrom(commandBuffer, copy, sourceDepth, target.width(), target.height(),
+                    depthStaging.handle());
+            return;
+        }
+        if (adoptedDestination) {
+            // A mod's colour texture need not be the frame's format - its format is the mod's choice - so the copy
+            // goes through a blit, which converts between them. The buffer path below is byte-for-byte and would swap
+            // that texture's red and blue against a frame that is B8G8R8A8.
+            entry.image().blitFromFramebuffer(commandBuffer, copy, target);
             return;
         }
         int copyBytes = copy.width() * copy.height() * 4;
@@ -692,6 +715,24 @@ final class VulkanTextures implements AutoCloseable {
         // what the validation layers reported as destroying a buffer in use.
         pendingStaging[slot].add(staging);
         entry.image().copyFromFramebuffer(commandBuffer, copy, target, staging.handle());
+    }
+
+    /** The part of a copy's rectangle that lies inside the frame, or {@code null} when none of it does. */
+    static FrameDraws.@org.jspecify.annotations.Nullable FramebufferCopy clip(
+            FrameDraws.FramebufferCopy copy, int frameWidth, int frameHeight) {
+        if (copy.x() >= 0 && copy.y() >= 0 && copy.x() + copy.width() <= frameWidth
+                && copy.y() + copy.height() <= frameHeight) {
+            return copy;
+        }
+        int x = Math.max(0, copy.x());
+        int y = Math.max(0, copy.y());
+        int width = Math.min(copy.width(), frameWidth - x);
+        int height = Math.min(copy.height(), frameHeight - y);
+        if (width <= 0 || height <= 0) {
+            return null;
+        }
+        return new FrameDraws.FramebufferCopy(copy.texture(), copy.level(), copy.xOffset(), copy.yOffset(),
+                x, y, width, height, copy.depth());
     }
 
     /**
