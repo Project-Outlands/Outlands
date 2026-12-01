@@ -22,6 +22,11 @@ public enum CapabilityGroup {
      * Targets, programs, meshes, passes, uniforms by name, blend/depth/cull, alpha test, scissor, and recorded order.
      *
      * <p>The one group a backend may not answer "yes" to on the strength of a plan: everything here has to work.</p>
+     *
+     * <p><b>Alpha test is not state here.</b> In a shader-based API the same rule is {@code discard} in the fragment
+     * stage - which is where all three backends end up implementing it anyway, and what the document's §5 table says.
+     * It is listed in this group because the capability has to be stated somewhere; the API does not carry a threshold
+     * and a comparison for a mod to send.</p>
      */
     CORE,
 

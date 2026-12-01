@@ -145,16 +145,17 @@ public final class VulkanBackend implements RenderBackend {
                     descriptors, textureCache);
             programs = new VulkanPrograms(context, swapchain.imageFormat(), swapchain.depthFormat(), textureCache);
             stream.setPrograms(programs);
-            // The API mods will talk to. Installed before any mod's preInit, so a mod that decides what to register at
-            // that moment gets an answer from this session rather than from the stand-in.
-            api = new VulkanRenderApi(ID, context, programs, textureCache);
-            stream.setApi(api);
-            net.minecraftforge.client.render.api.RenderApis.install(api);
             // Framebuffers the game creates after this point - the shader groups among them - get their attachments
             // from here. Their formats are the swapchain's, because every pipeline in this renderer is built for that
             // one format (see docs/vulkan-backend-plan.md 11.3 D1).
             renderTargets = new VulkanRenderTargets(context, textureCache, swapchain.imageFormat(),
                     swapchain.depthFormat());
+            // The API mods will talk to. Installed before any mod's preInit, so a mod that decides what to register at
+            // that moment gets an answer from this session rather than from the stand-in. After the target registry,
+            // because an API target is registered there - a recorded switch finds it by the same lookup either way.
+            api = new VulkanRenderApi(ID, context, programs, textureCache, renderTargets, swapchain.depthFormat());
+            stream.setApi(api);
+            net.minecraftforge.client.render.api.RenderApis.install(api);
             net.minecraftforge.client.render.target.RenderTargets.install(renderTargets);
             stream.setRenderTargets(renderTargets);
             stream.setTerrain(terrainLayer);

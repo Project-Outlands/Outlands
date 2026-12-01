@@ -65,6 +65,22 @@ final class VulkanRenderTargets implements RenderTargets.Factory {
         return target;
     }
 
+    /**
+     * Registers a target built over images the caller owns, under the handle its colour texture is sampled by.
+     *
+     * <p>The same registry as {@link #create}: a recorded switch finds a target by that handle and knows nothing about
+     * whether this backend allocated the images or a mod did.</p>
+     */
+    VulkanRenderTarget adopt(VulkanImage color, @org.jspecify.annotations.Nullable VulkanImage depth, int width,
+                             int height, int textureId) {
+        VulkanRenderTarget target = VulkanRenderTarget.borrowing(context, textures, color, depth, width, height,
+                textureId, depthFormat);
+        target.ownedBy(this);
+        byTexture.put(textureId, target);
+        created++;
+        return target;
+    }
+
     /** The target a handle refers to, or {@code null} when no live target has it. */
     VulkanRenderTarget byTextureId(int textureId) {
         return byTexture.get(textureId);

@@ -248,6 +248,9 @@ public final class RenderApis {
             public PassDesc desc() {
                 throw new IllegalStateException(WHY);
             }
+
+            @Override
+            public void close() {}
         };
 
         static final Uniforms UNIFORMS = new Uniforms() {

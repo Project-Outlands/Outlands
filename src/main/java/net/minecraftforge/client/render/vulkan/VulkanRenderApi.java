@@ -94,6 +94,8 @@ final class VulkanRenderApi implements RenderApi {
     private final Caps caps;
 
     private final VulkanTextures textures;
+    private final VulkanRenderTargets targets;
+    private final int depthFormat;
     private final Map<ProgramKey, ApiProgram> programCache = new ConcurrentHashMap<>();
     private final List<ApiTexture> apiTextures = new java.util.concurrent.CopyOnWriteArrayList<>();
     private final List<ApiMesh> meshes = new java.util.concurrent.CopyOnWriteArrayList<>();
@@ -103,17 +105,21 @@ final class VulkanRenderApi implements RenderApi {
     /** The slot being recorded, or -1 before the first frame. Guarded by this: written by the render thread only. */
     private int slot = -1;
 
-    VulkanRenderApi(String backendId, VulkanContext context, VulkanPrograms programs, VulkanTextures textures) {
+    VulkanRenderApi(String backendId, VulkanContext context, VulkanPrograms programs, VulkanTextures textures,
+                    VulkanRenderTargets targets, int depthFormat) {
         this.backendId = backendId;
         this.context = context;
         this.programs = programs;
         this.textures = textures;
-        // Samplers are objects, decoupled from images: one uploaded texture read as texels by one draw and as a
-        // filtered image by the next, in the same frame. Measured before it was claimed - two 8x8 checkerboards, one
-        // of them 2 colours and the other 609.
-        //
-        // CORE still is not: it includes targets, and a pass cannot name one yet.
-        this.caps = Caps.of(backendId, EnumSet.of(CapabilityGroup.SEPARATE_SAMPLER), 1, context.maxTextureSize(), 0);
+        this.targets = targets;
+        this.depthFormat = depthFormat;
+        // CORE, and it is claimed after the measurements rather than before: a quad drawn through the API with a
+        // uniform tint and a blend measured byte-exact; one uploaded checkerboard read as 2 colours by one draw and 609
+        // by the next; a pass clearing a target and painting into it, closed, then sampled by a second pass - measured
+        // (0,0,153) for the clear and (25,229,25) for the paint, with the paint in the bottom-left quarter of the
+        // image. SEPARATE_SAMPLER is where the two-sampler property is named.
+        this.caps = Caps.of(backendId, EnumSet.of(CapabilityGroup.CORE, CapabilityGroup.SEPARATE_SAMPLER), 1,
+                context.maxTextureSize(), 0);
     }
 
     @Override
@@ -140,11 +146,31 @@ final class VulkanRenderApi implements RenderApi {
 
     @Override
     public Pass pass(PassDesc desc) {
-        if (desc.target() != null) {
-            throw UnsupportedCapability.notYet(backendId, CapabilityGroup.CORE,
-                    "a pass that names its own target");
+        if (desc.target() == null) {
+            // Drawing where the frame already is: nothing to bind, nothing to restore, nothing to clear.
+            return new ApiPass(desc, null);
         }
-        return new ApiPass(desc);
+        if (!(desc.target() instanceof ApiTarget target)) {
+            throw new IllegalArgumentException("this target was not created by this renderer's API: " + desc.target());
+        }
+        int previous = FrameDraws.recordingTarget();
+        if (!FrameDraws.recordTargetBind(target.textureId, target.width, target.height, false)) {
+            throw new IllegalStateException("a pass was created outside a frame: the target switch would never be"
+                    + " replayed, so the draws after it would land wherever the frame happened to be");
+        }
+        // The contents first, then the draws: a clear recorded after the first draw would erase it.
+        for (net.minecraftforge.client.render.api.AttachmentOp op : desc.ops()) {
+            if (op.content() != net.minecraftforge.client.render.api.Content.CLEAR) {
+                continue;
+            }
+            boolean depth = target.isDepth((ApiTexture) op.target());
+            float[] value = op.clearValue();
+            int mask = depth ? GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT : GL_COLOR_BUFFER_BIT;
+            float[] color = depth ? new float[] {0.0F, 0.0F, 0.0F, 0.0F} : value;
+            FrameDraws.record(new FrameDraws.Clear(mask, color, depth ? value[0] : 0.0,
+                    0, false, new int[] {0, 0, 0, 0}));
+        }
+        return new ApiPass(desc, target, previous);
     }
 
     @Override
@@ -188,9 +214,6 @@ final class VulkanRenderApi implements RenderApi {
                     + " bytes) is not the program's (" + program.desc.layout().stride() + " bytes): a draw reads the"
                     + " buffer with the program's strides, so the two have to be the same layout");
         }
-        if (apiPass.desc.target() != null) {
-            throw UnsupportedCapability.notYet(backendId, CapabilityGroup.CORE, "a pass that names its own target");
-        }
         if (mesh.vertexCount == 0) {
             // Nothing has been uploaded yet. Legal and worth no operation: a mesh the mod has built but not filled is
             // an ordinary state on the frame before its first upload lands.
@@ -231,7 +254,7 @@ final class VulkanRenderApi implements RenderApi {
 
     @Override
     public Target target(TargetDesc desc) {
-        throw UnsupportedCapability.notYet(backendId, CapabilityGroup.CORE, "creating a target");
+        return createTarget(desc);
     }
 
     @Override
@@ -798,11 +821,17 @@ final class VulkanRenderApi implements RenderApi {
         int format = switch (desc.format()) {
             case RGBA8_UNORM -> org.lwjgl.vulkan.VK10.VK_FORMAT_R8G8B8A8_UNORM;
             case RGBA8_SRGB -> org.lwjgl.vulkan.VK10.VK_FORMAT_R8G8B8A8_SRGB;
-            case RGBA16_SFLOAT, R8_UNORM, DEPTH32 ->
+            case DEPTH32 -> depthFormat;
+            case RGBA16_SFLOAT, R8_UNORM ->
                     throw UnsupportedCapability.notYet(backendId, CapabilityGroup.CORE,
-                            "a " + desc.format() + " texture (only RGBA8 is implemented)");
+                            "a " + desc.format() + " texture (only RGBA8 and DEPTH32 are implemented)");
         };
-        VulkanImage image = VulkanImage.create(context.device(), context, desc.width(), desc.height(), format, 1);
+        // Every API texture is created able to be rendered into as well as sampled: the document's whole point about
+        // targets is that the same image is one pass's attachment and the next pass's input, and a usage flag is the
+        // one thing that cannot be added afterwards.
+        VulkanImage image = desc.format() == net.minecraftforge.client.render.api.TextureFormat.DEPTH32
+                ? VulkanImage.createDepth(context.device(), context, desc.width(), desc.height(), format)
+                : VulkanImage.createColorAttachment(context.device(), context, desc.width(), desc.height(), format);
         try {
             int handle = textures.adopt(image, textures.samplerKeyFor(desc.sampler()));
             ApiTexture texture = new ApiTexture(desc, handle, image);
@@ -814,6 +843,91 @@ final class VulkanRenderApi implements RenderApi {
         }
     }
 
+    /**
+     * A target over textures the mod already created.
+     *
+     * <p><b>The textures are the attachments</b>, which is what makes a two-pass effect expressible: the same image is
+     * this pass's colour attachment and the next pass's sampled input, and neither of them had to be created twice or
+     * told about the other.</p>
+     */
+    private ApiTarget createTarget(TargetDesc desc) {
+        if (desc.colors().size() > 1) {
+            throw UnsupportedCapability.notYet(backendId, CapabilityGroup.MULTI_TARGET,
+                    "a target with " + desc.colors().size() + " colour attachments (this backend renders into one)");
+        }
+        List<ApiTexture> colors = new ArrayList<>(desc.colors().size());
+        for (Texture color : desc.colors()) {
+            if (!(color instanceof ApiTexture api)) {
+                throw new IllegalArgumentException("this texture was not created by this renderer's API: " + color);
+            }
+            if (api.image.format() == depthFormat || api.desc.format() == net.minecraftforge.client.render.api.TextureFormat.DEPTH32) {
+                throw new IllegalArgumentException("a depth texture cannot be a colour attachment: " + api.desc);
+            }
+            colors.add(api);
+        }
+        ApiTexture color = colors.get(0);
+        ApiTexture depthTexture = null;
+        if (desc.depth() != null) {
+            if (!(desc.depth() instanceof ApiTexture api)) {
+                throw new IllegalArgumentException("this texture was not created by this renderer's API: " + desc.depth());
+            }
+            if (api.image.format() != depthFormat) {
+                throw new IllegalArgumentException("the depth attachment is format " + api.desc.format()
+                        + ", and every pipeline in this renderer is built for the frame's own depth format ("
+                        + depthFormat + "): a target in another format would need its own pipelines");
+            }
+            depthTexture = api;
+        }
+        if (depthTexture != null && (depthTexture.desc.width() != color.desc.width()
+                || depthTexture.desc.height() != color.desc.height())) {
+            throw new IllegalArgumentException("a target's attachments have to be the same size: colour is "
+                    + color.desc.width() + "x" + color.desc.height() + ", depth is " + depthTexture.desc.width()
+                    + "x" + depthTexture.desc.height());
+        }
+        VulkanRenderTarget handle = targets.adopt(color.image, depthTexture == null ? null : depthTexture.image,
+                color.desc.width(), color.desc.height(), color.handle());
+        return new ApiTarget(desc, handle, color, depthTexture);
+    }
+
+    /**
+     * A target's attachments are textures, so this is a thin holder: the images, the registry entry, and the two
+     * textures whose handles the attachments are.
+     */
+    private final class ApiTarget implements Target {
+
+        private final TargetDesc desc;
+        private final VulkanRenderTarget handle;
+        private final ApiTexture color;
+        private final @Nullable ApiTexture depth;
+        private final int width;
+        private final int height;
+        private final int textureId;
+
+        private ApiTarget(TargetDesc desc, VulkanRenderTarget handle, ApiTexture color, @Nullable ApiTexture depth) {
+            this.desc = desc;
+            this.handle = handle;
+            this.color = color;
+            this.depth = depth;
+            this.width = color.desc.width();
+            this.height = color.desc.height();
+            this.textureId = color.handle();
+        }
+
+        private boolean isDepth(ApiTexture texture) {
+            return depth != null && texture == depth;
+        }
+
+        @Override
+        public TargetDesc desc() {
+            return desc;
+        }
+
+        @Override
+        public void close() {
+            handle.close();
+        }
+    }
+
     /** A sampler: a description and nothing on the device, because the device object is created when it is bound. */
     private record ApiSampler(SamplerDesc desc) implements Sampler {
         @Override
@@ -822,8 +936,51 @@ final class VulkanRenderApi implements RenderApi {
         }
     }
 
-    /** A pass that draws where it is called. The only kind this backend can express so far. */
-    private record ApiPass(PassDesc desc) implements Pass {}
+    /**
+     * A pass: a target it draws into, or nothing at all.
+     *
+     * <p>Closing it records the return to whatever the frame was drawing into before, which is what keeps the rest of
+     * the frame out of a mod's image. Created through {@link #pass(PassDesc)}, where the switch and the clears are
+     * recorded at the point in the frame the mod asked for them.</p>
+     */
+    private static final class ApiPass implements Pass {
+
+        private final PassDesc desc;
+        private final @Nullable ApiTarget target;
+        /** The handle that was current before this pass, restored when it closes. */
+        private final int previous;
+        private boolean closed;
+
+        private ApiPass(PassDesc desc, @Nullable ApiTarget target) {
+            this(desc, target, 0);
+        }
+
+        private ApiPass(PassDesc desc, @Nullable ApiTarget target, int previous) {
+            this.desc = desc;
+            this.target = target;
+            this.previous = previous;
+        }
+
+        @Override
+        public PassDesc desc() {
+            return desc;
+        }
+
+        @Override
+        public void close() {
+            if (closed || target == null) {
+                closed = true;
+                return;
+            }
+            closed = true;
+            FrameDraws.recordTargetBind(previous, 0, 0, false);
+        }
+    }
+
+    // The two clear bits, as GL numbers, because that is what the recorded clear carries.
+    private static final int GL_COLOR_BUFFER_BIT = 0x4000;
+    private static final int GL_DEPTH_BUFFER_BIT = 0x100;
+    private static final int GL_STENCIL_BUFFER_BIT = 0x400;
 
     /**
      * One draw's values, written by name.

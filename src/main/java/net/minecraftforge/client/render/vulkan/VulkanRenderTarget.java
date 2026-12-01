@@ -49,6 +49,17 @@ final class VulkanRenderTarget implements RenderTarget, FrameRenderTarget {
     /** Whether the depth image has been moved into the attachment layout yet. It is never sampled, so once is enough. */
     private boolean depthInAttachmentLayout;
 
+    /**
+     * Whether each attachment is this object's to free.
+     *
+     * <p>False for an attachment that is a mod's own texture: the image belongs to that texture, and a pass ending is
+     * not a reason to free an image another draw may have uploaded or sampled. Ownership is per attachment because the
+     * two are independent - a mod supplies the colour image and this class supplies the depth one, since every
+     * pipeline here declares depth state and a target without a depth attachment cannot be drawn into at all.</p>
+     */
+    private boolean ownsColor = true;
+    private boolean ownsDepth = true;
+
     VulkanRenderTarget(VulkanContext context, VulkanTextures textures, int colorFormat, int depthFormat,
                        int width, int height, boolean useDepth) {
         this.context = context;
@@ -57,6 +68,47 @@ final class VulkanRenderTarget implements RenderTarget, FrameRenderTarget {
         this.depthFormat = depthFormat;
         this.textureId = textures.createExternal();
         allocate(width, height, useDepth);
+    }
+
+    /**
+     * A target over images the caller owns: the render API's {@code Target}.
+     *
+     * <p>The handle it is sampled by is the colour texture's own, so the three things that look a target up - a
+     * recorded switch, the sampler binding, the layout a draw has to transition from - all find it without a second
+     * registry.</p>
+     */
+    static VulkanRenderTarget borrowing(VulkanContext context, VulkanTextures textures, VulkanImage color,
+                                        @org.jspecify.annotations.Nullable VulkanImage depth, int width, int height,
+                                        int textureId, int depthFormat) {
+        VulkanImage depthImage = depth;
+        boolean ownsDepth = false;
+        if (depthImage == null) {
+            // The same reason the game's own targets always get one: every pipeline in this renderer declares depth
+            // state, and rendering into a target with no depth attachment is a validation error rather than a picture.
+            // The depth is cleared on bind, so a target that asked for none behaves the way GL's does.
+            depthImage = VulkanImage.createDepth(context.device(), context, width, height, depthFormat);
+            ownsDepth = true;
+        }
+        VulkanRenderTarget target = new VulkanRenderTarget(context, textures, color, depthImage, width, height,
+                textureId);
+        target.ownsColor = false;
+        target.ownsDepth = ownsDepth;
+        return target;
+    }
+
+    private VulkanRenderTarget(VulkanContext context, VulkanTextures textures, VulkanImage color,
+                               VulkanImage depth, int width, int height, int textureId) {
+        this.context = context;
+        this.textures = textures;
+        this.colorFormat = color.format();
+        this.depthFormat = depth.format();
+        this.color = color;
+        this.depth = depth;
+        this.width = width;
+        this.height = height;
+        this.useDepth = true;
+        this.textureId = textureId;
+        this.currentLayout = org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_UNDEFINED;
     }
 
     private void allocate(int width, int height, boolean useDepth) {
@@ -108,16 +160,22 @@ final class VulkanRenderTarget implements RenderTarget, FrameRenderTarget {
         if (color == null && depth == null) {
             return;
         }
+        if (!ownsColor && !ownsDepth) {
+            // Borrowed on both sides: forgetting them is all a target may do.
+            color = null;
+            depth = null;
+            return;
+        }
         RenderWatchdog.blockingOn("waiting for the device to go idle before rebuilding a render target");
         org.lwjgl.vulkan.VK10.vkDeviceWaitIdle(context.device());
-        if (color != null) {
+        if (ownsColor && color != null) {
             color.close();
-            color = null;
         }
-        if (depth != null) {
+        if (ownsDepth && depth != null) {
             depth.close();
-            depth = null;
         }
+        color = null;
+        depth = null;
     }
 
     @Override
@@ -142,6 +200,10 @@ final class VulkanRenderTarget implements RenderTarget, FrameRenderTarget {
 
     @Override
     public void resize(int width, int height, boolean useDepth) {
+        if (!ownsColor) {
+            throw new IllegalStateException("a target built over a mod's texture cannot be resized: the texture is the"
+                    + " mod's to replace, and the pass that draws into it would have to be built again");
+        }
         if (width == this.width && height == this.height && useDepth == this.useDepth) {
             return;
         }
@@ -315,7 +377,11 @@ final class VulkanRenderTarget implements RenderTarget, FrameRenderTarget {
     @Override
     public void close() {
         closeImages();
-        textures.releaseExternal(textureId);
+        if (ownsColor) {
+            // The handle is ours to give back only when the image was: a borrowed one is the mod's texture handle, and
+            // releasing it here would delete a texture that is still in use.
+            textures.releaseExternal(textureId);
+        }
         if (owner != null) {
             owner.forget(textureId);
         }
