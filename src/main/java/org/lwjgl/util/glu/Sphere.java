@@ -16,6 +16,8 @@
 package org.lwjgl.util.glu;
 
 import static org.lwjgl.opengl.GL11.*;
+
+import net.minecraftforge.client.render.shim.ShimGl;
 import static org.lwjgl.util.glu.GLU.*;
 
 /**
@@ -70,20 +72,20 @@ public class Sphere extends Quadric {
         if (super.drawStyle == GLU_FILL) {
             if (!super.textureFlag) {
                 // draw +Z end as a triangle fan
-                glBegin(GL_TRIANGLE_FAN);
-                glNormal3f(0.0f, 0.0f, 1.0f);
-                glVertex3f(0.0f, 0.0f, nsign * radius);
+                ShimGl.glBegin(GL_TRIANGLE_FAN);
+                ShimGl.glNormal3f(0.0f, 0.0f, 1.0f);
+                ShimGl.glVertex3f(0.0f, 0.0f, nsign * radius);
                 for (j = 0; j <= slices; j++) {
                     theta = (j == slices) ? 0.0f : j * dtheta;
                     x = -sin(theta) * sin(drho);
                     y = cos(theta) * sin(drho);
                     z = nsign * cos(drho);
                     if (normals) {
-                        glNormal3f(x * nsign, y * nsign, z * nsign);
+                        ShimGl.glNormal3f(x * nsign, y * nsign, z * nsign);
                     }
-                    glVertex3f(x * radius, y * radius, z * radius);
+                    ShimGl.glVertex3f(x * radius, y * radius, z * radius);
                 }
-                glEnd();
+                ShimGl.glEnd();
             }
 
             ds = 1.0f / slices;
@@ -100,7 +102,7 @@ public class Sphere extends Quadric {
             // draw intermediate stacks as quad strips
             for (i = imin; i < imax; i++) {
                 rho = i * drho;
-                glBegin(GL_QUAD_STRIP);
+                ShimGl.glBegin(GL_QUAD_STRIP);
                 s = 0.0f;
                 for (j = 0; j <= slices; j++) {
                     theta = (j == slices) ? 0.0f : j * dtheta;
@@ -108,29 +110,29 @@ public class Sphere extends Quadric {
                     y = cos(theta) * sin(rho);
                     z = nsign * cos(rho);
                     if (normals) {
-                        glNormal3f(x * nsign, y * nsign, z * nsign);
+                        ShimGl.glNormal3f(x * nsign, y * nsign, z * nsign);
                     }
                     TXTR_COORD(s, t);
-                    glVertex3f(x * radius, y * radius, z * radius);
+                    ShimGl.glVertex3f(x * radius, y * radius, z * radius);
                     x = -sin(theta) * sin(rho + drho);
                     y = cos(theta) * sin(rho + drho);
                     z = nsign * cos(rho + drho);
                     if (normals) {
-                        glNormal3f(x * nsign, y * nsign, z * nsign);
+                        ShimGl.glNormal3f(x * nsign, y * nsign, z * nsign);
                     }
                     TXTR_COORD(s, t - dt);
                     s += ds;
-                    glVertex3f(x * radius, y * radius, z * radius);
+                    ShimGl.glVertex3f(x * radius, y * radius, z * radius);
                 }
-                glEnd();
+                ShimGl.glEnd();
                 t -= dt;
             }
 
             if (!super.textureFlag) {
                 // draw -Z end as a triangle fan
-                glBegin(GL_TRIANGLE_FAN);
-                glNormal3f(0.0f, 0.0f, -1.0f);
-                glVertex3f(0.0f, 0.0f, -radius * nsign);
+                ShimGl.glBegin(GL_TRIANGLE_FAN);
+                ShimGl.glNormal3f(0.0f, 0.0f, -1.0f);
+                ShimGl.glVertex3f(0.0f, 0.0f, -radius * nsign);
                 rho = PI - drho;
                 s = 1.0f;
                 for (j = slices; j >= 0; j--) {
@@ -138,48 +140,48 @@ public class Sphere extends Quadric {
                     x = -sin(theta) * sin(rho);
                     y = cos(theta) * sin(rho);
                     z = nsign * cos(rho);
-                    if (normals) glNormal3f(x * nsign, y * nsign, z * nsign);
+                    if (normals) ShimGl.glNormal3f(x * nsign, y * nsign, z * nsign);
                     s -= ds;
-                    glVertex3f(x * radius, y * radius, z * radius);
+                    ShimGl.glVertex3f(x * radius, y * radius, z * radius);
                 }
-                glEnd();
+                ShimGl.glEnd();
             }
         } else if (super.drawStyle == GLU_LINE || super.drawStyle == GLU_SILHOUETTE) {
             // draw stack lines
             for (i = 1; i < stacks; i++) { // stack line at i==stacks-1 was missing here
                 rho = i * drho;
-                glBegin(GL_LINE_LOOP);
+                ShimGl.glBegin(GL_LINE_LOOP);
                 for (j = 0; j < slices; j++) {
                     theta = j * dtheta;
                     x = cos(theta) * sin(rho);
                     y = sin(theta) * sin(rho);
                     z = cos(rho);
-                    if (normals) glNormal3f(x * nsign, y * nsign, z * nsign);
-                    glVertex3f(x * radius, y * radius, z * radius);
+                    if (normals) ShimGl.glNormal3f(x * nsign, y * nsign, z * nsign);
+                    ShimGl.glVertex3f(x * radius, y * radius, z * radius);
                 }
-                glEnd();
+                ShimGl.glEnd();
             }
             // draw slice lines
             for (j = 0; j < slices; j++) {
                 theta = j * dtheta;
-                glBegin(GL_LINE_STRIP);
+                ShimGl.glBegin(GL_LINE_STRIP);
                 for (i = 0; i <= stacks; i++) {
                     rho = i * drho;
                     x = cos(theta) * sin(rho);
                     y = sin(theta) * sin(rho);
                     z = cos(rho);
-                    if (normals) glNormal3f(x * nsign, y * nsign, z * nsign);
-                    glVertex3f(x * radius, y * radius, z * radius);
+                    if (normals) ShimGl.glNormal3f(x * nsign, y * nsign, z * nsign);
+                    ShimGl.glVertex3f(x * radius, y * radius, z * radius);
                 }
-                glEnd();
+                ShimGl.glEnd();
             }
         } else if (super.drawStyle == GLU_POINT) {
             // top and bottom-most points
-            glBegin(GL_POINTS);
-            if (normals) glNormal3f(0.0f, 0.0f, nsign);
-            glVertex3f(0.0f, 0.0f, radius);
-            if (normals) glNormal3f(0.0f, 0.0f, -nsign);
-            glVertex3f(0.0f, 0.0f, -radius);
+            ShimGl.glBegin(GL_POINTS);
+            if (normals) ShimGl.glNormal3f(0.0f, 0.0f, nsign);
+            ShimGl.glVertex3f(0.0f, 0.0f, radius);
+            if (normals) ShimGl.glNormal3f(0.0f, 0.0f, -nsign);
+            ShimGl.glVertex3f(0.0f, 0.0f, -radius);
 
             // loop over stacks
             for (i = 1; i < stacks - 1; i++) {
@@ -189,11 +191,11 @@ public class Sphere extends Quadric {
                     x = cos(theta) * sin(rho);
                     y = sin(theta) * sin(rho);
                     z = cos(rho);
-                    if (normals) glNormal3f(x * nsign, y * nsign, z * nsign);
-                    glVertex3f(x * radius, y * radius, z * radius);
+                    if (normals) ShimGl.glNormal3f(x * nsign, y * nsign, z * nsign);
+                    ShimGl.glVertex3f(x * radius, y * radius, z * radius);
                 }
             }
-            glEnd();
+            ShimGl.glEnd();
         }
     }
 }

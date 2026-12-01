@@ -17,6 +17,8 @@ package org.lwjgl.util.glu;
 
 import static org.lwjgl.opengl.GL11.*;
 
+import net.minecraftforge.client.render.shim.ShimGl;
+
 import java.nio.FloatBuffer;
 import java.nio.IntBuffer;
 
@@ -202,7 +204,7 @@ public class Project extends Util {
             state.multiply(matrix);
             return;
         }
-        glMultMatrixf(matrix);
+        ShimGl.glMultMatrixf(matrix);
     }
 
     /**
@@ -262,8 +264,8 @@ public class Project extends Util {
             state.multiply(matrix);
             return;
         }
-        glMultMatrixf(matrix);
-        glTranslatef(-eyex, -eyey, -eyez);
+        ShimGl.glMultMatrixf(matrix);
+        ShimGl.glTranslatef(-eyex, -eyey, -eyez);
     }
 
     /**
@@ -370,10 +372,10 @@ public class Project extends Util {
         }
 
         /* Translate and scale the picked region to the entire window */
-        glTranslatef(
+        ShimGl.glTranslatef(
                 (viewport.get(viewport.position() + 2) - 2 * (x - viewport.get(viewport.position() + 0))) / deltaX,
                 (viewport.get(viewport.position() + 3) - 2 * (y - viewport.get(viewport.position() + 1))) / deltaY,
                 0);
-        glScalef(viewport.get(viewport.position() + 2) / deltaX, viewport.get(viewport.position() + 3) / deltaY, 1.0f);
+        ShimGl.glScalef(viewport.get(viewport.position() + 2) / deltaX, viewport.get(viewport.position() + 3) / deltaY, 1.0f);
     }
 }

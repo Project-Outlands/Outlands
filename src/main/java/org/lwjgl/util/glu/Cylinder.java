@@ -16,6 +16,8 @@
 package org.lwjgl.util.glu;
 
 import static org.lwjgl.opengl.GL11.*;
+
+import net.minecraftforge.client.render.shim.ShimGl;
 import static org.lwjgl.util.glu.GLU.*;
 
 /**
@@ -73,7 +75,7 @@ public class Cylinder extends Quadric {
         // Z component of normal vectors
 
         if (super.drawStyle == GLU_POINT) {
-            glBegin(GL_POINTS);
+            ShimGl.glBegin(GL_POINTS);
             for (i = 0; i < slices; i++) {
                 x = cos((i * da));
                 y = sin((i * da));
@@ -82,60 +84,60 @@ public class Cylinder extends Quadric {
                 z = 0.0f;
                 r = baseRadius;
                 for (j = 0; j <= stacks; j++) {
-                    glVertex3f((x * r), (y * r), z);
+                    ShimGl.glVertex3f((x * r), (y * r), z);
                     z += dz;
                     r += dr;
                 }
             }
-            glEnd();
+            ShimGl.glEnd();
         } else if (super.drawStyle == GLU_LINE || super.drawStyle == GLU_SILHOUETTE) {
             // Draw rings
             if (super.drawStyle == GLU_LINE) {
                 z = 0.0f;
                 r = baseRadius;
                 for (j = 0; j <= stacks; j++) {
-                    glBegin(GL_LINE_LOOP);
+                    ShimGl.glBegin(GL_LINE_LOOP);
                     for (i = 0; i < slices; i++) {
                         x = cos((i * da));
                         y = sin((i * da));
                         normal3f(x * nsign, y * nsign, nz * nsign);
-                        glVertex3f((x * r), (y * r), z);
+                        ShimGl.glVertex3f((x * r), (y * r), z);
                     }
-                    glEnd();
+                    ShimGl.glEnd();
                     z += dz;
                     r += dr;
                 }
             } else {
                 // draw one ring at each end
                 if (baseRadius != 0.0) {
-                    glBegin(GL_LINE_LOOP);
+                    ShimGl.glBegin(GL_LINE_LOOP);
                     for (i = 0; i < slices; i++) {
                         x = cos((i * da));
                         y = sin((i * da));
                         normal3f(x * nsign, y * nsign, nz * nsign);
-                        glVertex3f((x * baseRadius), (y * baseRadius), 0.0f);
+                        ShimGl.glVertex3f((x * baseRadius), (y * baseRadius), 0.0f);
                     }
-                    glEnd();
-                    glBegin(GL_LINE_LOOP);
+                    ShimGl.glEnd();
+                    ShimGl.glBegin(GL_LINE_LOOP);
                     for (i = 0; i < slices; i++) {
                         x = cos((i * da));
                         y = sin((i * da));
                         normal3f(x * nsign, y * nsign, nz * nsign);
-                        glVertex3f((x * topRadius), (y * topRadius), height);
+                        ShimGl.glVertex3f((x * topRadius), (y * topRadius), height);
                     }
-                    glEnd();
+                    ShimGl.glEnd();
                 }
             }
             // draw length lines
-            glBegin(GL_LINES);
+            ShimGl.glBegin(GL_LINES);
             for (i = 0; i < slices; i++) {
                 x = cos((i * da));
                 y = sin((i * da));
                 normal3f(x * nsign, y * nsign, nz * nsign);
-                glVertex3f((x * baseRadius), (y * baseRadius), 0.0f);
-                glVertex3f((x * topRadius), (y * topRadius), (height));
+                ShimGl.glVertex3f((x * baseRadius), (y * baseRadius), 0.0f);
+                ShimGl.glVertex3f((x * topRadius), (y * topRadius), (height));
             }
-            glEnd();
+            ShimGl.glEnd();
         } else if (super.drawStyle == GLU_FILL) {
             float ds = 1.0f / slices;
             float dt = 1.0f / stacks;
@@ -144,7 +146,7 @@ public class Cylinder extends Quadric {
             r = baseRadius;
             for (j = 0; j < stacks; j++) {
                 float s = 0.0f;
-                glBegin(GL_QUAD_STRIP);
+                ShimGl.glBegin(GL_QUAD_STRIP);
                 for (i = 0; i <= slices; i++) {
                     if (i == slices) {
                         x = sin(0.0f);
@@ -156,21 +158,21 @@ public class Cylinder extends Quadric {
                     if (nsign == 1.0f) {
                         normal3f((x * nsign), (y * nsign), (nz * nsign));
                         TXTR_COORD(s, t);
-                        glVertex3f((x * r), (y * r), z);
+                        ShimGl.glVertex3f((x * r), (y * r), z);
                         normal3f((x * nsign), (y * nsign), (nz * nsign));
                         TXTR_COORD(s, t + dt);
-                        glVertex3f((x * (r + dr)), (y * (r + dr)), (z + dz));
+                        ShimGl.glVertex3f((x * (r + dr)), (y * (r + dr)), (z + dz));
                     } else {
                         normal3f(x * nsign, y * nsign, nz * nsign);
                         TXTR_COORD(s, t);
-                        glVertex3f((x * r), (y * r), z);
+                        ShimGl.glVertex3f((x * r), (y * r), z);
                         normal3f(x * nsign, y * nsign, nz * nsign);
                         TXTR_COORD(s, t + dt);
-                        glVertex3f((x * (r + dr)), (y * (r + dr)), (z + dz));
+                        ShimGl.glVertex3f((x * (r + dr)), (y * (r + dr)), (z + dz));
                     }
                     s += ds;
                 } // for slices
-                glEnd();
+                ShimGl.glEnd();
                 r += dr;
                 t += dt;
                 z += dz;

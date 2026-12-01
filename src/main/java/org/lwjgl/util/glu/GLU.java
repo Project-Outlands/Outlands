@@ -17,6 +17,8 @@ package org.lwjgl.util.glu;
 
 import static org.lwjgl.opengl.GL11.*;
 
+import net.minecraftforge.client.render.shim.ShimGl;
+
 import java.nio.ByteBuffer;
 import java.nio.FloatBuffer;
 import java.nio.IntBuffer;
@@ -246,7 +248,7 @@ public class GLU {
      */
     public static void gluOrtho2D(float left, float right, float bottom, float top) {
 
-        glOrtho(left, right, bottom, top, -1.0, 1.0);
+        ShimGl.glOrtho(left, right, bottom, top, -1.0, 1.0);
     }
 
     /**

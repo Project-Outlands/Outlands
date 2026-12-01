@@ -16,6 +16,8 @@
 package org.lwjgl.util.glu;
 
 import static org.lwjgl.opengl.GL11.*;
+
+import net.minecraftforge.client.render.shim.ShimGl;
 import static org.lwjgl.opengl.GL12.*;
 
 import java.nio.IntBuffer;

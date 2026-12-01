@@ -16,6 +16,8 @@
 package org.lwjgl.util.glu;
 
 import static org.lwjgl.opengl.GL11.*;
+
+import net.minecraftforge.client.render.shim.ShimGl;
 import static org.lwjgl.stb.STBImageResize.*;
 import static org.lwjgl.util.glu.GLU.*;
 
@@ -52,7 +54,7 @@ public class MipMap extends Util {
         final int bpp = bytesPerPixel(format, type);
         if (bpp == 0) return GLU_INVALID_ENUM;
 
-        final int maxSize = glGetIntegerv(GL_MAX_TEXTURE_SIZE);
+        final int maxSize = Util.glGetIntegerv(GL_MAX_TEXTURE_SIZE);
 
         int w = nearestPower(width);
         if (w > maxSize) w = maxSize;
@@ -82,7 +84,7 @@ public class MipMap extends Util {
 
         int level = 0;
         while (!done) {
-            glTexImage2D(target, level, components, w, h, 0, format, type, image);
+            ShimGl.glTexImage2D(target, level, components, w, h, 0, format, type, image);
 
             if (w == 1 && h == 1) break;
 

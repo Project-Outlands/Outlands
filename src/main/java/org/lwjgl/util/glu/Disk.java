@@ -16,6 +16,8 @@
 package org.lwjgl.util.glu;
 
 import static org.lwjgl.opengl.GL11.*;
+
+import net.minecraftforge.client.render.shim.ShimGl;
 import static org.lwjgl.util.glu.GLU.*;
 
 /**
@@ -55,9 +57,9 @@ public class Disk extends Quadric {
         /* Normal vectors */
         if (super.normals != GLU_NONE) {
             if (super.orientation == GLU_OUTSIDE) {
-                glNormal3f(0.0f, 0.0f, +1.0f);
+                ShimGl.glNormal3f(0.0f, 0.0f, +1.0f);
             } else {
-                glNormal3f(0.0f, 0.0f, -1.0f);
+                ShimGl.glNormal3f(0.0f, 0.0f, -1.0f);
             }
         }
 
@@ -78,7 +80,7 @@ public class Disk extends Quadric {
                     float r2 = r1 + dr;
                     if (super.orientation == GLU_OUTSIDE) {
                         int s;
-                        glBegin(GL_QUAD_STRIP);
+                        ShimGl.glBegin(GL_QUAD_STRIP);
                         for (s = 0; s <= slices; s++) {
                             float a;
                             if (s == slices) a = 0.0f;
@@ -86,14 +88,14 @@ public class Disk extends Quadric {
                             sa = sin(a);
                             ca = cos(a);
                             TXTR_COORD(0.5f + sa * r2 / dtc, 0.5f + ca * r2 / dtc);
-                            glVertex2f(r2 * sa, r2 * ca);
+                            ShimGl.glVertex2f(r2 * sa, r2 * ca);
                             TXTR_COORD(0.5f + sa * r1 / dtc, 0.5f + ca * r1 / dtc);
-                            glVertex2f(r1 * sa, r1 * ca);
+                            ShimGl.glVertex2f(r1 * sa, r1 * ca);
                         }
-                        glEnd();
+                        ShimGl.glEnd();
                     } else {
                         int s;
-                        glBegin(GL_QUAD_STRIP);
+                        ShimGl.glBegin(GL_QUAD_STRIP);
                         for (s = slices; s >= 0; s--) {
                             float a;
                             if (s == slices) a = 0.0f;
@@ -101,11 +103,11 @@ public class Disk extends Quadric {
                             sa = sin(a);
                             ca = cos(a);
                             TXTR_COORD(0.5f - sa * r2 / dtc, 0.5f + ca * r2 / dtc);
-                            glVertex2f(r2 * sa, r2 * ca);
+                            ShimGl.glVertex2f(r2 * sa, r2 * ca);
                             TXTR_COORD(0.5f - sa * r1 / dtc, 0.5f + ca * r1 / dtc);
-                            glVertex2f(r1 * sa, r1 * ca);
+                            ShimGl.glVertex2f(r1 * sa, r1 * ca);
                         }
-                        glEnd();
+                        ShimGl.glEnd();
                     }
                     r1 = r2;
                 }
@@ -115,29 +117,29 @@ public class Disk extends Quadric {
                 /* draw loops */
                 for (l = 0; l <= loops; l++) {
                     float r = innerRadius + l * dr;
-                    glBegin(GL_LINE_LOOP);
+                    ShimGl.glBegin(GL_LINE_LOOP);
                     for (s = 0; s < slices; s++) {
                         float a = s * da;
-                        glVertex2f(r * sin(a), r * cos(a));
+                        ShimGl.glVertex2f(r * sin(a), r * cos(a));
                     }
-                    glEnd();
+                    ShimGl.glEnd();
                 }
                 /* draw spokes */
                 for (s = 0; s < slices; s++) {
                     float a = s * da;
                     float x = sin(a);
                     float y = cos(a);
-                    glBegin(GL_LINE_STRIP);
+                    ShimGl.glBegin(GL_LINE_STRIP);
                     for (l = 0; l <= loops; l++) {
                         float r = innerRadius + l * dr;
-                        glVertex2f(r * x, r * y);
+                        ShimGl.glVertex2f(r * x, r * y);
                     }
-                    glEnd();
+                    ShimGl.glEnd();
                 }
             }
             case GLU_POINT -> {
                 int s;
-                glBegin(GL_POINTS);
+                ShimGl.glBegin(GL_POINTS);
                 for (s = 0; s < slices; s++) {
                     float a = s * da;
                     float x = sin(a);
@@ -145,31 +147,31 @@ public class Disk extends Quadric {
                     int l;
                     for (l = 0; l <= loops; l++) {
                         float r = innerRadius * l * dr;
-                        glVertex2f(r * x, r * y);
+                        ShimGl.glVertex2f(r * x, r * y);
                     }
                 }
-                glEnd();
+                ShimGl.glEnd();
             }
             case GLU_SILHOUETTE -> {
                 if (innerRadius != 0.0) {
                     float a;
-                    glBegin(GL_LINE_LOOP);
+                    ShimGl.glBegin(GL_LINE_LOOP);
                     for (a = 0.0f; a < 2.0 * PI; a += da) {
                         float x = innerRadius * sin(a);
                         float y = innerRadius * cos(a);
-                        glVertex2f(x, y);
+                        ShimGl.glVertex2f(x, y);
                     }
-                    glEnd();
+                    ShimGl.glEnd();
                 }
                 {
                     float a;
-                    glBegin(GL_LINE_LOOP);
+                    ShimGl.glBegin(GL_LINE_LOOP);
                     for (a = 0; a < 2.0f * PI; a += da) {
                         float x = outerRadius * sin(a);
                         float y = outerRadius * cos(a);
-                        glVertex2f(x, y);
+                        ShimGl.glVertex2f(x, y);
                     }
-                    glEnd();
+                    ShimGl.glEnd();
                 }
             }
             default -> {

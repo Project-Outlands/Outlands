@@ -16,6 +16,8 @@
 package org.lwjgl.util.glu;
 
 import static org.lwjgl.opengl.GL11.*;
+
+import net.minecraftforge.client.render.shim.ShimGl;
 import static org.lwjgl.util.glu.GLU.*;
 
 /**
@@ -61,7 +63,7 @@ public class Quadric {
             y /= mag;
             z /= mag;
         }
-        glNormal3f(x, y, z);
+        ShimGl.glNormal3f(x, y, z);
     }
 
     /**
@@ -165,7 +167,7 @@ public class Quadric {
     }
 
     protected void TXTR_COORD(float x, float y) {
-        if (textureFlag) glTexCoord2f(x, y);
+        if (textureFlag) ShimGl.glTexCoord2f(x, y);
     }
 
     protected float sin(float r) {
