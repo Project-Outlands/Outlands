@@ -990,7 +990,6 @@ final class VulkanSwapchain {
             }
 
             createDepthResources(stack);
-            destroyRetainedResources();
             if (retainFrames) {
                 createRetainedResources(stack);
             }
@@ -1263,6 +1262,9 @@ final class VulkanSwapchain {
     }
 
     private void destroySizedResources() {
+        // The retained frame is the window's size too, so it goes with the swapchain rather than staying at a stale
+        // extent - and it is released here at shutdown for the same reason.
+        destroyRetainedResources();
         if (depthImageView != 0L) {
             vkDestroyImageView(device, depthImageView, null);
             depthImageView = 0L;

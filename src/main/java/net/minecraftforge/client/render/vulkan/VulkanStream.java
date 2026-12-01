@@ -994,8 +994,6 @@ final class VulkanStream implements AutoCloseable {
      * <p><b>Colour only.</b> A depth or stencil mask is reported by the facade before it gets here; the colour part runs
      * because a caller asking for both usually wants the picture.</p>
      */
-    private static final java.util.Set<String> TRACE_ONCE = java.util.concurrent.ConcurrentHashMap.newKeySet();
-
     private void recordBlit(VkCommandBuffer commandBuffer, FrameDraws.Blit blit, FrameRenderTarget windowTarget,
                             MemoryStack stack, boolean frameDrew) {
         FrameRenderTarget source = blit.source() == 0 ? windowTarget : targetByHandle(blit.source());
@@ -1016,12 +1014,6 @@ final class VulkanStream implements AutoCloseable {
                         "this renderer discards the previous frame's image, so a copy made at the top of a frame gets"
                                 + " an empty picture once; the frame's last image is retained from the next one on");
             }
-        }
-        if (TRACE_ONCE.add("blit " + blit.source() + "->" + blit.destination())) {
-            org.apache.logging.log4j.LogManager.getLogger("Outlands").info("blit trace: read={} draw={} -> source={} {}x{} destination={} {}x{}", blit.source(),
-                    blit.destination(), source == null ? "MISSING" : "ok", source == null ? 0 : source.width(),
-                    source == null ? 0 : source.height(), destination == null ? "MISSING" : "ok",
-                    destination == null ? 0 : destination.width(), destination == null ? 0 : destination.height());
         }
         if (source == null || destination == null) {
             return;

@@ -300,46 +300,22 @@ final class VulkanTerrainLayer implements AutoCloseable {
      * every case in the pack is the window. A program layer drawn into a target would need that target's flip, and
      * there is no such case to test against yet.</p>
      */
-    private int recordProgramSlices(VkCommandBuffer commandBuffer, int slot, int layer,
-                                    net.minecraftforge.client.render.vertex.DrawState programState,
-                                    VulkanPrograms programs, ByteBuffer constants,
-                                    List<TerrainSlice> renderSlices, int count, int held, int visible,
-                                    boolean cullFrustum) {
+    private int recordProgramLayer(VkCommandBuffer commandBuffer, int slot,
+                                   net.minecraftforge.client.render.vertex.DrawState programState,
+                                   VulkanPrograms programs, ByteBuffer constants,
+                                   List<TerrainSlice> renderSlices, int count, boolean cullFrustum) {
         if (programs == null) {
             net.minecraftforge.client.render.state.backend.FrameStates.reportSkippedOnce("terrain program",
                     "a layer was drawn under a shader program and no program cache is installed, so the layer cannot be"
                             + " drawn at all");
             return 0;
         }
-        // One line per (program, layer) for the whole session: a program-bearing layer is rare, and what this answers -
-        // was the geometry submitted, and which texture did the sampler resolve to - is exactly what cannot be told
-        // from the picture afterwards.
-        if (TRACE_ONCE.add("program " + programState.program().id())) {
-            StringBuilder units = new StringBuilder();
-            int[] samplers = programState.programSamplers();
-            for (int i = 0; i < samplers.length; i++) {
-                units.append(' ').append(i).append('=').append(samplers[i]);
-            }
-            String[] resolved = new String[samplers.length];
-            for (int i = 0; i < samplers.length; i++) {
-                VulkanTextures.ImageBinding binding = textures == null ? null
-                        : textures.binding(samplers[i], commandBuffer, slot);
-                resolved[i] = i + "=" + (binding == null ? "none" : binding.view() + "/" + binding.sampler());
-            }
-            LOGGER.info("terrain program trace: program={} layer={} slices={} visible={} alphaTest={} depth={} "
-                            + "blend={} cull={} held={} samplerUnits:{} boundViews:{} capturedLayers:{}",
-                    programState.program().id(), layer, count, visible,
-                    programState.alphaTest(), programState.depthTest(), programState.blend(), programState.cull(),
-                    held, units, String.join(" ", resolved),
-                    net.minecraftforge.client.render.ChunkMeshCapture.capturedPerLayer());
-        }
-        // The layer's matrix, taken before the program's own push overwrites the block: it maps *world* coordinates
-        // to clip space, which is what the compact vertices plus the per-chunk offset produce. The program's draw
-        // state carries the game's own model-view, which in this phase is camera-relative - vanilla translates each
-        // chunk as it draws it - so using that one put the geometry a render distance away from the camera and the
-        // layer drew nothing visible at all.
-        java.nio.ByteBuffer layerMvp = org.lwjgl.system.MemoryUtil.memAlloc(64);
-        try {
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            // The layer's matrix, copied before the program's own push overwrites the block. It maps *world*
+            // coordinates to clip space, which is what the compact vertices plus the per-chunk offset produce. The
+            // program's draw state carries the game's own model-view, which in this phase is camera-relative - vanilla
+            // translates each chunk as it draws it - so the two disagree by the camera's own position.
+            ByteBuffer layerMvp = stack.malloc(64);
             for (int i = 0; i < 64; i++) {
                 layerMvp.put(i, constants.get(i));
             }
@@ -348,19 +324,19 @@ final class VulkanTerrainLayer implements AutoCloseable {
             if (pipeline == null) {
                 return 0;
             }
+            // Pushed after the program's own block, and this is the part that survives: the layer's matrix in front of
+            // the program's uniforms.
             layerMvp.position(0).limit(64);
             vkCmdPushConstants(commandBuffer, pipeline.layout(),
                     VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, layerMvp);
-            return recordProgramSlices(commandBuffer, slot, pipeline, programState, renderSlices, count, cullFrustum);
-        } finally {
-            org.lwjgl.system.MemoryUtil.memFree(layerMvp);
+            return drawProgramSlices(commandBuffer, slot, pipeline, programState, renderSlices, count, cullFrustum);
         }
     }
 
     /** The per-chunk draws themselves, once the program's pipeline and matrix are bound. */
-    private int recordProgramSlices(VkCommandBuffer commandBuffer, int slot, VulkanPipeline pipeline,
-                                    net.minecraftforge.client.render.vertex.DrawState programState,
-                                    List<TerrainSlice> renderSlices, int count, boolean cullFrustum) {
+    private int drawProgramSlices(VkCommandBuffer commandBuffer, int slot, VulkanPipeline pipeline,
+                                  net.minecraftforge.client.render.vertex.DrawState programState,
+                                  List<TerrainSlice> renderSlices, int count, boolean cullFrustum) {
         vkCmdBindIndexBuffer(commandBuffer, arenaPool.indexBuffer().handle(), 0L,
                 org.lwjgl.vulkan.VK10.VK_INDEX_TYPE_UINT32);
         long boundSlab = -1L;
@@ -396,8 +372,6 @@ final class VulkanTerrainLayer implements AutoCloseable {
         }
         return drawn;
     }
-
-    private static final java.util.Set<String> TRACE_ONCE = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
     static long chunkPosKey(int x, int y, int z) {
         return ((long) (x & 0x3FFFFFF) << 38) | ((long) (y & 0xFFF) << 26) | (long) (z & 0x3FFFFFF);
@@ -632,10 +606,10 @@ final class VulkanTerrainLayer implements AutoCloseable {
                 // A program-bearing layer with no geometry is the one case where "the effect is on" and "the effect is
                 // drawn" come apart silently: the mod's shader is bound, the draw is requested, and there is nothing to
                 // put through it. Said out loud, once per layer.
-                net.minecraftforge.client.render.state.backend.FrameStates.reportSkippedOnce(
-                        "terrain program layer " + layer + " has no geometry",
-                        "a mod bound a shader and drew render layer " + layer + ", and this renderer holds no chunk"
-                                + " geometry for that layer, so the shader draws nothing");
+                net.minecraftforge.client.render.state.backend.FrameStates.noticeOnce(
+                        "terrain program layer " + layer + " holds no geometry",
+                        "a mod bound a shader and drew this render layer, and no chunk mesh in the loaded world has any"
+                                + " geometry in it, so the shader draws nothing");
             }
             return;
         }
@@ -767,10 +741,11 @@ final class VulkanTerrainLayer implements AutoCloseable {
                     // and the mesh can come apart, or a chunk whose rebuild landed after the walk. Trusting the empty
                     // list draws nothing at all, which looks exactly like a renderer that cannot draw the layer; the
                     // list is an optimisation, our geometry is the fact.
-                    net.minecraftforge.client.render.state.backend.FrameStates.reportSkippedOnce(
-                            "terrain layer " + layer + " list disagrees",
-                            "the game reported no visible chunks for this layer while this renderer holds " + list.size()
-                                    + "; falling back to this renderer's own frustum culling for it");
+                    net.minecraftforge.client.render.state.backend.FrameStates.noticeOnce(
+                            "terrain layer " + layer + " is culled by this renderer",
+                            "the game reported no visible chunks for it while " + list.size() + " are held; a layer the"
+                                    + " visibility walk did not reach - a mod's own, or a chunk rebuilt after the walk -"
+                                    + " is culled by this renderer's frustum instead");
                     renderSlices = list;
                     renderSlicesCount = list.size();
                     bypassFrustum = false;
@@ -823,10 +798,8 @@ final class VulkanTerrainLayer implements AutoCloseable {
                 // layer's commands are not one. The shader reads each chunk's offset from a push constant, which an
                 // indirect draw cannot vary - that is the whole reason a program-bearing layer leaves the MDI path,
                 // and it is the rare case, so the cost lands where it is earned.
-                int programDrawn = recordProgramSlices(commandBuffer, slot, layer, programState, programs,
-                        constants, renderSlices, renderSlicesCount, list.size(),
-                        visibleChunks == null ? -1 : visibleChunks.size(),
-                        !bypassFrustum && !isTranslucent);
+                int programDrawn = recordProgramLayer(commandBuffer, slot, programState, programs, constants,
+                        renderSlices, renderSlicesCount, !bypassFrustum && !isTranslucent);
                 drawCount += programDrawn;
                 return;
             }

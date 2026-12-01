@@ -397,6 +397,19 @@ public final class FrameStates {
     }
 
     /**
+     * Reports something worth knowing once, where {@link #reportSkippedOnce} would state it wrongly.
+     *
+     * <p>The two differ in what they mean: a skip is a call this backend could not answer, while a notice is a choice
+     * it made - falling back to its own culling, or drawing a layer that holds nothing. Both are said once, because
+     * both are properties of the frame's shape rather than of a single frame.</p>
+     */
+    public static void noticeOnce(String operation, String detail) {
+        if (REPORTED.add(operation)) {
+            org.apache.logging.log4j.LogManager.getLogger("Outlands|render").info("{}: {}", operation, detail);
+        }
+    }
+
+    /**
      * The immediate-mode accumulator.
      *
      * <p>Always available; callers are the {@code glBegin}/{@code glEnd} guards, which only reach it when the GL path
