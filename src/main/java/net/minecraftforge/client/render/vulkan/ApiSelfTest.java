@@ -79,7 +79,8 @@ final class ApiSelfTest {
     };
 
     private static Program program;
-    private static Mesh mesh;
+    private static Mesh opaque;
+    private static Mesh blended;
     private static Pass pass;
     private static boolean failed;
 
@@ -94,8 +95,15 @@ final class ApiSelfTest {
             if (program == null) {
                 create(api);
             }
-            Uniforms uniforms = api.uniforms().vec4("Tint", 0.55F, 0.05F, 0.65F, 0.85F);
-            api.draw(pass, new DrawCall(program, uniforms, mesh, Blend.ALPHA, Depth.OFF, Cull.NONE, 1, false, null));
+            // Two draws, because they answer different questions. The first is opaque and answers "did the path draw
+            // at all". The second is 85% alpha over the same background and answers "did the blend reach the
+            // pipeline" - and it is a second pipeline state for the same program, so it also proves the pipeline key
+            // carries the blend rather than reusing the first draw's.
+            Uniforms solid = api.uniforms().vec4("Tint", 0.55F, 0.05F, 0.65F, 1.0F);
+            api.draw(pass, new DrawCall(program, solid, opaque, Blend.REPLACE, Depth.OFF, Cull.NONE, 1, false, null));
+            Uniforms translucent = api.uniforms().vec4("Tint", 0.10F, 0.75F, 0.75F, 0.45F);
+            api.draw(pass, new DrawCall(program, translucent, blended, Blend.ALPHA, Depth.OFF, Cull.NONE, 1, false,
+                    null));
         } catch (RuntimeException e) {
             // Once: a failure here is a bug in the API's own path, and repeating it every frame would bury the first
             // report - which is the one with the stack frame that explains it.
@@ -111,12 +119,17 @@ final class ApiSelfTest {
         sources.put(Stage.VERTEX, VERTEX);
         sources.put(Stage.FRAGMENT, FRAGMENT);
         program = api.program(new ProgramDesc(sources, layout, Topology.TRIANGLES));
-        mesh = api.mesh(new MeshDesc(layout, IndexType.U32, Topology.TRIANGLES));
         pass = api.pass(PassDesc.current());
-        ByteBuffer vertexData = vertices(layout);
+        opaque = api.mesh(new MeshDesc(layout, IndexType.U32, Topology.TRIANGLES));
+        blended = api.mesh(new MeshDesc(layout, IndexType.U32, Topology.TRIANGLES));
+        upload(opaque, vertices(layout, 0.0F));
+        upload(blended, vertices(layout, 0.29F));
+    }
+
+    /** Hands one mesh its geometry, freeing the buffers the upload only copies from. */
+    private static void upload(Mesh mesh, ByteBuffer vertexData) {
         ByteBuffer indexData = indices();
         try {
-            // The upload copies into the API's own memory, so these are ours to free the moment it returns.
             mesh.upload(vertexData, indexData);
         } finally {
             MemoryUtil.memFree(vertexData);
@@ -125,13 +138,13 @@ final class ApiSelfTest {
     }
 
     /** The four corners as the canonical 28-byte vertex, laid out by the layout rather than by hand. */
-    private static ByteBuffer vertices(VertexLayout layout) {
+    private static ByteBuffer vertices(VertexLayout layout, float dx) {
         int stride = layout.stride();
         ByteBuffer data = MemoryUtil.memAlloc(stride * CORNERS.length);
         try {
             for (int i = 0; i < CORNERS.length; i++) {
                 int at = i * stride;
-                data.putFloat(at, CORNERS[i][0]);
+                data.putFloat(at, CORNERS[i][0] + dx);
                 data.putFloat(at + 4, CORNERS[i][1]);
                 data.putFloat(at + 8, 0.0F);
                 // White, so the shader's tint is the only colour: a vertex colour bug would then show as a dark quad
