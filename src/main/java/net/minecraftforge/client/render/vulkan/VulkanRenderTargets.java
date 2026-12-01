@@ -75,7 +75,7 @@ final class VulkanRenderTargets implements RenderTargets.Factory {
                              @org.jspecify.annotations.Nullable VulkanImage depth, int width, int height,
                              int textureId) {
         VulkanRenderTarget target = VulkanRenderTarget.borrowing(context, textures, color, depth, width, height,
-                textureId, depthFormat, extraColors);
+                textureId, depthFormat, extraColors, depth != null);
         target.ownedBy(this);
         byTexture.put(textureId, target);
         created++;

@@ -119,7 +119,11 @@ final class VulkanRenderApi implements RenderApi {
         // (0,0,153) for the clear and (25,229,25) for the paint, with the paint in the bottom-left quarter of the
         // image. SEPARATE_SAMPLER is where the two-sampler property is named.
         int attachments = context.maxColorAttachments();
-        EnumSet<CapabilityGroup> groups = EnumSet.of(CapabilityGroup.CORE, CapabilityGroup.SEPARATE_SAMPLER);
+        EnumSet<CapabilityGroup> groups = EnumSet.of(CapabilityGroup.CORE, CapabilityGroup.SEPARATE_SAMPLER,
+                // A depth texture is an attachment in one pass and a sampled image in the next: written by a
+                // fragment stage's gl_FragDepth, then read back as a gradient - measured, strictly monotonic across
+                // the quad and constant down a column, which is what "the depth is the depth" looks like.
+                CapabilityGroup.DEPTH_AS_TEXTURE);
         if (attachments > 1) {
             // Only because it is implemented: a pass writes several attachments, a pipeline declares all of them, and
             // each attachment takes its own clear. Measured before this line existed - see the commit that added it.
@@ -424,8 +428,16 @@ final class VulkanRenderApi implements RenderApi {
         // The draw's own sampler, not the texture's: that is what decoupling them means, and the whole point of one
         // image being readable two ways in one frame. A bind that named none carries the texture's default, which is
         // where the value came from in the first place.
-        VulkanTextures.ImageBinding binding = textures.adoptedBinding(texture.handle(),
-                texture.samplerKey(bound.sampler()));
+        //
+        // A depth texture is the exception, and it is not a preference: filtering a depth image linearly is an
+        // optional device feature, and the value a shader reconstructs a position from has to be the texel's own
+        // rather than an average of two surfaces. So the filter is overridden, which is what the shim's own depth
+        // sampling already does.
+        VulkanTextures.SamplerKey key = texture.desc.format()
+                == net.minecraftforge.client.render.api.TextureFormat.DEPTH32
+                ? texture.nearestKey(bound.sampler())
+                : texture.samplerKey(bound.sampler());
+        VulkanTextures.ImageBinding binding = textures.adoptedBinding(texture.handle(), key);
         return binding != null ? binding : textures.whiteBinding();
     }
 
@@ -790,6 +802,12 @@ final class VulkanRenderApi implements RenderApi {
          * <p>The clamp is not a convenience: a sampler offering more levels than its view's chain is undefined
          * behaviour, and it is the kind of undefined that works on the developer's driver.</p>
          */
+        /** The same sampler with both filters pinned to nearest, for an image whose values are measurements. */
+        private VulkanTextures.SamplerKey nearestKey(SamplerDesc sampler) {
+            VulkanTextures.SamplerKey key = VulkanTextures.samplerKeyFor(sampler);
+            return new VulkanTextures.SamplerKey(9728, 9728, key.wrapS(), key.wrapT(), 0);
+        }
+
         private VulkanTextures.SamplerKey samplerKey(SamplerDesc sampler) {
             VulkanTextures.SamplerKey key = VulkanTextures.samplerKeyFor(sampler);
             return key.maxLevel() == 0 ? key
@@ -857,7 +875,7 @@ final class VulkanRenderApi implements RenderApi {
         // targets is that the same image is one pass's attachment and the next pass's input, and a usage flag is the
         // one thing that cannot be added afterwards.
         VulkanImage image = desc.format() == net.minecraftforge.client.render.api.TextureFormat.DEPTH32
-                ? VulkanImage.createDepth(context.device(), context, desc.width(), desc.height(), format)
+                ? VulkanImage.createSampleableDepth(context.device(), context, desc.width(), desc.height(), format)
                 : VulkanImage.createColorAttachment(context.device(), context, desc.width(), desc.height(), format);
         try {
             int handle = textures.adopt(image, textures.samplerKeyFor(desc.sampler()));

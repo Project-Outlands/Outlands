@@ -72,6 +72,18 @@ final class VulkanRenderTarget implements RenderTarget, FrameRenderTarget {
     /** The layout each extra image is in, tracked the same way {@link #currentLayout} tracks the first. */
     private int[] extraLayouts = new int[0];
 
+    /**
+     * Whether this target's depth attachment is sampled, which the render API's depth textures are.
+     *
+     * <p>A game target's depth is written and tested and never read as a texture, so it moves into the attachment
+     * layout once and stays there - one barrier, ever. A sampleable one has to come back out at the end of the pass and
+     * go in again at the start of the next, which is the same round trip the colour attachment makes.</p>
+     */
+    private boolean depthSampled;
+
+    /** The depth image's layout, tracked only when {@link #depthSampled} - otherwise it never leaves the attachment. */
+    private int depthLayout = org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_UNDEFINED;
+
     VulkanRenderTarget(VulkanContext context, VulkanTextures textures, int colorFormat, int depthFormat,
                        int width, int height, boolean useDepth) {
         this.context = context;
@@ -92,7 +104,8 @@ final class VulkanRenderTarget implements RenderTarget, FrameRenderTarget {
     static VulkanRenderTarget borrowing(VulkanContext context, VulkanTextures textures, VulkanImage color,
                                         @org.jspecify.annotations.Nullable VulkanImage depth, int width, int height,
                                         int textureId, int depthFormat,
-                                        @org.jspecify.annotations.Nullable VulkanImage[] extraColors) {
+                                        @org.jspecify.annotations.Nullable VulkanImage[] extraColors,
+                                        boolean depthSampled) {
         VulkanImage depthImage = depth;
         boolean ownsDepth = false;
         if (depthImage == null) {
@@ -106,6 +119,7 @@ final class VulkanRenderTarget implements RenderTarget, FrameRenderTarget {
                 textureId);
         target.ownsColor = false;
         target.ownsDepth = ownsDepth;
+        target.depthSampled = depthSampled && !ownsDepth;
         if (extraColors != null && extraColors.length > 0) {
             target.extras = extraColors.clone();
             target.extraLayouts = new int[extraColors.length];
@@ -244,7 +258,9 @@ final class VulkanRenderTarget implements RenderTarget, FrameRenderTarget {
         try (MemoryStack stack = MemoryStack.stackPush()) {
             // The first colour attachment, then the extras, then depth when it is not there yet. One barrier call with
             // the whole list rather than one call per image: they all move for the same reasons.
-            boolean depthBarrier = !depthInAttachmentLayout;
+            boolean depthBarrier = depthSampled
+                    ? depthLayout != org.lwjgl.vulkan.VK13.VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL
+                    : !depthInAttachmentLayout;
             int count = 1 + extras.length + (depthBarrier ? 1 : 0);
             VkImageMemoryBarrier2.Buffer barrier = VkImageMemoryBarrier2.calloc(count, stack);
 
@@ -269,7 +285,8 @@ final class VulkanRenderTarget implements RenderTarget, FrameRenderTarget {
                         .dstStageMask(org.lwjgl.vulkan.VK13.VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT)
                         .dstAccessMask(org.lwjgl.vulkan.VK13.VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT
                                 | org.lwjgl.vulkan.VK13.VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT)
-                        .oldLayout(org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_UNDEFINED)
+                        .oldLayout(depthSampled ? depthLayout
+                                : org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_UNDEFINED)
                         .newLayout(org.lwjgl.vulkan.VK13.VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL)
                         .image(depth.image())
                         // Both aspects, because the depth format carries stencil too and this device does not enable
@@ -278,6 +295,7 @@ final class VulkanRenderTarget implements RenderTarget, FrameRenderTarget {
                         .subresourceRange(range(stack, org.lwjgl.vulkan.VK10.VK_IMAGE_ASPECT_DEPTH_BIT
                                 | org.lwjgl.vulkan.VK10.VK_IMAGE_ASPECT_STENCIL_BIT));
                 depthInAttachmentLayout = true;
+                depthLayout = org.lwjgl.vulkan.VK13.VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL;
             }
             vkCmdPipelineBarrier2(commandBuffer,
                     org.lwjgl.vulkan.VkDependencyInfo.calloc(stack).sType$Default().pImageMemoryBarriers(barrier));
@@ -302,54 +320,79 @@ final class VulkanRenderTarget implements RenderTarget, FrameRenderTarget {
                 .subresourceRange(range(stack, org.lwjgl.vulkan.VK10.VK_IMAGE_ASPECT_COLOR_BIT));
     }
 
+    /** How many extra attachments are still in a layout a shader may not read. */
+    private int extrasCountPending() {
+        int pending = 0;
+        for (int layout : extraLayouts) {
+            if (layout != org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL) {
+                pending++;
+            }
+        }
+        return pending;
+    }
+
     @Override
     public void prepareForSampling(VkCommandBuffer commandBuffer) {
-        if (currentLayout == org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL
-                && !anyExtraNeedsSampling()) {
+        int readOnly = org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+        boolean colorNeeds = currentLayout != readOnly;
+        int extrasPending = extrasCountPending();
+        boolean depthNeeds = depthSampled && depthLayout != readOnly;
+        if (!colorNeeds && extrasPending == 0 && !depthNeeds) {
             return;
         }
         try (MemoryStack stack = MemoryStack.stackPush()) {
-            VkImageMemoryBarrier2.Buffer barrier = VkImageMemoryBarrier2.calloc(1 + extras.length, stack);
-            barrier.get(0)
-                    .sType$Default()
-                    .srcStageMask(org.lwjgl.vulkan.VK13.VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT)
-                    .srcAccessMask(org.lwjgl.vulkan.VK13.VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT)
-                    .dstStageMask(org.lwjgl.vulkan.VK13.VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT)
-                    .dstAccessMask(org.lwjgl.vulkan.VK13.VK_ACCESS_2_SHADER_SAMPLED_READ_BIT)
-                    .oldLayout(currentLayout)
-                    .newLayout(org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL)
-                    .image(color.image())
-                    .subresourceRange(range(stack, org.lwjgl.vulkan.VK10.VK_IMAGE_ASPECT_COLOR_BIT));
+            int count = Math.max(1, (colorNeeds ? 1 : 0) + extrasPending + (depthNeeds ? 1 : 0));
+            VkImageMemoryBarrier2.Buffer barrier = VkImageMemoryBarrier2.calloc(count, stack);
+            barrier.limit(Math.min(count, (colorNeeds ? 1 : 0) + extrasPending + (depthNeeds ? 1 : 0)));
+            int at = 0;
+            if (colorNeeds) {
+                barrier.get(at++)
+                        .sType$Default()
+                        .srcStageMask(org.lwjgl.vulkan.VK13.VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT)
+                        .srcAccessMask(org.lwjgl.vulkan.VK13.VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT)
+                        .dstStageMask(org.lwjgl.vulkan.VK13.VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT)
+                        .dstAccessMask(org.lwjgl.vulkan.VK13.VK_ACCESS_2_SHADER_SAMPLED_READ_BIT)
+                        .oldLayout(currentLayout)
+                        .newLayout(readOnly)
+                        .image(color.image())
+                        .subresourceRange(range(stack, org.lwjgl.vulkan.VK10.VK_IMAGE_ASPECT_COLOR_BIT));
+                currentLayout = readOnly;
+            }
             for (int i = 0; i < extras.length; i++) {
-                if (extraLayouts[i] == org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL) {
+                if (extraLayouts[i] == readOnly) {
                     continue;
                 }
-                barrier.get(1 + i)
+                barrier.get(at++)
                         .sType$Default()
                         .srcStageMask(org.lwjgl.vulkan.VK13.VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT)
                         .srcAccessMask(org.lwjgl.vulkan.VK13.VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT)
                         .dstStageMask(org.lwjgl.vulkan.VK13.VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT)
                         .dstAccessMask(org.lwjgl.vulkan.VK13.VK_ACCESS_2_SHADER_SAMPLED_READ_BIT)
                         .oldLayout(extraLayouts[i])
-                        .newLayout(org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL)
+                        .newLayout(readOnly)
                         .image(extras[i].image())
                         .subresourceRange(range(stack, org.lwjgl.vulkan.VK10.VK_IMAGE_ASPECT_COLOR_BIT));
-                extraLayouts[i] = org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+                extraLayouts[i] = readOnly;
+            }
+            if (depthNeeds) {
+                barrier.get(at++)
+                        .sType$Default()
+                        .srcStageMask(org.lwjgl.vulkan.VK13.VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT
+                                | org.lwjgl.vulkan.VK13.VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT)
+                        .srcAccessMask(org.lwjgl.vulkan.VK13.VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT)
+                        .dstStageMask(org.lwjgl.vulkan.VK13.VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT)
+                        .dstAccessMask(org.lwjgl.vulkan.VK13.VK_ACCESS_2_SHADER_SAMPLED_READ_BIT)
+                        .oldLayout(depthLayout)
+                        .newLayout(readOnly)
+                        // DEPTH alone: the view is the sampled one, and a view claiming the stencil half could not
+                        // be sampled at all.
+                        .image(depth.image())
+                        .subresourceRange(range(stack, org.lwjgl.vulkan.VK10.VK_IMAGE_ASPECT_DEPTH_BIT));
+                depthLayout = readOnly;
             }
             vkCmdPipelineBarrier2(commandBuffer,
                     org.lwjgl.vulkan.VkDependencyInfo.calloc(stack).sType$Default().pImageMemoryBarriers(barrier));
         }
-        currentLayout = org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-    }
-
-    /** Whether an extra attachment is still in a layout a shader may not read. */
-    private boolean anyExtraNeedsSampling() {
-        for (int layout : extraLayouts) {
-            if (layout != org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL) {
-                return true;
-            }
-        }
-        return false;
     }
 
     /**

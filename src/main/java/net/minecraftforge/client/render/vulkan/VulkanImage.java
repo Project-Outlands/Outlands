@@ -191,6 +191,21 @@ final class VulkanImage implements AutoCloseable {
     }
 
     /**
+     * A depth image that is both rendered into and sampled, as the render API's depth attachment.
+     *
+     * <p>The difference from {@link #createDepth} is the view's aspect: DEPTH alone, because a view that also claims
+     * the stencil half cannot be sampled at all. A depth attachment may have a DEPTH-only view - what it may not do is
+     * be a <i>stencil</i> attachment, which nothing in the API lane is.</p>
+     */
+    static VulkanImage createSampleableDepth(VkDevice device, VulkanContext context, int width, int height,
+                                             int format) {
+        return create(device, context, width, height, format,
+                org.lwjgl.vulkan.VK10.VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT
+                        | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
+                org.lwjgl.vulkan.VK10.VK_IMAGE_ASPECT_DEPTH_BIT, "sampled depth attachment");
+    }
+
+    /**
      * An image that holds a copy of a depth attachment, for a shader to sample.
      *
      * <p>Not a depth <i>attachment</i>: no pipeline renders into this one. The aspect is DEPTH alone because a view
