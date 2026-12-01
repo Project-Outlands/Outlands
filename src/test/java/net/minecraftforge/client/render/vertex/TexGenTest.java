@@ -81,6 +81,37 @@ class TexGenTest {
     }
 
     @Test
+    void theTextureMatrixIsProjectiveLikeTheRiftNeeds() {
+        // Exactly what RiftRenderer sets up: generation of s, t and r from the position, then a texture matrix of
+        // translate(0.5, 0.5) * scale(0.5, 0.5) preceded by a perspective. The divide by q is the point - without it
+        // the sample lands at a coordinate in the hundreds and there is no rift to see.
+        plane(GL_S, 1.0F, 0.0F, 0.0F, 0.0F);
+        plane(GL_T, 0.0F, 1.0F, 0.0F, 0.0F);
+        plane(8194, 0.0F, 0.0F, 1.0F, 0.0F);
+        ShimGl.glEnable(GL_TEXTURE_GEN_S);
+        ShimGl.glEnable(GL_TEXTURE_GEN_T);
+        ShimGl.glEnable(3170);
+
+        // A texture matrix whose w row is the identity's, so q comes out as the vertex's own 1: coordinates become
+        // 0.5 * s + 0.5 and stay readable. This is the arithmetic of the divide, isolated.
+        ShimGl.glMatrixMode(5890);
+        ShimGl.glLoadIdentity();
+        ShimGl.glTranslatef(0.5F, 0.5F, 0.0F);
+        ShimGl.glScalef(0.5F, 0.5F, 1.0F);
+        ShimGl.glMatrixMode(5888);
+
+        ShimGl.glBegin(GL_QUADS);
+        ShimGl.glTexCoord2f(0.9F, 0.9F);
+        ShimGl.glVertex3f(0.25F, 0.5F, 0.0F);
+        ShimGl.glEnd();
+
+        FrameDraws.Draw draw = (FrameDraws.Draw) FrameDraws.drain().get(0);
+        ByteBuffer vertices = ByteBuffer.wrap(draw.vertices()).order(ByteOrder.nativeOrder());
+        assertEquals(0.625F, vertices.getFloat(16), 0.0001F, "0.5 * x + 0.5");
+        assertEquals(0.75F, vertices.getFloat(20), 0.0001F, "0.5 * y + 0.5");
+    }
+
+    @Test
     void withGenerationOffTheTextureCoordinateIsTheCallers() {
         plane(GL_S, 1.0F, 0.0F, 0.0F, 0.0F);
         plane(GL_T, 0.0F, 1.0F, 0.0F, 0.0F);

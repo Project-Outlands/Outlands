@@ -297,9 +297,19 @@ final class VulkanContext {
             addIfMissing(instanceExtensions, VK_KHR_SURFACE_EXTENSION_NAME);
 
             boolean validation = validationRequested();
+            // Synchronisation validation is what names a missing barrier. A device lost with no validation message is
+            // otherwise indistinguishable from a driver fault, and the barrier is exactly the kind of fault that shows
+            // up as one - so when validation is asked for, this comes with it unless it is turned off by name.
+            boolean syncValidation = validation && Boolean.parseBoolean(
+                    System.getProperty("outlands.render.vulkan.validation.sync", "true"));
             if (validation && hasLayer(VALIDATION_LAYER)
                     && hasInstanceExtension(VK_EXT_DEBUG_UTILS_EXTENSION_NAME)) {
                 instanceExtensions.add(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
+                if (syncValidation && hasInstanceExtension(org.lwjgl.vulkan.EXTValidationFeatures.VK_EXT_VALIDATION_FEATURES_EXTENSION_NAME)) {
+                    instanceExtensions.add(org.lwjgl.vulkan.EXTValidationFeatures.VK_EXT_VALIDATION_FEATURES_EXTENSION_NAME);
+                } else {
+                    syncValidation = false;
+                }
             } else {
                 if (validation) {
                     LOGGER.warn("Vulkan validation was requested but {} is not installed; continuing without it. "
@@ -336,6 +346,14 @@ final class VulkanContext {
                     .ppEnabledExtensionNames(extensionNames);
             if (validation) {
                 instanceCreateInfo.ppEnabledLayerNames(stack.pointers(stack.UTF8(VALIDATION_LAYER)));
+                if (syncValidation) {
+                    org.lwjgl.vulkan.VkValidationFeaturesEXT features = org.lwjgl.vulkan.VkValidationFeaturesEXT
+                            .calloc(stack).sType$Default();
+                    features.pEnabledValidationFeatures(stack.ints(
+                            org.lwjgl.vulkan.EXTValidationFeatures
+                                    .VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT));
+                    instanceCreateInfo.pNext(features);
+                }
             }
 
             PointerBuffer instanceOut = stack.mallocPointer(1);

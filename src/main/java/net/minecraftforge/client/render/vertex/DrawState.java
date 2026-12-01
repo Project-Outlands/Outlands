@@ -62,6 +62,8 @@ public final class DrawState {
     private LightingModel lighting = LightingModel.GL_DEFAULT;
     private final float[] textureMatrix = new float[16];
     private boolean hasTextureMatrix;
+    /** Whether the vertices' texture coordinates already had the texture matrix applied to them. */
+    private boolean textureCoordinatesFinal;
     private boolean fogEnabled;
     private int fogMode;
     private float fogStart;
@@ -228,6 +230,7 @@ public final class DrawState {
             System.arraycopy(other.normalMatrix, 0, this.normalMatrix, 0, 9);
         }
         this.lighting = other.lighting;
+        this.textureCoordinatesFinal = other.textureCoordinatesFinal;
         this.hasTextureMatrix = other.hasTextureMatrix;
         if (this.hasTextureMatrix) {
             System.arraycopy(other.textureMatrix, 0, this.textureMatrix, 0, 16);
@@ -570,7 +573,16 @@ public final class DrawState {
     /** The lighting model this draw was issued under; never {@code null}. */
     public LightingModel lighting() { return lighting; }
     public float[] normalMatrix() { return hasNormalMatrix ? normalMatrix : null; }
-    public float[] textureMatrix() { return hasTextureMatrix ? textureMatrix : null; }
+    public float[] textureMatrix() { return hasTextureMatrix && !textureCoordinatesFinal ? textureMatrix : null; }
+
+    /**
+     * Marks the texture coordinates as already transformed.
+     *
+     * <p>Set by immediate mode when it generated a coordinate and applied the texture matrix to it, because that path
+     * needs the generated r and q and the perspective divide. The conversion applies the matrix's 2D part to every
+     * other draw, and both must not happen to the same vertex.</p>
+     */
+    public void textureCoordinatesFinal() { this.textureCoordinatesFinal = true; }
     public boolean fogEnabled() { return fogEnabled; }
     public int fogMode() { return fogMode; }
     public float fogStart() { return fogStart; }

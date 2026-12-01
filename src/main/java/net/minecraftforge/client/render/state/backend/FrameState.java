@@ -349,13 +349,18 @@ public interface FrameState {
     }
 
     /**
-     * Fills {@code out} with the generated s and t for one object-space position.
+     * Fills {@code out} with the generated (s, t, r, q) for one object-space vertex.
      *
-     * <p>GL evaluates this per vertex, so it has to run where the vertices do. The linear modes are an exact
-     * expression in the position; the spherical ones want a normal this renderer's vertex does not carry, which is
-     * said once rather than guessed at silently.</p>
+     * <p>GL evaluates this per vertex, so it has to run where the vertices do. All four coordinates come out together
+     * because the texture matrix - which is applied to them next - is projective: Betweenlands' sky rift maps the
+     * sphere's position through the camera's own projection to sample the captured sky, and the perspective divide
+     * happens on q. The linear modes are an exact expression in the position; the spherical ones want a normal this
+     * renderer's vertex does not carry, which is said once rather than guessed at silently.</p>
+     *
+     * <p>{@code out} arrives holding the coordinate the vertex would otherwise carry - (u, v, 0, 1) - and only the
+     * coordinates whose generation is enabled are replaced, which is what GL does.</p>
      */
-    default void texGenST(float x, float y, float z, float[] out) {}
+    default void texGenSTQR(float x, float y, float z, float[] out) {}
 
     /**
      * {@code glTexEnvf}: one scalar float of texture environment state.

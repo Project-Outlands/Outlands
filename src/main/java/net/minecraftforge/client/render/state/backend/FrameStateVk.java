@@ -931,18 +931,23 @@ final class FrameStateVk implements FrameState {
     public boolean texGenActive() {
         // The enable bits are capabilities like any other: vanilla's BooleanState sends GL_TEXTURE_GEN_S through the
         // same table it sends GL_BLEND through, so they are already recorded by the time a vertex asks.
-        return isEnabled(Capability.TEXTURE_GEN_S) || isEnabled(Capability.TEXTURE_GEN_T);
+        return isEnabled(Capability.TEXTURE_GEN_S) || isEnabled(Capability.TEXTURE_GEN_T)
+                || isEnabled(Capability.TEXTURE_GEN_R) || isEnabled(Capability.TEXTURE_GEN_Q);
     }
 
     @Override
-    public void texGenST(float x, float y, float z, float[] out) {
-        if (isEnabled(Capability.TEXTURE_GEN_S)) {
-            out[0] = generatedCoord(0, x, y, z);
-        }
-        if (isEnabled(Capability.TEXTURE_GEN_T)) {
-            out[1] = generatedCoord(1, x, y, z);
+    public void texGenSTQR(float x, float y, float z, float[] out) {
+        for (int coord = 0; coord < 4; coord++) {
+            if (isEnabled(TEX_GEN_CAPABILITIES[coord])) {
+                out[coord] = generatedCoord(coord, x, y, z);
+            }
         }
     }
+
+    /** The capability that turns generation on for each of s, t, r and q, in that order. */
+    private static final Capability[] TEX_GEN_CAPABILITIES = {
+            Capability.TEXTURE_GEN_S, Capability.TEXTURE_GEN_T,
+            Capability.TEXTURE_GEN_R, Capability.TEXTURE_GEN_Q};
 
     private float generatedCoord(int coord, float x, float y, float z) {
         float[] plane = texGenPlane[coord];

@@ -36,6 +36,15 @@ public final class ImmediateMode {
     private float texU;
     private float texV;
 
+    /**
+     * Whether the texture coordinates written for this run already went through the texture matrix.
+     *
+     * <p>They are transformed here rather than at conversion only when a coordinate was generated, because that is the
+     * case that needs the generated r and q; the vertex conversion applies the matrix's 2D part otherwise. Both must
+     * not happen, or the matrix lands twice.</p>
+     */
+    private boolean texCoordsFinal;
+
     /** Whether a {@code glBegin} is open. */
     public boolean isActive() {
         return mode >= 0;
@@ -54,6 +63,7 @@ public final class ImmediateMode {
         vertexCount = 0;
         texU = 0.0F;
         texV = 0.0F;
+        texCoordsFinal = false;
     }
 
     public void texCoord(float u, float v) {
@@ -84,11 +94,28 @@ public final class ImmediateMode {
         out.put(base + 14, toByte(color[2]));
         out.put(base + 15, toByte(color[3]));
         // A generated coordinate replaces the one glTexCoord set, which is what GL does when the generation for that
-        // coordinate is enabled - Betweenlands' sky rift projects its texture through object-linear generation.
+        // coordinate is enabled - and the texture matrix is applied to the result here rather than at conversion,
+        // because that matrix is projective and needs the generated r and q. Betweenlands' sky rift maps a sphere's
+        // position through the camera's projection this way: without the divide it samples the texture at a
+        // coordinate hundreds of units wide, which shows nothing that looks like a rift.
         FrameState frame = FrameStates.forNonGl();
         if (frame != null && frame.texGenActive()) {
-            float[] generated = {texU, texV};
-            frame.texGenST(x, y, z, generated);
+            float[] generated = {texU, texV, 0.0F, 1.0F};
+            frame.texGenSTQR(x, y, z, generated);
+            float[] matrix = frame.textureMatrix();
+            if (matrix != null) {
+                float sx = matrix[0] * generated[0] + matrix[4] * generated[1]
+                        + matrix[8] * generated[2] + matrix[12] * generated[3];
+                float sy = matrix[1] * generated[0] + matrix[5] * generated[1]
+                        + matrix[9] * generated[2] + matrix[13] * generated[3];
+                float sw = matrix[3] * generated[0] + matrix[7] * generated[1]
+                        + matrix[11] * generated[2] + matrix[15] * generated[3];
+                if (Math.abs(sw) > 1.0e-6F) {
+                    generated[0] = sx / sw;
+                    generated[1] = sy / sw;
+                }
+                texCoordsFinal = true;
+            }
             out.putFloat(base + 16, generated[0]);
             out.putFloat(base + 20, generated[1]);
         } else {
@@ -112,6 +139,8 @@ public final class ImmediateMode {
         }
         int submitted = vertexCount;
         int submittedMode = mode;
+        boolean finalCoords = texCoordsFinal;
+        texCoordsFinal = false;
         mode = -1;
         vertexCount = 0;
         if (submitted == 0) {
@@ -128,8 +157,13 @@ public final class ImmediateMode {
         // Straight into the frame's draw list: it is already in the canonical layout, so no conversion follows.
         // A false return means no frame was collecting, and dropping the draw silently is exactly the failure mode
         // this project keeps rejecting - it looks like missing text with no explanation.
-        if (!FrameDraws.record(VertexLayout.of(DefaultVertexFormats.BLOCK), submittedMode, submitted, data,
-                net.minecraftforge.client.render.vertex.DrawState.current())) {
+        net.minecraftforge.client.render.vertex.DrawState state =
+                net.minecraftforge.client.render.vertex.DrawState.current();
+        if (finalCoords) {
+            // The texture matrix was applied per vertex, so the conversion must not apply its 2D part again.
+            state.textureCoordinatesFinal();
+        }
+        if (!FrameDraws.record(VertexLayout.of(DefaultVertexFormats.BLOCK), submittedMode, submitted, data, state)) {
             throw new IllegalStateException("immediate-mode draw of " + submitted + " vertices arrived while no frame"
                     + " was collecting draws; it would have been dropped");
         }
