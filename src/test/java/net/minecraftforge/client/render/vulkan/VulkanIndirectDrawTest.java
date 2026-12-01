@@ -125,9 +125,9 @@ class VulkanIndirectDrawTest {
 
     @Test
     void maxIndirectCapacityAccommodatesHighRenderDistanceWithoutReallocation() {
-        assertEquals(65_536, VulkanTerrainLayer.MAX_INDIRECT_CAPACITY);
-        long indirectBufferSize = (long) VulkanTerrainLayer.MAX_INDIRECT_CAPACITY * 20L;
-        long chunkOffsetBufferSize = (long) VulkanTerrainLayer.MAX_INDIRECT_CAPACITY * 16L;
+        assertEquals(65_536, MeshBatches.MAX_COMMANDS);
+        long indirectBufferSize = (long) MeshBatches.MAX_COMMANDS * 20L;
+        long chunkOffsetBufferSize = (long) MeshBatches.MAX_COMMANDS * 16L;
 
         assertEquals(1_310_720L, indirectBufferSize);
         assertEquals(1_048_576L, chunkOffsetBufferSize);
@@ -169,14 +169,14 @@ class VulkanIndirectDrawTest {
     void layerPartitioningAndCapacities() {
         // Eight buckets, not the vanilla four: a mod can add a BlockRenderLayer, and OpenMods' custom_render_layers
         // does - OpenBlocks draws its sky block in one. The total is unchanged, so each layer gets half of what it had.
-        assertEquals(8, VulkanTerrainLayer.NUM_LAYERS);
-        assertEquals(8_192, VulkanTerrainLayer.LAYER_CAPACITY);
-        assertEquals(VulkanTerrainLayer.MAX_INDIRECT_CAPACITY,
-                VulkanTerrainLayer.NUM_LAYERS * VulkanTerrainLayer.LAYER_CAPACITY);
+        assertEquals(8, MeshBatches.NUM_LAYERS);
+        assertEquals(8_192, MeshBatches.LAYER_CAPACITY);
+        assertEquals(MeshBatches.MAX_COMMANDS,
+                MeshBatches.NUM_LAYERS * MeshBatches.LAYER_CAPACITY);
 
-        for (int layer = 0; layer < VulkanTerrainLayer.NUM_LAYERS; layer++) {
-            long layerOffsetByte = (long) (layer * VulkanTerrainLayer.LAYER_CAPACITY) * 16L;
-            long layerIndirectByte = (long) (layer * VulkanTerrainLayer.LAYER_CAPACITY) * 20L;
+        for (int layer = 0; layer < MeshBatches.NUM_LAYERS; layer++) {
+            long layerOffsetByte = (long) (layer * MeshBatches.LAYER_CAPACITY) * 16L;
+            long layerIndirectByte = (long) (layer * MeshBatches.LAYER_CAPACITY) * 20L;
             // std430 vec4 alignment is 16 bytes
             assertEquals(0, layerOffsetByte % 16, "layer " + layer + " offset base must be 16-byte aligned");
             // indirect command alignment is 4 bytes

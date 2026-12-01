@@ -8,7 +8,6 @@ import net.minecraftforge.client.render.ChunkMeshCapture;
 
 import org.joml.Matrix4f;
 import org.lwjgl.system.MemoryStack;
-import org.lwjgl.system.MemoryUtil;
 import org.lwjgl.vulkan.VkCommandBuffer;
 import org.lwjgl.vulkan.VkDevice;
 
@@ -61,91 +60,38 @@ final class VulkanTerrainLayer implements AutoCloseable {
      * one - but that happens during mod initialisation, after this renderer has built its buckets. Sizing them from
      * the vanilla count therefore indexed an array of four with four, and a fifth layer was either dropped in silence
      * or threw on the render thread. Eight is twice the vanilla count and the same total: the indirect buffer keeps
-     * its {@link #MAX_INDIRECT_CAPACITY} commands, partitioned eight ways instead of four.</p>
+     * its {@link MeshBatches#MAX_COMMANDS} commands, partitioned eight ways
+     * instead of four.</p>
      */
-    static final int NUM_LAYERS = 8;
-    static final int MAX_INDIRECT_CAPACITY = 65_536;
-    static final int LAYER_CAPACITY = MAX_INDIRECT_CAPACITY / NUM_LAYERS; // 8,192 per layer
-
-    private final VulkanBuffer[] indirectBuffers;
-    private final VulkanBuffer[] chunkOffsetBuffers;
-    private IntArrayList[] slabBuckets;
-
-    // Temporal cache management
-    private final long[] geometryVersion = new long[NUM_LAYERS];
-
-    // Tier 1: Per-slot GPU buffer cache (direct dispatch without memory touching)
-    private final boolean[][] slotCacheValid = new boolean[VulkanSwapchain.FRAMES_IN_FLIGHT][NUM_LAYERS];
-    private final long[][] slotGeometryVersion = new long[VulkanSwapchain.FRAMES_IN_FLIGHT][NUM_LAYERS];
-    private final long[][] slotVisibilityHash = new long[VulkanSwapchain.FRAMES_IN_FLIGHT][NUM_LAYERS];
-    private final int[][] slotDrawnTotal = new int[VulkanSwapchain.FRAMES_IN_FLIGHT][NUM_LAYERS];
-    private final Batches[][] slotBatches = new Batches[VulkanSwapchain.FRAMES_IN_FLIGHT][NUM_LAYERS];
-
-    // Tier 2: Shared host staging buffer cache (fast memcpy across slots without map lookups or formatting)
-    private final boolean[] stagingCacheValid = new boolean[NUM_LAYERS];
-    private final long[] stagingGeometryVersion = new long[NUM_LAYERS];
-    private final long[] stagingVisibilityHash = new long[NUM_LAYERS];
-    private final int[] stagingDrawnTotal = new int[NUM_LAYERS];
-    private final Batches[] stagingBatches = new Batches[NUM_LAYERS];
+    static final int NUM_LAYERS = MeshBatches.NUM_LAYERS;
+    static final int LAYER_CAPACITY = MeshBatches.LAYER_CAPACITY;
 
     /**
-     * One layer's GPU draw batches: each entry is one {@code vkCmdDrawIndexedIndirect} over one arena slab.
+     * The command ring and its caches.
      *
-     * <p>Grown on demand rather than sized to a constant. The previous fixed ceiling was 32, and a layer that needed
-     * more silently kept the first 32 batches - the draws for the remaining slabs were issued while the frame was
-     * built and then forgotten, so they disappeared on the next cache hit. A fragmented arena is exactly when this
-     * happens, which made it look like whole chunks flickering away.</p>
+     * <p>Extracted because the API's meshes need the same thing: which slab a command reads, how a layer's run of
+     * commands becomes indirect draws, and when an unchanged layer can skip the rebuild. The terrain layer is its first
+     * client and its producer.</p>
      */
-    private static final class Batches {
-        private final IntArrayList slab = new IntArrayList();
-        private final IntArrayList firstCommand = new IntArrayList();
-        private final IntArrayList commandCount = new IntArrayList();
+    private final MeshBatches batches;
 
-        void clear() {
-            slab.clear();
-            firstCommand.clear();
-            commandCount.clear();
-        }
+    /** Answers a slab's vertex buffer, so the batch class never has to know about the arena. */
+    private final MeshBatches.Slabs slabSource;
 
-        void add(int slabIndex, int first, int count) {
-            slab.add(slabIndex);
-            firstCommand.add(first);
-            commandCount.add(count);
-        }
+    private IntArrayList[] slabBuckets;
 
-        int size() {
-            return slab.size();
-        }
-
-        int slab(int i) {
-            return slab.getInt(i);
-        }
-
-        int firstCommand(int i) {
-            return firstCommand.getInt(i);
-        }
-
-        int commandCount(int i) {
-            return commandCount.getInt(i);
-        }
-
-        void copyFrom(Batches other) {
-            clear();
-            slab.addAll(other.slab);
-            firstCommand.addAll(other.firstCommand);
-            commandCount.addAll(other.commandCount);
-        }
-    }
+    /**
+     * Bumped whenever a chunk mesh in that layer changes, which is half of the cache key the batch ring compares.
+     *
+     * <p>Stays here rather than in the ring: it is a fact about the slices, and the ring is told the value.</p>
+     */
+    private final long[] geometryVersion = new long[NUM_LAYERS];
 
     private final Map<ChunkMeshCapture.Key, TerrainSlice> activeSlices = new HashMap<>();
     @SuppressWarnings("unchecked")
     private final List<TerrainSlice>[] layerSlices = new List[NUM_LAYERS];
     @SuppressWarnings("unchecked")
     private final Long2ObjectOpenHashMap<TerrainSlice>[] layerSliceMaps = new Long2ObjectOpenHashMap[NUM_LAYERS];
-    private final ByteBuffer hostChunkOffsetStaging;
-    private final ByteBuffer hostIndirectStaging;
-    private final long hostOffsetStagingAddr;
-    private final long hostIndirectStagingAddr;
 
     /** Where the current buffers came from: null while no chunks are loaded. */
     private String source;
@@ -179,8 +125,7 @@ final class VulkanTerrainLayer implements AutoCloseable {
                                VulkanPipeline translucentPipeline,
                                VulkanDescriptors descriptors, VulkanTextures textures,
                                TerrainArenaPool arenaPool,
-                               VulkanBuffer[] indirectBuffers,
-                               VulkanBuffer[] chunkOffsetBuffers) {
+                               MeshBatches batches) {
         this.device = device;
         this.context = context;
         this.pipeline = pipeline;
@@ -188,22 +133,12 @@ final class VulkanTerrainLayer implements AutoCloseable {
         this.descriptors = descriptors;
         this.textures = textures;
         this.arenaPool = arenaPool;
-        this.indirectBuffers = indirectBuffers;
-        this.chunkOffsetBuffers = chunkOffsetBuffers;
+        this.batches = batches;
+        this.slabSource = slab -> arenaPool.slab(slab).buffer().handle();
         for (int i = 0; i < layerSlices.length; i++) {
             layerSlices[i] = new ArrayList<>();
             layerSliceMaps[i] = new Long2ObjectOpenHashMap<>();
-            stagingBatches[i] = new Batches();
-            for (int s = 0; s < VulkanSwapchain.FRAMES_IN_FLIGHT; s++) {
-                slotBatches[s][i] = new Batches();
-            }
         }
-        this.hostChunkOffsetStaging = ByteBuffer.allocateDirect(MAX_INDIRECT_CAPACITY * 16)
-                .order(java.nio.ByteOrder.nativeOrder());
-        this.hostIndirectStaging = ByteBuffer.allocateDirect(MAX_INDIRECT_CAPACITY * 20)
-                .order(java.nio.ByteOrder.nativeOrder());
-        this.hostOffsetStagingAddr = MemoryUtil.memAddress(hostChunkOffsetStaging);
-        this.hostIndirectStagingAddr = MemoryUtil.memAddress(hostIndirectStaging);
         this.source = "none";
     }
 
@@ -251,18 +186,11 @@ final class VulkanTerrainLayer implements AutoCloseable {
             throw e;
         }
 
-        VulkanBuffer[] indirectBuffers = new VulkanBuffer[VulkanSwapchain.FRAMES_IN_FLIGHT];
-        VulkanBuffer[] chunkOffsetBuffers = new VulkanBuffer[VulkanSwapchain.FRAMES_IN_FLIGHT];
+        MeshBatches batches;
         try {
-            for (int slot = 0; slot < VulkanSwapchain.FRAMES_IN_FLIGHT; slot++) {
-                indirectBuffers[slot] = VulkanBuffer.createIndirect(device, context, (long) MAX_INDIRECT_CAPACITY * 20L);
-                chunkOffsetBuffers[slot] = VulkanBuffer.createChunkData(device, context, (long) MAX_INDIRECT_CAPACITY * 16L);
-            }
+            batches = MeshBatches.create(context,
+                    VulkanSwapchain.FRAMES_IN_FLIGHT);
         } catch (RuntimeException e) {
-            for (int slot = 0; slot < VulkanSwapchain.FRAMES_IN_FLIGHT; slot++) {
-                if (indirectBuffers[slot] != null) indirectBuffers[slot].close();
-                if (chunkOffsetBuffers[slot] != null) chunkOffsetBuffers[slot].close();
-            }
             arenaPool.close();
             pipeline.close();
             translucentPipeline.close();
@@ -270,7 +198,7 @@ final class VulkanTerrainLayer implements AutoCloseable {
         }
 
         return new VulkanTerrainLayer(device, context, pipeline, translucentPipeline, descriptors, textures, arenaPool,
-                indirectBuffers, chunkOffsetBuffers);
+                batches);
     }
 
     /** The descriptor set for the atlas, resolved by the frame before the rendering instance opened. */
@@ -385,19 +313,14 @@ final class VulkanTerrainLayer implements AutoCloseable {
     }
 
     private void invalidateCacheEntries(int layer) {
-        stagingCacheValid[layer] = false;
-        stagingBatches[layer].clear();
-        for (int s = 0; s < VulkanSwapchain.FRAMES_IN_FLIGHT; s++) {
-            slotCacheValid[s][layer] = false;
-            slotBatches[s][layer].clear();
-        }
+        batches.invalidate(layer);
     }
 
     private void invalidateAllCaches() {
         for (int l = 0; l < NUM_LAYERS; l++) {
             geometryVersion[l]++;
-            invalidateCacheEntries(l);
         }
+        batches.invalidateAll();
     }
 
     static long hashVisibleChunks(LongArrayList list) {
@@ -636,7 +559,7 @@ final class VulkanTerrainLayer implements AutoCloseable {
             extractFrustumPlanes(cameraMatrix);
 
             chunkMatrix.set(cameraScratch);
-            writeConstants(constants, chunkMatrix, chunkOffsetBuffers[slot].deviceAddress(), alphaTest,
+            writeConstants(constants, chunkMatrix, batches.originAddress(slot), alphaTest,
                     alphaReference, alphaComparison,
                     fogMode, fogStart, fogEnd, fogDensity, fogColor, viewX, viewY, viewZ);
             vkCmdPushConstants(commandBuffer, activePipeline.layout(),
@@ -645,74 +568,26 @@ final class VulkanTerrainLayer implements AutoCloseable {
             int layerBaseCmd = layer * LAYER_CAPACITY;
             int layerBaseChunk = layer * LAYER_CAPACITY;
 
-            // The translucent layer is sorted back to front every time the camera moves, and the visible-chunk list
-            // it sorts does not change when the camera merely turns. So its command order is a function of the camera
-            // as well, and caching it on the chunk list alone would keep replaying the order from wherever the player
-            // used to stand - water and glass blending against each other in stale order. Rebuilding this one layer
-            // every frame costs the sort the game already does.
-            boolean cacheable = !isTranslucent;
+            // The layers that may cache: everything but translucent (its order is the camera's) and anything drawn
+            // under a mod's own program. A program-bearing layer must never take this path - the caches hold indirect
+            // commands for the fixed pipeline, so a hit would draw it with the block atlas and ignore the program.
+            boolean cacheable = !isTranslucent && (programState == null || programState.program() == null);
 
             long visHash = (visibleChunks != null)
                     ? hashVisibleChunks(visibleChunks)
                     : hashFrustum(frustumPlanes, viewX, viewY, viewZ);
 
-            // Tier 1 Check: Current slot already has the exact GPU buffer!
-            if (cacheable && slotCacheValid[slot][layer]
-                    && slotGeometryVersion[slot][layer] == geometryVersion[layer]
-                    && slotVisibilityHash[slot][layer] == visHash) {
-                Batches batches = slotBatches[slot][layer];
-                int batchCount = batches.size();
-                for (int b = 0; b < batchCount; b++) {
-                    int slab = batches.slab(b);
-                    int firstCmd = batches.firstCommand(b);
-                    int count = batches.commandCount(b);
-                    vkCmdBindVertexBuffers(commandBuffer, 0,
-                            stack.longs(arenaPool.slab(slab).buffer().handle()),
-                            stack.mallocLong(1).put(0, 0L));
-                    vkCmdDrawIndexedIndirect(commandBuffer, indirectBuffers[slot].handle(),
-                            (long) firstCmd * 20L, count, 20);
-                }
-                drawn = slotDrawnTotal[slot][layer];
-                drawCount += drawn;
+            MeshBatches.Cache answer = batches.begin(slot, layer, geometryVersion[layer], visHash, cacheable);
+            if (answer == MeshBatches.Cache.SLOT) {
+                // Tier 1: this slot's GPU buffer already holds the layer. Bind slabs, draw, done - no host work.
+                drawCount += batches.emit(commandBuffer, slot, layer, slabSource);
                 return;
             }
-
-            long indirectMapped = indirectBuffers[slot].mappedAddress();
-            long chunkOffsetMapped = chunkOffsetBuffers[slot].mappedAddress();
-
-            // Tier 2 Check: Shared host staging buffer already has the exact data!
-            if (cacheable && stagingCacheValid[layer]
-                    && stagingGeometryVersion[layer] == geometryVersion[layer]
-                    && stagingVisibilityHash[layer] == visHash) {
-                int totalDrawn = stagingDrawnTotal[layer];
-                if (totalDrawn > 0) {
-                    long hostOffsetBase = hostOffsetStagingAddr + ((long) layerBaseChunk << 4);
-                    long hostIndirectBase = hostIndirectStagingAddr + (long) layerBaseCmd * 20L;
-                    long gpuOffsetBase = chunkOffsetMapped + ((long) layerBaseChunk << 4);
-                    long gpuIndirectBase = indirectMapped + (long) layerBaseCmd * 20L;
-                    MemoryUtil.memCopy(hostOffsetBase, gpuOffsetBase, (long) totalDrawn << 4);
-                    MemoryUtil.memCopy(hostIndirectBase, gpuIndirectBase, (long) totalDrawn * 20L);
-                }
-                Batches staged = stagingBatches[layer];
-                Batches batches = slotBatches[slot][layer];
-                batches.copyFrom(staged);
-                int batchCount = batches.size();
-                for (int b = 0; b < batchCount; b++) {
-                    int slab = batches.slab(b);
-                    int firstCmd = batches.firstCommand(b);
-                    int count = batches.commandCount(b);
-                    vkCmdBindVertexBuffers(commandBuffer, 0,
-                            stack.longs(arenaPool.slab(slab).buffer().handle()),
-                            stack.mallocLong(1).put(0, 0L));
-                    vkCmdDrawIndexedIndirect(commandBuffer, indirectBuffers[slot].handle(),
-                            (long) firstCmd * 20L, count, 20);
-                }
-                slotDrawnTotal[slot][layer] = totalDrawn;
-                slotGeometryVersion[slot][layer] = geometryVersion[layer];
-                slotVisibilityHash[slot][layer] = visHash;
-                slotCacheValid[slot][layer] = cacheable;
-                drawn = totalDrawn;
-                drawCount += drawn;
+            if (answer == MeshBatches.Cache.STAGING) {
+                // Tier 2: the shared staging image holds the layer. Two memcpys into this slot, then the same draws
+                // the rebuild would have issued.
+                batches.copyStaged(slot, layer, geometryVersion[layer], visHash, cacheable);
+                drawCount += batches.emit(commandBuffer, slot, layer, slabSource);
                 return;
             }
 
@@ -804,134 +679,62 @@ final class VulkanTerrainLayer implements AutoCloseable {
                 return;
             }
 
-            long hostOffsetBase = hostOffsetStagingAddr + ((long) layerBaseChunk << 4);
-            long hostIndirectBase = hostIndirectStagingAddr + (long) layerBaseCmd * 20L;
-            stagingBatches[layer].clear();
-            int batchCount = 0;
-
+            MeshBatches.Writer writer = batches.writer(layer);
             if (slabCount <= 1) {
-                // Fast path: All slices in slab 0 (typical case)
+                // Fast path: every slice lives in slab 0, which is the typical case - one vertex buffer, one draw.
+                writer.beginBatch(0);
                 int layerDrawn = 0;
                 for (int i = 0; i < renderSlicesCount; i++) {
                     TerrainSlice slice = renderSlices.get(i);
-                    if (!bypassFrustum && !isTranslucent) {
-                        // Frustum cull chunks outside the view cone: [origin - 1, origin + 17] covers the 16x16x16 chunk
-                        // plus a 1-block margin for protruding geometry (torches, ladders, fences).
-                        if (!isBoxInFrustum(slice.originX() - 1.0f, slice.originY() - 1.0f, slice.originZ() - 1.0f,
-                                slice.originX() + 17.0f, slice.originY() + 17.0f, slice.originZ() + 17.0f)) {
-                            culled++;
-                            continue;
-                        }
+                    if (!bypassFrustum && !isTranslucent && !isSliceInFrustum(slice)) {
+                        culled++;
+                        continue;
                     }
-
-                    if (layerDrawn >= LAYER_CAPACITY) {
-                        LOGGER.warn("Layer indirect buffer capacity ({}) reached in layer {}; skipping remaining slices",
-                                LAYER_CAPACITY, layer);
+                    // The writer refuses past the layer's share of the ring and says so, rather than wrapping into the
+                    // next layer's commands.
+                    if (!writer.add(slice.indexCount(), slice.vertexOffset(),
+                            slice.originX(), slice.originY(), slice.originZ())) {
                         break;
                     }
-
-                    int chunkId = layerBaseChunk + layerDrawn;
-                    long offsetAddr = hostOffsetBase + ((long) layerDrawn << 4);
-                    MemoryUtil.memPutFloat(offsetAddr, (float) slice.originX());
-                    MemoryUtil.memPutFloat(offsetAddr + 4, (float) slice.originY());
-                    MemoryUtil.memPutFloat(offsetAddr + 8, (float) slice.originZ());
-                    MemoryUtil.memPutFloat(offsetAddr + 12, 0.0f);
-
-                    long cmdAddr = hostIndirectBase + (long) layerDrawn * 20L;
-                    MemoryUtil.memPutInt(cmdAddr, slice.indexCount());
-                    MemoryUtil.memPutInt(cmdAddr + 4, 1);
-                    MemoryUtil.memPutInt(cmdAddr + 8, 0);
-                    MemoryUtil.memPutInt(cmdAddr + 12, slice.vertexOffset());
-                    MemoryUtil.memPutInt(cmdAddr + 16, chunkId);
-
                     layerDrawn++;
-                }
-
-                if (layerDrawn > 0) {
-                    stagingBatches[layer].add(0, layerBaseCmd, layerDrawn);
-                    batchCount = 1;
-
-                    long gpuOffsetBase = chunkOffsetMapped + ((long) layerBaseChunk << 4);
-                    long gpuIndirectBase = indirectMapped + (long) layerBaseCmd * 20L;
-                    MemoryUtil.memCopy(hostOffsetBase, gpuOffsetBase, (long) layerDrawn << 4);
-                    MemoryUtil.memCopy(hostIndirectBase, gpuIndirectBase, (long) layerDrawn * 20L);
-
-                    vkCmdBindVertexBuffers(commandBuffer, 0,
-                            stack.longs(arenaPool.slab(0).buffer().handle()),
-                            stack.mallocLong(1).put(0, 0L));
-                    vkCmdDrawIndexedIndirect(commandBuffer, indirectBuffers[slot].handle(),
-                            (long) layerBaseCmd * 20L, layerDrawn, 20);
                 }
                 drawn = layerDrawn;
             } else {
-                // Multi-slab path: bucket visible slices by slabIndex
+                // Multi-slab: one indirect draw per slab, because a draw binds one vertex buffer.
                 ensureSlabBuckets(slabCount);
                 for (int i = 0; i < renderSlicesCount; i++) {
                     TerrainSlice slice = renderSlices.get(i);
-                    if (!bypassFrustum && !isTranslucent) {
-                        if (!isBoxInFrustum(slice.originX() - 1.0f, slice.originY() - 1.0f, slice.originZ() - 1.0f,
-                                slice.originX() + 17.0f, slice.originY() + 17.0f, slice.originZ() + 17.0f)) {
-                            culled++;
-                            continue;
-                        }
+                    if (!bypassFrustum && !isTranslucent && !isSliceInFrustum(slice)) {
+                        culled++;
+                        continue;
                     }
                     slabBuckets[slice.slabIndex()].add(i);
                 }
 
                 int layerDrawn = 0;
-                for (int s = 0; s < slabCount; s++) {
-                    IntArrayList bucket = slabBuckets[s];
+                for (int slab = 0; slab < slabCount; slab++) {
+                    IntArrayList bucket = slabBuckets[slab];
                     if (bucket.isEmpty()) {
                         continue;
                     }
-                    int startCmdIndex = layerBaseCmd + layerDrawn;
-                    int startChunkId = layerBaseChunk + layerDrawn;
+                    writer.beginBatch(slab);
                     int bucketSize = bucket.size();
-                    int slabDrawn = 0;
+                    int before = layerDrawn;
                     for (int k = 0; k < bucketSize; k++) {
-                        if (layerDrawn >= LAYER_CAPACITY) {
-                            LOGGER.warn("Layer indirect buffer capacity ({}) reached in layer {}; skipping remaining slices",
-                                    LAYER_CAPACITY, layer);
+                        TerrainSlice slice = renderSlices.get(bucket.getInt(k));
+                        if (!writer.add(slice.indexCount(), slice.vertexOffset(),
+                                slice.originX(), slice.originY(), slice.originZ())) {
                             break;
                         }
-                        TerrainSlice slice = renderSlices.get(bucket.getInt(k));
-
-                        int chunkId = startChunkId + slabDrawn;
-                        long offsetAddr = hostOffsetBase + ((long) layerDrawn << 4);
-                        MemoryUtil.memPutFloat(offsetAddr, (float) slice.originX());
-                        MemoryUtil.memPutFloat(offsetAddr + 4, (float) slice.originY());
-                        MemoryUtil.memPutFloat(offsetAddr + 8, (float) slice.originZ());
-                        MemoryUtil.memPutFloat(offsetAddr + 12, 0.0f);
-
-                        long cmdAddr = hostIndirectBase + (long) layerDrawn * 20L;
-                        MemoryUtil.memPutInt(cmdAddr, slice.indexCount());
-                        MemoryUtil.memPutInt(cmdAddr + 4, 1);
-                        MemoryUtil.memPutInt(cmdAddr + 8, 0);
-                        MemoryUtil.memPutInt(cmdAddr + 12, slice.vertexOffset());
-                        MemoryUtil.memPutInt(cmdAddr + 16, chunkId);
-                        slabDrawn++;
                         layerDrawn++;
                     }
                     bucket.clear();
-
-                    if (slabDrawn > 0) {
-                        stagingBatches[layer].add(s, startCmdIndex, slabDrawn);
-                        batchCount++;
-                        long gpuOffsetBase = chunkOffsetMapped + ((long) startChunkId << 4);
-                        long gpuIndirectBase = indirectMapped + (long) startCmdIndex * 20L;
-                        long srcOffset = (long) (startChunkId - layerBaseChunk) << 4;
-                        long srcIndirect = (long) (startCmdIndex - layerBaseCmd) * 20L;
-                        MemoryUtil.memCopy(hostOffsetBase + srcOffset, gpuOffsetBase, (long) slabDrawn << 4);
-                        MemoryUtil.memCopy(hostIndirectBase + srcIndirect, gpuIndirectBase, (long) slabDrawn * 20L);
-
-                        vkCmdBindVertexBuffers(commandBuffer, 0,
-                                stack.longs(arenaPool.slab(s).buffer().handle()),
-                                stack.mallocLong(1).put(0, 0L));
-                        vkCmdDrawIndexedIndirect(commandBuffer, indirectBuffers[slot].handle(),
-                                (long) startCmdIndex * 20L, slabDrawn, 20);
+                    if (layerDrawn == before) {
+                        // Nothing fit: drop the empty batch rather than issuing a zero-count draw.
+                        writer.discardLastBatch();
                     }
-                    if (layerDrawn >= LAYER_CAPACITY) {
-                        for (int remaining = s + 1; remaining < slabCount; remaining++) {
+                    if (writer.overflowed()) {
+                        for (int remaining = slab + 1; remaining < slabCount; remaining++) {
                             slabBuckets[remaining].clear();
                         }
                         break;
@@ -940,20 +743,15 @@ final class VulkanTerrainLayer implements AutoCloseable {
                 drawn = layerDrawn;
             }
 
-            // Update both Tier 2 and Tier 1 caches
+            if (writer.overflowed()) {
+                LOGGER.warn("Layer indirect buffer capacity ({}) reached in layer {}; skipping remaining slices",
+                        MeshBatches.LAYER_CAPACITY, layer);
+            }
 
-            stagingDrawnTotal[layer] = drawn;
-            stagingGeometryVersion[layer] = geometryVersion[layer];
-            stagingVisibilityHash[layer] = visHash;
-            stagingCacheValid[layer] = cacheable;
-
-            slotBatches[slot][layer].copyFrom(stagingBatches[layer]);
-            slotDrawnTotal[slot][layer] = drawn;
-            slotGeometryVersion[slot][layer] = geometryVersion[layer];
-            slotVisibilityHash[slot][layer] = visHash;
-            slotCacheValid[slot][layer] = cacheable;
-
-            drawCount += drawn;
+            // Both cache tiers are recorded here, and the slot's buffers are filled from the one writer: a rebuild
+            // that filled staging but not the slot would draw this frame from stale commands.
+            batches.finish(slot, layer, writer, geometryVersion[layer], visHash, cacheable);
+            drawCount += batches.emit(commandBuffer, slot, layer, slabSource);
         }
         // A layer that has geometry and drew none of it is the picture the player notices: the world is gone and only
         // the sky and the particles remain. The three ways it can happen are told apart here, because each one is a
@@ -1046,6 +844,17 @@ final class VulkanTerrainLayer implements AutoCloseable {
         return isBoxInFrustum(frustumPlanes, minX, minY, minZ, maxX, maxY, maxZ);
     }
 
+    /**
+     * Whether a slice is inside the view cone.
+     *
+     * <p>The box is the chunk's own [origin - 1, origin + 17]: the 16x16x16 section plus a one-block margin for
+     * geometry that sticks out of it - torches, ladders, fences.</p>
+     */
+    private boolean isSliceInFrustum(TerrainSlice slice) {
+        return isBoxInFrustum(slice.originX() - 1.0f, slice.originY() - 1.0f, slice.originZ() - 1.0f,
+                slice.originX() + 17.0f, slice.originY() + 17.0f, slice.originZ() + 17.0f);
+    }
+
     private static void writeConstants(ByteBuffer constants, Matrix4f matrix, long chunkDataAddress, boolean alphaTest,
                                        float alphaReference, int alphaComparison,
                                        int fogMode, float fogStart, float fogEnd, float fogDensity, float[] fogColor,
@@ -1116,14 +925,7 @@ final class VulkanTerrainLayer implements AutoCloseable {
 
     @Override
     public void close() {
-        for (int slot = 0; slot < VulkanSwapchain.FRAMES_IN_FLIGHT; slot++) {
-            if (indirectBuffers[slot] != null) {
-                indirectBuffers[slot].close();
-            }
-            if (chunkOffsetBuffers[slot] != null) {
-                chunkOffsetBuffers[slot].close();
-            }
-        }
+        batches.close();
         if (arenaPool != null) {
             arenaPool.close();
         }
