@@ -335,6 +335,31 @@ public interface FrameState {
 
     default void texEnvi(int target, int parameterName, int parameter) {}
 
+    /** {@code glTexGeni}: the mode a generated texture coordinate is produced with ({@code GL_OBJECT_LINEAR} etc.). */
+    default void texGenMode(int glCoord, int mode) {}
+
+    /** {@code glTexGenfv}: the plane coefficients for one coordinate. */
+    default void texGenPlane(int glCoord, int pname, java.nio.FloatBuffer plane) {}
+
+    /** {@code glEnable/glDisable(GL_TEXTURE_GEN_S)} and its three neighbours. */
+    default void texGenEnabled(int glCoord, boolean enabled) {}
+
+    /**
+     * Whether any coordinate is generated rather than supplied, which is what decides if a vertex has to ask.
+     */
+    default boolean texGenActive() {
+        return false;
+    }
+
+    /**
+     * Fills {@code out} with the generated s and t for one object-space position.
+     *
+     * <p>GL evaluates this per vertex, so it has to run where the vertices do. The linear modes are an exact
+     * expression in the position; the spherical ones want a normal this renderer's vertex does not carry, which is
+     * said once rather than guessed at silently.</p>
+     */
+    default void texGenST(float x, float y, float z, float[] out) {}
+
     /**
      * {@code glTexEnvf}: one scalar float of texture environment state.
      *

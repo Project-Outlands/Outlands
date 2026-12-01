@@ -83,8 +83,18 @@ public final class ImmediateMode {
         out.put(base + 13, toByte(color[1]));
         out.put(base + 14, toByte(color[2]));
         out.put(base + 15, toByte(color[3]));
-        out.putFloat(base + 16, texU);
-        out.putFloat(base + 20, texV);
+        // A generated coordinate replaces the one glTexCoord set, which is what GL does when the generation for that
+        // coordinate is enabled - Betweenlands' sky rift projects its texture through object-linear generation.
+        FrameState frame = FrameStates.forNonGl();
+        if (frame != null && frame.texGenActive()) {
+            float[] generated = {texU, texV};
+            frame.texGenST(x, y, z, generated);
+            out.putFloat(base + 16, generated[0]);
+            out.putFloat(base + 20, generated[1]);
+        } else {
+            out.putFloat(base + 16, texU);
+            out.putFloat(base + 20, texV);
+        }
         // Full brightness: immediate-mode geometry has no lightmap, and the shader would otherwise multiply by zero.
         out.putShort(base + 24, (short) 0xFFFF);
         out.putShort(base + 26, (short) 0xFFFF);

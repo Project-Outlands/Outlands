@@ -226,6 +226,34 @@ public final class FrameStates {
         }
     }
 
+    /**
+     * The texture-coordinate-generation calls, which Betweenlands' sky rift uses.
+     *
+     * <p>GL composes the generated coordinate per vertex from state - a plane for the linear modes, the eye position
+     * and normal for the spherical ones - so it is computed where the vertices are, not here. These record the state;
+     * {@link FrameState#texGenST} applies it.</p>
+     */
+    public static void texGenMode(int glCoord, int mode) {
+        FrameState state = forNonGl();
+        if (state != null) {
+            state.texGenMode(glCoord, mode);
+        }
+    }
+
+    public static void texGenPlane(int glCoord, int pname, java.nio.FloatBuffer plane) {
+        FrameState state = forNonGl();
+        if (state != null) {
+            state.texGenPlane(glCoord, pname, plane);
+        }
+    }
+
+    public static void texGenEnabled(int glCoord, boolean enabled) {
+        FrameState state = forNonGl();
+        if (state != null) {
+            state.texGenEnabled(glCoord, enabled);
+        }
+    }
+
 
     /**
      * Whether a GL call describing how vertex data is fed is this backend's to ignore.

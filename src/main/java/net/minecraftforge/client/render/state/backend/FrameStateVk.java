@@ -885,6 +885,115 @@ final class FrameStateVk implements FrameState {
         colorMask[3] = alpha;
     }
 
+    // GL's texture-coordinate generation. Four coordinates (s, t, r, q), each with a mode, a plane and an enable bit.
+    private static final int GL_TEXTURE_GEN_S = 8192;
+    private static final int GL_OBJECT_LINEAR = 9216;
+    private static final int GL_EYE_LINEAR = 9217;
+    private static final int GL_SPHERE_MAP = 9218;
+    private static final int GL_REFLECTION_MAP = 9219;
+    private static final int GL_NORMAL_MAP = 9220;
+    private static final int GL_OBJECT_PLANE = 9472;
+    private static final int GL_EYE_PLANE = 9473;
+    private final int[] texGenMode = new int[4];
+    private final float[][] texGenPlane = new float[4][4];
+    private final boolean[] texGenEnabled = new boolean[4];
+
+    @Override
+    public void texGenMode(int glCoord, int mode) {
+        int coord = glCoord - GL_TEXTURE_GEN_S;
+        if (coord >= 0 && coord < 4) {
+            texGenMode[coord] = mode;
+        }
+    }
+
+    @Override
+    public void texGenPlane(int glCoord, int pname, java.nio.FloatBuffer plane) {
+        int coord = glCoord - GL_TEXTURE_GEN_S;
+        if (coord < 0 || coord >= 4 || plane == null || plane.remaining() < 4) {
+            return;
+        }
+        int pos = plane.position();
+        float[] stored = texGenPlane[coord];
+        for (int i = 0; i < 4; i++) {
+            stored[i] = plane.get(pos + i);
+        }
+        // GL keeps eye planes in eye space: the coefficients arrive already transformed by the inverse modelview, and
+        // a caller that sets them before loading a matrix would get GL's own answer only if that transform ran here.
+        // Betweenlands sets object planes, which need none, so this is recorded as given and reported if used.
+        if (pname == GL_EYE_PLANE) {
+            FrameStates.reportSkippedOnce("glTexGen(GL_EYE_PLANE)",
+                    "the plane is recorded as given, which is right only when the modelview is the identity at the"
+                            + " time of the call; GL transforms it by the inverse modelview, and nothing in the pack sets"
+                            + " an eye plane with a loaded matrix");
+        }
+    }
+
+    @Override
+    public void texGenEnabled(int glCoord, boolean enabled) {
+        int coord = glCoord - GL_TEXTURE_GEN_S;
+        if (coord >= 0 && coord < 4) {
+            texGenEnabled[coord] = enabled;
+        }
+    }
+
+    @Override
+    public boolean texGenActive() {
+        return texGenEnabled[0] || texGenEnabled[1];
+    }
+
+    @Override
+    public void texGenST(float x, float y, float z, float[] out) {
+        out[0] = texGenEnabled[0] ? generatedCoord(0, x, y, z) : out[0];
+        out[1] = texGenEnabled[1] ? generatedCoord(1, x, y, z) : out[1];
+    }
+
+    private float generatedCoord(int coord, float x, float y, float z) {
+        float[] plane = texGenPlane[coord];
+        switch (texGenMode[coord]) {
+            case GL_OBJECT_LINEAR -> {
+                return plane[0] * x + plane[1] * y + plane[2] * z + plane[3];
+            }
+            case GL_EYE_LINEAR -> {
+                org.joml.Matrix4fc view = modelView();
+                float ex = view.m00() * x + view.m10() * y + view.m20() * z + view.m30();
+                float ey = view.m01() * x + view.m11() * y + view.m21() * z + view.m31();
+                float ez = view.m02() * x + view.m12() * y + view.m22() * z + view.m32();
+                return plane[0] * ex + plane[1] * ey + plane[2] * ez + plane[3];
+            }
+            case GL_SPHERE_MAP, GL_REFLECTION_MAP, GL_NORMAL_MAP -> {
+                // The reflections are about the vertex's normal, and this renderer's vertices carry none: vanilla bakes
+                // its shading into the colour before a vertex is written. Approximated from the position direction,
+                // which for a sphere centred on the eye is the normal - the shape this is used on.
+                FrameStates.noticeOnce("glTexGen(" + texGenMode[coord] + ")",
+                        "the generated coordinate is derived from the position rather than the surface normal, because"
+                                + " a vertex here has no normal; a reflection map on a sphere centred on the eye comes out"
+                                + " the same, one on a flat surface does not");
+                org.joml.Matrix4fc view = modelView();
+                float ex = view.m00() * x + view.m10() * y + view.m20() * z + view.m30();
+                float ey = view.m01() * x + view.m11() * y + view.m21() * z + view.m31();
+                float ez = view.m02() * x + view.m12() * y + view.m22() * z + view.m32();
+                float length = (float) Math.sqrt(ex * ex + ey * ey + ez * ez);
+                if (length < 1.0e-6F) {
+                    return 0.0F;
+                }
+                ex /= length;
+                ey /= length;
+                if (texGenMode[coord] == GL_REFLECTION_MAP || texGenMode[coord] == GL_NORMAL_MAP) {
+                    return coord == 0 ? ex : ey;
+                }
+                // GL_SPHERE_MAP: GL's own formula, on the direction used as the normal.
+                float m = 2.0F * (float) Math.sqrt(ex * ex + ey * ey + (ez + 1.0F) * (ez + 1.0F));
+                if (m < 1.0e-6F) {
+                    return 0.5F;
+                }
+                return (coord == 0 ? ex : ey) / m + 0.5F;
+            }
+            default -> {
+                return 0.0F;
+            }
+        }
+    }
+
     @Override
     public void texEnv(int target, int parameterName, java.nio.FloatBuffer parameters) {
         if (target != GL_TEXTURE_ENV || parameterName != GL_TEXTURE_ENV_COLOR || parameters.remaining() < 4) {
