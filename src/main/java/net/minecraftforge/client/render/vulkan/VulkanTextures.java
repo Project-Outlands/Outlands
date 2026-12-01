@@ -724,15 +724,22 @@ final class VulkanTextures implements AutoCloseable {
                 && copy.y() + copy.height() <= frameHeight) {
             return copy;
         }
-        int x = Math.max(0, copy.x());
-        int y = Math.max(0, copy.y());
-        int width = Math.min(copy.width(), frameWidth - x);
-        int height = Math.min(copy.height(), frameHeight - y);
-        if (width <= 0 || height <= 0) {
+        // The rectangle's two corners, clipped independently. Clamping only the origin is the version that looks
+        // right and is not: a rectangle starting at -20 with a width of 100 would keep its full width and read 20
+        // texels past the far edge.
+        int x0 = Math.max(0, copy.x());
+        int y0 = Math.max(0, copy.y());
+        int x1 = Math.min(frameWidth, copy.x() + copy.width());
+        int y1 = Math.min(frameHeight, copy.y() + copy.height());
+        if (x1 <= x0 || y1 <= y0) {
             return null;
         }
-        return new FrameDraws.FramebufferCopy(copy.texture(), copy.level(), copy.xOffset(), copy.yOffset(),
-                x, y, width, height, copy.depth());
+        // The destination moves with the origin, so a clipped capture lands where the visible part belongs rather than
+        // shifted by however much was cut off.
+        int dx = x0 - copy.x();
+        int dy = y0 - copy.y();
+        return new FrameDraws.FramebufferCopy(copy.texture(), copy.level(), copy.xOffset() + dx, copy.yOffset() + dy,
+                x0, y0, x1 - x0, y1 - y0, copy.depth());
     }
 
     /**
