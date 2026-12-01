@@ -1776,10 +1776,35 @@ public final class FrameShim implements ShimGl.Impl {
                     "only level 0 is a destination for a framebuffer copy here");
             return;
         }
+        if (isDepthFormat(internalFormat)) {
+            // GL_DEPTH_COMPONENT and its sized spellings: the source is the depth attachment, and the destination has
+            // to be a depth image. Copying colour into it - which is what an internal format nobody reads amounts to -
+            // leaves a shader that samples depth reading the picture instead.
+            textures.allocateDepth(textures.boundTexture(), 0, width, height);
+            textures.copyDepthFromFramebuffer(0, 0, 0, x, y, width, height);
+            return;
+        }
         // Allocate, then copy into it at the origin: GL defines this call as "create the level from the framebuffer".
         textures.upload(textures.boundTexture(), 0, width, height, null);
         textures.copyFromFramebuffer(0, 0, 0, x, y, width, height);
     }
+    /** The internal formats whose contents are a depth value rather than colour. */
+    private static boolean isDepthFormat(int internalFormat) {
+        return internalFormat == GL_DEPTH_COMPONENT      // 6402
+                || internalFormat == GL_DEPTH_COMPONENT16
+                || internalFormat == GL_DEPTH_COMPONENT24
+                || internalFormat == GL_DEPTH_COMPONENT32
+                || internalFormat == GL_DEPTH_STENCIL
+                || internalFormat == GL_DEPTH24_STENCIL8;
+    }
+
+    private static final int GL_DEPTH_COMPONENT = 6402;
+    private static final int GL_DEPTH_COMPONENT16 = 33189;
+    private static final int GL_DEPTH_COMPONENT24 = 33190;
+    private static final int GL_DEPTH_COMPONENT32 = 33191;
+    private static final int GL_DEPTH_STENCIL = 34041;
+    private static final int GL_DEPTH24_STENCIL8 = 35056;
+
     @Override
     public void glEnableClientState(int array) {
         ClientArrays arrays = arrays();

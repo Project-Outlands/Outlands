@@ -252,6 +252,16 @@ final class VulkanSwapchain {
         }
 
         @Override
+        public long depthImage() {
+            return depthImage;
+        }
+
+        @Override
+        public int depthFormat() {
+            return depthFormat;
+        }
+
+        @Override
         public long retainedPreviousImage() {
             return retainedImage;
         }

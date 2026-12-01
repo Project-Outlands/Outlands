@@ -68,6 +68,21 @@ interface FrameRenderTarget {
     /** The colour image being drawn into, in the layout the instance leaves it in. */
     long colorImage();
 
+    /**
+     * The depth image the frame tests against, or 0 when this target has none.
+     *
+     * <p>A mod's {@code glCopyTexImage2D} with a depth internal format captures this image; that is the whole path
+     * Betweenlands' post-processing reads its depth from, so an answer of 0 is a capture with nothing to copy.</p>
+     */
+    default long depthImage() {
+        return 0L;
+    }
+
+    /** The depth image's format, which a depth capture's destination has to share for the blit to be legal. */
+    default int depthFormat() {
+        return 0;
+    }
+
     /** The colour image's view, for the copy's subresource range. */
     long colorImageView();
 

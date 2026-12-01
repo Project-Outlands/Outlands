@@ -29,7 +29,14 @@ package net.minecraftforge.client.render.texture;
  * @param version   bumped whenever the pixels change, so a cache can tell "same" from "unchanged"
  */
 public record TextureImage(int id, int width, int height, int[][] levels,
-                           int minFilter, int magFilter, int wrapS, int wrapT, long version) {
+                           int minFilter, int magFilter, int wrapS, int wrapT, long version,
+                           boolean depth) {
+
+    /** A colour texture: what everything that is not a depth capture is. */
+    public TextureImage(int id, int width, int height, int[][] levels,
+                        int minFilter, int magFilter, int wrapS, int wrapT, long version) {
+        this(id, width, height, levels, minFilter, magFilter, wrapS, wrapT, version, false);
+    }
 
     /** No parameter was set, so GL's own default applies. */
     public static final int UNSET = 0;

@@ -185,9 +185,23 @@ final class VulkanImage implements AutoCloseable {
         // nothing writes to it, and asking for it later would mean recreating every target and every image view.
         return create(device, context, width, height, format,
                 org.lwjgl.vulkan.VK10.VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT
-                        | VK_IMAGE_USAGE_SAMPLED_BIT,
+                        | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
                 org.lwjgl.vulkan.VK10.VK_IMAGE_ASPECT_DEPTH_BIT
                         | org.lwjgl.vulkan.VK10.VK_IMAGE_ASPECT_STENCIL_BIT, "depth attachment");
+    }
+
+    /**
+     * An image that holds a copy of a depth attachment, for a shader to sample.
+     *
+     * <p>Not a depth <i>attachment</i>: no pipeline renders into this one. The aspect is DEPTH alone because a view
+     * used as a sampled image may not claim the stencil half, which is the one thing an attachment view can do that a
+     * sampling view cannot. Usage carries both transfer directions - one to receive the copy and one so a copy of this
+     * image would still be legal - and {@code SAMPLED}, which is the point of it.</p>
+     */
+    static VulkanImage createDepthTexture(VkDevice device, VulkanContext context, int width, int height, int format) {
+        return create(device, context, width, height, format,
+                VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+                org.lwjgl.vulkan.VK10.VK_IMAGE_ASPECT_DEPTH_BIT, "sampled depth");
     }
 
     /**
@@ -540,6 +554,29 @@ final class VulkanImage implements AutoCloseable {
                 org.lwjgl.vulkan.VK13.VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, 0, 0);
     }
 
+    private static void transitionAspect(VkCommandBuffer commandBuffer, MemoryStack stack, long image, int aspect,
+                                         int oldLayout, int newLayout) {
+        VkImageMemoryBarrier2.Buffer barrier = VkImageMemoryBarrier2.calloc(1, stack);
+        barrier.get(0)
+                .sType$Default()
+                .srcStageMask(org.lwjgl.vulkan.VK13.VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT)
+                .srcAccessMask(org.lwjgl.vulkan.VK13.VK_ACCESS_2_MEMORY_WRITE_BIT)
+                .dstStageMask(org.lwjgl.vulkan.VK13.VK_PIPELINE_STAGE_2_COPY_BIT
+                        | org.lwjgl.vulkan.VK13.VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT
+                        | org.lwjgl.vulkan.VK13.VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT)
+                .dstAccessMask(org.lwjgl.vulkan.VK13.VK_ACCESS_2_TRANSFER_READ_BIT
+                        | org.lwjgl.vulkan.VK13.VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT
+                        | org.lwjgl.vulkan.VK13.VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT)
+                .oldLayout(oldLayout)
+                .newLayout(newLayout)
+                .image(image);
+        barrier.get(0).subresourceRange()
+                .aspectMask(aspect).baseMipLevel(0).levelCount(1).baseArrayLayer(0).layerCount(1);
+        vkCmdPipelineBarrier2(commandBuffer, org.lwjgl.vulkan.VkDependencyInfo.calloc(stack)
+                .sType$Default()
+                .pImageMemoryBarriers(barrier));
+    }
+
     private static void transitionExternal(VkCommandBuffer commandBuffer, MemoryStack stack, long image,
                                            int oldLayout, int newLayout, long sourceStage, long sourceAccess,
                                            int width, int height) {
@@ -566,6 +603,13 @@ final class VulkanImage implements AutoCloseable {
 
     private void transition(VkCommandBuffer commandBuffer, MemoryStack stack, int oldLayout, int newLayout,
                            long sourceStage, long sourceAccess) {
+        transition(commandBuffer, stack, oldLayout, newLayout, sourceStage, sourceAccess,
+                org.lwjgl.vulkan.VK10.VK_IMAGE_ASPECT_COLOR_BIT);
+    }
+
+    /** The same, over a chosen aspect: a depth texture's barriers must not claim the colour aspect. */
+    private void transition(VkCommandBuffer commandBuffer, MemoryStack stack, int oldLayout, int newLayout,
+                           long sourceStage, long sourceAccess, int aspect) {
         VkImageMemoryBarrier2.Buffer barrier = VkImageMemoryBarrier2.calloc(1, stack);
         barrier.get(0)
                 .sType$Default()
@@ -579,11 +623,66 @@ final class VulkanImage implements AutoCloseable {
                 .newLayout(newLayout)
                 .image(image);
         barrier.get(0).subresourceRange()
-                .aspectMask(org.lwjgl.vulkan.VK10.VK_IMAGE_ASPECT_COLOR_BIT)
+                .aspectMask(aspect)
                 .baseMipLevel(0).levelCount(mipLevels).baseArrayLayer(0).layerCount(1);
         vkCmdPipelineBarrier2(commandBuffer, org.lwjgl.vulkan.VkDependencyInfo.calloc(stack)
                 .sType$Default()
                 .pImageMemoryBarriers(barrier));
+    }
+
+    /**
+     * Copies a region of a depth attachment into this image, flipped the way a GL framebuffer copy leaves it.
+     *
+     * <p><b>Why a blit and not a copy.</b> GL's {@code glCopyTexImage2D} maps the framebuffer's lower left corner to the
+     * destination's row 0, and this renderer keeps every sampled texture in that orientation - the colour copy above
+     * reverses its rows for exactly that reason. {@code vkCmdCopyImage} cannot turn rows around, so a blit with the
+     * destination rectangle inverted does it in one command. Depth blits require both formats to be identical, which
+     * they are: the destination is created with the attachment's own format, and the filter must be NEAREST.</p>
+     */
+    void copyDepthFrom(VkCommandBuffer commandBuffer, FrameDraws.FramebufferCopy copy, long sourceDepthImage,
+                       int sourceWidth, int sourceHeight) {
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            transitionAspect(commandBuffer, stack, sourceDepthImage,
+                    org.lwjgl.vulkan.VK10.VK_IMAGE_ASPECT_DEPTH_BIT,
+                    org.lwjgl.vulkan.VK13.VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL,
+                    org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+            transition(commandBuffer, stack,
+                    initialised ? org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL
+                            : org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_UNDEFINED,
+                    org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                    org.lwjgl.vulkan.VK13.VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
+                    org.lwjgl.vulkan.VK13.VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
+                    org.lwjgl.vulkan.VK10.VK_IMAGE_ASPECT_DEPTH_BIT);
+
+            int topDownY = sourceHeight - copy.y() - copy.height();
+            org.lwjgl.vulkan.VkImageBlit.Buffer region = org.lwjgl.vulkan.VkImageBlit.calloc(1, stack);
+            region.get(0).srcSubresource().aspectMask(org.lwjgl.vulkan.VK10.VK_IMAGE_ASPECT_DEPTH_BIT)
+                    .mipLevel(0).baseArrayLayer(0).layerCount(1);
+            region.get(0).dstSubresource().aspectMask(org.lwjgl.vulkan.VK10.VK_IMAGE_ASPECT_DEPTH_BIT)
+                    .mipLevel(0).baseArrayLayer(0).layerCount(1);
+            // Source rows top-down, destination rows inverted: that is the GL orientation the copy path keeps.
+            region.get(0).srcOffsets(0).set(copy.x(), topDownY, 0);
+            region.get(0).srcOffsets(1).set(copy.x() + copy.width(), topDownY + copy.height(), 1);
+            region.get(0).dstOffsets(0).set(copy.xOffset(), copy.yOffset() + copy.height(), 0);
+            region.get(0).dstOffsets(1).set(copy.xOffset() + copy.width(), copy.yOffset(), 1);
+            org.lwjgl.vulkan.VK10.vkCmdBlitImage(commandBuffer, sourceDepthImage,
+                    org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, image,
+                    org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, region,
+                    org.lwjgl.vulkan.VK10.VK_FILTER_NEAREST);
+            recordCopy();
+
+            transition(commandBuffer, stack,
+                    org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                    org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                    org.lwjgl.vulkan.VK13.VK_PIPELINE_STAGE_2_COPY_BIT,
+                    org.lwjgl.vulkan.VK13.VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                    org.lwjgl.vulkan.VK10.VK_IMAGE_ASPECT_DEPTH_BIT);
+            initialised = true;
+            transitionAspect(commandBuffer, stack, sourceDepthImage,
+                    org.lwjgl.vulkan.VK10.VK_IMAGE_ASPECT_DEPTH_BIT,
+                    org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                    org.lwjgl.vulkan.VK13.VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL);
+        }
     }
 
     /**

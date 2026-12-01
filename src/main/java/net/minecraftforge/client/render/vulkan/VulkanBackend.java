@@ -137,7 +137,7 @@ public final class VulkanBackend implements RenderBackend {
                             "the Vulkan path installs a texture backend before anything can draw");
             descriptors = new VulkanDescriptors(context.device());
             textureCache = new VulkanTextures(context, descriptors, textures,
-                    isSrgbFormat(swapchain.imageFormat()));
+                    isSrgbFormat(swapchain.imageFormat()), swapchain.depthFormat());
             terrainLayer = VulkanTerrainLayer.create(context, swapchain.imageFormat(), swapchain.depthFormat(),
                     descriptors, textureCache);
             stream = new VulkanStream(context.device(), context, swapchain.imageFormat(), swapchain.depthFormat(),

@@ -188,8 +188,15 @@ public final class FrameDraws {
     /**
      * A framebuffer-to-texture copy, at its place in the sequence.
      */
-    public record FramebufferCopy(int texture, int level, int xOffset, int yOffset, int x, int y, int width,
-                                  int height) implements Operation {}
+    /**
+     * One framebuffer copy: a rectangle of what the frame has drawn so far, into a texture.
+     *
+     * @param depth whether the source is the depth attachment rather than the colour one. The two are separate images
+     *              in this renderer and separate formats in the texture that receives them, so the operation has to
+     *              say which one it copies rather than leaving it to the destination's format
+     */
+    public record FramebufferCopy(int texture, int level, int xOffset, int yOffset, int x, int y, int width, int height,
+                                  boolean depth) implements Operation {}
 
     /**
      * One {@code glBlitFramebuffer}: a rectangle of one framebuffer copied into another, in place in the sequence.
@@ -510,11 +517,22 @@ public final class FrameDraws {
 
     public static boolean recordFramebufferCopy(int texture, int level, int xOffset, int yOffset, int x, int y,
                                                 int width, int height) {
+        return recordFramebufferCopy(texture, level, xOffset, yOffset, x, y, width, height, false);
+    }
+
+    /** The same for the depth attachment, which Betweenlands' post-processing reads. */
+    public static boolean recordDepthFramebufferCopy(int texture, int level, int xOffset, int yOffset, int x, int y,
+                                                    int width, int height) {
+        return recordFramebufferCopy(texture, level, xOffset, yOffset, x, y, width, height, true);
+    }
+
+    private static boolean recordFramebufferCopy(int texture, int level, int xOffset, int yOffset, int x, int y,
+                                                 int width, int height, boolean depth) {
         if (!collecting) {
             return false;
         }
         synchronized (LOCK) {
-            ACTIVE_DRAWS.add(new FramebufferCopy(texture, level, xOffset, yOffset, x, y, width, height));
+            ACTIVE_DRAWS.add(new FramebufferCopy(texture, level, xOffset, yOffset, x, y, width, height, depth));
         }
         return true;
     }

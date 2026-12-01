@@ -132,6 +132,12 @@ final class VulkanTextures implements AutoCloseable {
      * of the identity, not a fallback applied later.</p>
      */
     static SamplerKey samplerKeyFor(TextureImage image) {
+        if (image.depth()) {
+            // A depth image is sampled with NEAREST whichever filter the game set: linear filtering of a depth format
+            // is an optional feature (and needs a comparison sampler on some drivers), while the values a shader
+            // reconstructs depth from have to be the texel's own, not an average of two surfaces.
+            return new SamplerKey(9728, 9728, image.wrapS(), image.wrapT(), 0);
+        }
         int min = image.minFilter() == TextureImage.UNSET ? 9986 : image.minFilter();
         int mag = image.magFilter() == TextureImage.UNSET ? 9729 : image.magFilter();
         int maxLevel = image.levelCount() - 1;
@@ -170,12 +176,16 @@ final class VulkanTextures implements AutoCloseable {
      */
     private final boolean srgbTextures;
 
+    /** The format a depth capture's destination is created with: the one every attachment in this frame uses. */
+    private final int depthFormat;
+
     VulkanTextures(VulkanContext context, VulkanDescriptors descriptors, TextureBackend source,
-                   boolean srgbRenderTarget) {
+                   boolean srgbRenderTarget, int depthFormat) {
         this.context = context;
         this.descriptors = descriptors;
         this.source = source;
         this.srgbTextures = srgbRenderTarget;
+        this.depthFormat = depthFormat;
         this.pendingStaging = new List[VulkanSwapchain.FRAMES_IN_FLIGHT];
         this.pendingReads = new List[VulkanSwapchain.FRAMES_IN_FLIGHT];
         for (int slot = 0; slot < this.pendingStaging.length; slot++) {
@@ -291,8 +301,7 @@ final class VulkanTextures implements AutoCloseable {
         // and copies because they come from an sRGB attachment. One format answers both.
         int format = textureFormat();
         if (entry == null) {
-            VulkanImage created = VulkanImage.create(context.device(), context, image.width(), image.height(), format,
-                    image.levelCount());
+            VulkanImage created = creationFor(image);
             long sampler = sampler(wanted);
             long set = descriptors.allocate(created.view(), sampler);
             Long2LongMap sets = new Long2LongOpenHashMap();
@@ -303,7 +312,9 @@ final class VulkanTextures implements AutoCloseable {
             }
             entries.put(textureId, entry);
             source.drainSubUpdates(textureId);
-            stagingFull(commandBuffer, slot, entry.image(), image);
+            if (!image.depth()) {
+                stagingFull(commandBuffer, slot, entry.image(), image);
+            }
         } else if (entry.image().width() != image.width() || entry.image().height() != image.height()
                 || entry.image().mipLevels() != image.levelCount()) {
             // The chain length is part of what has to match: the video setting's mipmap levels arrive as "how many
@@ -315,8 +326,7 @@ final class VulkanTextures implements AutoCloseable {
             // new image does not have, so it is re-derived (and cached: a resize that keeps the chain lands on the
             // same sampler).
             entry.image().close();
-            VulkanImage created = VulkanImage.create(context.device(), context, image.width(), image.height(), format,
-                    image.levelCount());
+            VulkanImage created = creationFor(image);
             long sampler = sampler(wanted);
             // Every set named an image that no longer exists, so they all go back to the pool rather than being
             // retired with it: a resized texture happens on every window resize for every GUI texture.
@@ -329,7 +339,9 @@ final class VulkanTextures implements AutoCloseable {
             entry = new Entry(created, wanted, sets, set, -1L);
             entries.put(textureId, entry);
             source.drainSubUpdates(textureId);
-            stagingFull(commandBuffer, slot, entry.image(), image);
+            if (!image.depth()) {
+                stagingFull(commandBuffer, slot, entry.image(), image);
+            }
         } else {
             java.util.List<TextureBackend.SubUpdate> subUpdates = source.drainSubUpdates(textureId);
             if (!subUpdates.isEmpty()) {
@@ -639,6 +651,26 @@ final class VulkanTextures implements AutoCloseable {
             throw new IllegalStateException("framebuffer copy into texture " + copy.texture()
                     + " that was never resolved for this frame");
         }
+        if (copy.depth()) {
+            long sourceDepth = target.depthImage();
+            if (sourceDepth == 0L) {
+                net.minecraftforge.client.render.state.backend.FrameStates.reportSkippedOnce(
+                        "a depth capture from a target with no depth attachment",
+                        "the target was created without one, so there is no depth to copy; a mod that reads it gets an"
+                                + " empty texture");
+                return;
+            }
+            if (target.depthFormat() != depthFormat) {
+                net.minecraftforge.client.render.state.backend.FrameStates.reportSkippedOnce(
+                        "a depth capture across two depth formats",
+                        "the destination is a " + depthFormat + " image and the source attachment is "
+                                + target.depthFormat() + "; a depth copy requires the same format, so this one does not"
+                                + " run");
+                return;
+            }
+            entry.image().copyDepthFrom(commandBuffer, copy, sourceDepth, target.width(), target.height());
+            return;
+        }
         int copyBytes = copy.width() * copy.height() * 4;
         VulkanBuffer staging = VulkanBuffer.createTransfer(context.device(), context, copyBytes);
         // Same rule as a texture upload: the copy is recorded, so the bytes are still being read when the frame
@@ -659,6 +691,20 @@ final class VulkanTextures implements AutoCloseable {
         return srgbTextures
                 ? org.lwjgl.vulkan.VK10.VK_FORMAT_B8G8R8A8_SRGB
                 : org.lwjgl.vulkan.VK10.VK_FORMAT_B8G8R8A8_UNORM;
+    }
+
+    /**
+     * The device image a texture needs, which depends on what its contents are.
+     *
+     * <p>A depth capture is a different kind of image: one depth value per texel, a DEPTH-only view so a shader can
+     * sample it, and no mip chain. Everything else is the colour image this renderer has always made, with the chain
+     * the game uploaded.</p>
+     */
+    private VulkanImage creationFor(TextureImage image) {
+        return image.depth()
+                ? VulkanImage.createDepthTexture(context.device(), context, image.width(), image.height(), depthFormat)
+                : VulkanImage.create(context.device(), context, image.width(), image.height(), textureFormat(),
+                        image.levelCount());
     }
 
     /** Whether a texture has been filled by a framebuffer copy, and is therefore sampled u-reversed. */

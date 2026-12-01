@@ -64,6 +64,8 @@ final class TextureBackendVk implements TextureBackend {
     }
 
     private static final class Texture {
+        /** Whether this holds a copy of a depth attachment rather than colour, which decides its device image. */
+        boolean depth;
         final Int2ObjectMap<Level> levels = new Int2ObjectOpenHashMap<>();
         final Int2IntMap intParameters = new Int2IntOpenHashMap();
         final Int2FloatMap floatParameters = new Int2FloatOpenHashMap();
@@ -216,7 +218,7 @@ final class TextureBackendVk implements TextureBackend {
         texture.cachedImage = new TextureImage(id, level.width, level.height, levels,
                 parameter(texture, 10241), parameter(texture, 10240),
                 parameter(texture, 10242), parameter(texture, 10243),
-                texture.version);
+                texture.version, texture.depth);
         return texture.cachedImage;
     }
 
@@ -295,6 +297,31 @@ final class TextureBackendVk implements TextureBackend {
                 x, y, width, height)) {
             throw new IllegalStateException("glCopyTexSubImage2D outside a frame: the source framebuffer does not"
                     + " exist yet, so there is nothing to copy from");
+        }
+    }
+
+    @Override
+    public void allocateDepth(int id, int level, int width, int height) {
+        Texture texture = texture(id);
+        texture.depth = true;
+        texture.cachedImage = null;
+        texture.pendingSubUpdates.clear();
+        texture.pendingFullUpload = false;
+        // No pixels: what this level holds is written by the capture, and a depth image cannot be uploaded from here.
+        texture.levels.put(level, new Level(width, height, new int[0]));
+    }
+
+    @Override
+    public void copyDepthFromFramebuffer(int level, int xOffset, int yOffset, int x, int y, int width, int height) {
+        int texture = boundTexture();
+        if (texture == 0) {
+            throw new IllegalStateException("a depth capture with no texture bound: the copy has no destination");
+        }
+        framebufferTargets.add(texture);
+        if (!net.minecraftforge.client.render.vertex.FrameDraws.recordDepthFramebufferCopy(texture, level, xOffset,
+                yOffset, x, y, width, height)) {
+            throw new IllegalStateException("a depth capture outside a frame: the source framebuffer does not exist"
+                    + " yet, so there is nothing to copy from");
         }
     }
 

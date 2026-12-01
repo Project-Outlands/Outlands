@@ -288,8 +288,14 @@ final class VulkanRenderTarget implements RenderTarget, FrameRenderTarget {
     }
 
     /** The depth image, for a caller that wants to inspect the target's attachments. */
-    VulkanImage depthImage() {
-        return depth;
+    @Override
+    public long depthImage() {
+        return depth == null ? 0L : depth.image();
+    }
+
+    @Override
+    public int depthFormat() {
+        return depth == null ? 0 : depth.format();
     }
 
     @Override

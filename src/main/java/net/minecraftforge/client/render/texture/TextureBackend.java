@@ -121,6 +121,26 @@ public interface TextureBackend {
     void copyFromFramebuffer(int level, int xOffset, int yOffset, int x, int y, int width, int height);
 
     /**
+     * Allocates a level that will hold a copy of the framebuffer's <em>depth</em> attachment.
+     *
+     * <p>Separate from an ordinary allocation because the destination is a different kind of image: its components are
+     * one depth value rather than four colour channels, and a renderer has to create it with a depth format for the
+     * copy to be legal and for sampling it to answer what the shader asked. Nothing is uploaded here - the bytes come
+     * from the capture, which is {@link #copyDepthFromFramebuffer}.</p>
+     */
+    void allocateDepth(int id, int level, int width, int height);
+
+    /**
+     * Copies a rectangle of the framebuffer's depth attachment into the bound texture.
+     *
+     * <p>The same contract as {@link #copyFromFramebuffer}: recorded where it is asked for and executed there, because
+     * it reads what the frame has drawn so far. Betweenlands builds its whole post-processing stack on this call -
+     * {@code glCopyTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT, ...)} - and a renderer that copied colour into the
+     * destination left the depth it samples holding the picture instead.</p>
+     */
+    void copyDepthFromFramebuffer(int level, int xOffset, int yOffset, int x, int y, int width, int height);
+
+    /**
      * Whether a texture has ever been the destination of a framebuffer copy.
      *
      * <p>A renderer needs this before creating the device image: the framebuffer holds sRGB-encoded values, so an
