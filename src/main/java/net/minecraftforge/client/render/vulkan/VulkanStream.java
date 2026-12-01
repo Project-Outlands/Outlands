@@ -595,6 +595,40 @@ final class VulkanStream implements AutoCloseable {
                     }
                     continue;
                 }
+                if (op instanceof FrameDraws.ApiDrawIndirect indirectOp) {
+                    if (api == null) {
+                        continue;
+                    }
+                    applyLineWidth(commandBuffer, appliedLineWidth, null);
+                    applyBlendConstants(commandBuffer, appliedBlendConstants, null);
+                    api.recordIndirect(commandBuffer, slot, indirectOp, current);
+                    boundPipeline = 0L;
+                    boundSet = 0L;
+                    boundIndexBuffer = 0L;
+                    streamSetsStale = true;
+                    appliedViewport[0] = Integer.MIN_VALUE;
+                    appliedScissor[0] = Integer.MIN_VALUE;
+                    continue;
+                }
+                if (op instanceof FrameDraws.ApiDispatch dispatchOp) {
+                    if (api == null) {
+                        continue;
+                    }
+                    // Vulkan forbids a dispatch inside a rendering instance, so the instance is closed around it and
+                    // reopened with LOAD - exactly what a copy needs, for a different reason.
+                    vkCmdEndRendering(commandBuffer);
+                    computeBarrier(commandBuffer, stack);
+                    api.recordDispatch(commandBuffer, slot, dispatchOp);
+                    computeBarrier(commandBuffer, stack);
+                    current.beginRendering(commandBuffer);
+                    appliedViewport[0] = Integer.MIN_VALUE;
+                    appliedScissor[0] = Integer.MIN_VALUE;
+                    boundPipeline = 0L;
+                    boundSet = 0L;
+                    boundIndexBuffer = 0L;
+                    streamSetsStale = true;
+                    continue;
+                }
                 if (op instanceof FrameDraws.ApiDraw apiOp) {
                     if (api == null) {
                         net.minecraftforge.client.render.state.backend.FrameStates.reportSkippedOnce("api draw",
@@ -759,6 +793,29 @@ final class VulkanStream implements AutoCloseable {
         if (SPLIT) {
             loopNanos += System.nanoTime() - loopStartedAt;
         }
+    }
+
+    /**
+     * One memory barrier between the graphics work and a compute dispatch.
+     *
+     * <p>Deliberately conservative: every write made so far is made visible before the dispatch, and everything the
+     * dispatch writes is visible after it. The API promises that a backend derives synchronisation from the recorded
+     * operations, and this is the smallest honest version of that promise - a per-buffer read/write set is what a later
+     * version would compute, and it can only get cheaper.</p>
+     */
+    private static void computeBarrier(VkCommandBuffer commandBuffer,
+                                       org.lwjgl.system.MemoryStack stack) {
+        org.lwjgl.vulkan.VkMemoryBarrier2.Buffer barrier =
+                org.lwjgl.vulkan.VkMemoryBarrier2.calloc(1, stack);
+        barrier.get(0)
+                .sType$Default()
+                .srcStageMask(org.lwjgl.vulkan.VK13.VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT)
+                .srcAccessMask(org.lwjgl.vulkan.VK13.VK_ACCESS_2_MEMORY_WRITE_BIT)
+                .dstStageMask(org.lwjgl.vulkan.VK13.VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT)
+                .dstAccessMask(org.lwjgl.vulkan.VK13.VK_ACCESS_2_MEMORY_READ_BIT
+                        | org.lwjgl.vulkan.VK13.VK_ACCESS_2_MEMORY_WRITE_BIT);
+        org.lwjgl.vulkan.VK13.vkCmdPipelineBarrier2(commandBuffer,
+                org.lwjgl.vulkan.VkDependencyInfo.calloc(stack).sType$Default().pMemoryBarriers(barrier));
     }
 
     /**

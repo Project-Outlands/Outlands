@@ -128,6 +128,22 @@ final class VulkanBuffer implements AutoCloseable {
         return createDynamic(device, context, org.lwjgl.vulkan.VK10.VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT, initialCapacity);
     }
 
+    /**
+     * A storage buffer the render API owns: readable and writable by a compute shader, and usable as an indirect
+     * command list.
+     *
+     * <p>{@code INDIRECT} because a buffer a compute pass writes is exactly where a draw's parameters come from - that
+     * is the whole point of GPU-driven drawing, and a usage bit cannot be added after the buffer exists.</p>
+     */
+    static VulkanBuffer createStorage(VkDevice device, VulkanContext context, long size) {
+        return createDynamic(device, context,
+                org.lwjgl.vulkan.VK10.VK_BUFFER_USAGE_STORAGE_BUFFER_BIT
+                        | org.lwjgl.vulkan.VK10.VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT
+                        | org.lwjgl.vulkan.VK10.VK_BUFFER_USAGE_TRANSFER_DST_BIT
+                        | org.lwjgl.vulkan.VK12.VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
+                size);
+    }
+
     /** Dynamically resizable chunk data storage buffer accessible via BDA (Buffer Device Address). */
     static VulkanBuffer createChunkData(VkDevice device, VulkanContext context, long initialCapacity) {
         return createDynamic(device, context,

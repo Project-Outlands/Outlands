@@ -50,6 +50,8 @@ public final class GlShaders {
     // GL constants, spelled out because this class answers GL's questions.
     public static final int VERTEX_SHADER = 35633;
     public static final int FRAGMENT_SHADER = 35632;
+    /** A compute stage. GL 4.3 has one; 1.12 never asks for one, so the compute path is the render API's own. */
+    public static final int COMPUTE_SHADER = 37305;
     public static final int COMPILE_STATUS = 35713;
     public static final int LINK_STATUS = 35714;
     /** {@code GL_OBJECT_VALIDATE_STATUS_ARB}. */
@@ -106,6 +108,22 @@ public final class GlShaders {
         private final Map<String, Integer> samplerUnits = new LinkedHashMap<>();
         private String log = "";
         private boolean linked;
+        /**
+         * The shader storage blocks the program declared.
+         *
+         * <p>Kept apart from {@link #blockBytes()}: a uniform block is filled by the caller's values, a storage block
+         * is a buffer the caller hands over whole, and the two are different descriptor types.</p>
+         */
+        private final List<SpirvReflection.Block> storageBlocks = new ArrayList<>();
+
+        /** The storage blocks this program reads or writes, deduplicated by (set, binding). */
+        public List<SpirvReflection.Block> storageBlocks() {
+            java.util.LinkedHashMap<Long, SpirvReflection.Block> unique = new java.util.LinkedHashMap<>();
+            for (SpirvReflection.Block block : storageBlocks) {
+                unique.putIfAbsent(((long) block.set() << 32) | (block.binding() & 0xFFFFFFFFL), block);
+            }
+            return List.copyOf(unique.values());
+        }
 
         Program(int id) {
             this.id = id;
@@ -298,7 +316,7 @@ public final class GlShaders {
      * @param glType {@link #VERTEX_SHADER} or {@link #FRAGMENT_SHADER}
      */
     public static int createShader(int glType) {
-        if (glType != VERTEX_SHADER && glType != FRAGMENT_SHADER) {
+        if (glType != VERTEX_SHADER && glType != FRAGMENT_SHADER && glType != COMPUTE_SHADER) {
             // GL would report an error and return 0. Nothing in the game asks for a geometry or compute stage, and
             // pretending to support one would fail later and less clearly.
             LOGGER.warn("createShader: unsupported shader type {} (only vertex and fragment are implemented)", glType);
@@ -350,8 +368,11 @@ public final class GlShaders {
             // A module was attached for this shader: a precompiled one next to the source. Nothing to do.
             return;
         }
-        GlslCompiler.Stage stage = existing.glType() == VERTEX_SHADER
-                ? GlslCompiler.Stage.VERTEX : GlslCompiler.Stage.FRAGMENT;
+        GlslCompiler.Stage stage = switch (existing.glType()) {
+            case VERTEX_SHADER -> GlslCompiler.Stage.VERTEX;
+            case COMPUTE_SHADER -> GlslCompiler.Stage.COMPUTE;
+            default -> GlslCompiler.Stage.FRAGMENT;
+        };
         try {
             String forward = GlslPreprocessor.forVulkan(existing.source(), stage);
             // Whether this stage reads the push-constant matrix, which decides the clip convention the draw needs:
@@ -501,7 +522,8 @@ public final class GlShaders {
             existing.stageModules.putIfAbsent(shader.glType(), shader);
             modules.add(SpirvReflection.reflect(shader.spirv()));
         }
-        if (!modules.isEmpty() && existing.stageModule(VERTEX_SHADER) == null) {
+        boolean compute = existing.stageModule(COMPUTE_SHADER) != null;
+        if (!modules.isEmpty() && !compute && existing.stageModule(VERTEX_SHADER) == null) {
             // GL allows a program with only a fragment stage: the fixed-function pipeline supplied the vertex
             // processing, and a shader written for that pipeline reads gl_TexCoord/gl_Color, which is exactly what
             // this stage writes. Measured: all seven of Immersive Intelligence's post-processing stages are
@@ -533,6 +555,14 @@ public final class GlShaders {
                 existing.uniformsByName.put(uniform.name(), uniform);
             }
             for (SpirvReflection.Block block : module.blocks()) {
+                if (block.storage()) {
+                    // A shader storage block is not the program's uniform block: it is a buffer the caller supplies,
+                    // bound as a storage descriptor, and its members are not uniforms anybody sets by name. Treating
+                    // one as the block is how a graphics program with a storage buffer would have had its uniform
+                    // block replaced by it - and how a compute program would have had no storage bindings at all.
+                    existing.storageBlocks.add(block);
+                    continue;
+                }
                 existing.blockSet = block.set();
                 existing.blockBinding = block.binding();
                 blockSize = Math.max(blockSize, block.size());

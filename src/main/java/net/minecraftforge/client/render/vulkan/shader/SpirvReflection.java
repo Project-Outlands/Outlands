@@ -93,7 +93,12 @@ public final class SpirvReflection {
      * @param arrayStride when the block is a single array of a struct - a storage buffer of per-draw blocks - the
      *                    stride between entries and the members of one entry, rather than of the wrapper
      */
-    public record Block(String name, int set, int binding, List<Member> members, int size, int arrayStride) {
+    /**
+     * @param storage whether this is a shader storage block rather than a uniform block. The two are the same thing to
+     *                GLSL and different descriptor types to Vulkan, and a compute program's data is all the former
+     */
+    public record Block(String name, int set, int binding, List<Member> members, int size, int arrayStride,
+                        boolean storage, String blockName) {
         /** The offset of a member, or -1 when the block has no such member. */
         public int offsetOf(String memberName) {
             for (Member member : members) {
@@ -355,8 +360,12 @@ public final class SpirvReflection {
                     blockSize = Math.max(blockSize, offset + size);
                 }
                 if (isBlock || !members.isEmpty()) {
+                    // Two names, because GLSL has two: `buffer Foo { uint x[]; } bar;` declares a block called Foo and
+                    // an instance called bar, and a mod will name its buffer after whichever it wrote first. The
+                    // instance name is what the shader's expressions use; the block name is the declaration's.
+                    String blockName = nameOf(names, resolved.declarationId, "");
                     Block block = new Block(nameOf(names, id, "uniforms"), set, binding, members, blockSize,
-                            arrayStride);
+                            arrayStride, storage == STORAGE_STORAGE_BUFFER, blockName);
                     // Kept apart from the descriptor blocks: a push constant has no set to bind, and a caller
                     // asking "what does this block cost" means the size Vulkan's 128-byte limit is spent on.
                     (storage == STORAGE_PUSH_CONSTANT ? pushConstants : blocks).add(block);

@@ -98,6 +98,9 @@ final class VulkanRenderApi implements RenderApi {
     private final int depthFormat;
     private final Map<ProgramKey, ApiProgram> programCache = new ConcurrentHashMap<>();
     private final List<ApiTexture> apiTextures = new java.util.concurrent.CopyOnWriteArrayList<>();
+    /** Compute pipelines by source, and the storage buffers by the name their shader uses. */
+    private final Map<String, ApiCompute> computeCache = new ConcurrentHashMap<>();
+    private final Map<String, ApiStorage> storages = new ConcurrentHashMap<>();
     private final List<ApiMesh> meshes = new java.util.concurrent.CopyOnWriteArrayList<>();
     /** Resources that stopped being used, waiting for the frame slot that last read them to fence. */
     private final Map<Integer, List<Runnable>> retired = new HashMap<>();
@@ -126,7 +129,10 @@ final class VulkanRenderApi implements RenderApi {
                 CapabilityGroup.DEPTH_AS_TEXTURE,
                 // The frame's own colour and depth are reachable as copies: a mod can take a snapshot at a point in
                 // the frame and sample it in a later draw - which is what every effect that distorts the world needs.
-                CapabilityGroup.SCENE_INPUTS);
+                CapabilityGroup.SCENE_INPUTS,
+                // A compute program is compiled, its storage buffers are bound by name, and a dispatch runs outside
+                // the rendering instance. Measured before either was claimed - see the commit that added them.
+                CapabilityGroup.COMPUTE, CapabilityGroup.STORAGE_BUFFERS, CapabilityGroup.INDIRECT_DRAW);
         if (attachments > 1) {
             // Only because it is implemented: a pass writes several attachments, a pipeline declares all of them, and
             // each attachment takes its own clear. Measured before this line existed - see the commit that added it.
@@ -283,12 +289,42 @@ final class VulkanRenderApi implements RenderApi {
 
     @Override
     public void drawIndirect(Pass pass, DrawCall call, DrawIndirect commands) {
-        throw UnsupportedCapability.notYet(backendId, CapabilityGroup.INDIRECT_DRAW, "an indirect draw");
+        if (!(pass instanceof ApiPass apiPass)) {
+            throw new IllegalArgumentException("this pass was not created by this renderer's API: " + pass);
+        }
+        if (apiPass.desc.target() != null) {
+            throw UnsupportedCapability.notYet(backendId, CapabilityGroup.MULTI_TARGET,
+                    "an indirect draw into a pass with its own target");
+        }
+        if (!(commands.commands() instanceof ApiStorage storage)) {
+            throw new IllegalArgumentException("this storage buffer was not created by this renderer's API: "
+                    + commands.commands());
+        }
+        if (!(call.program() instanceof ApiProgram program)) {
+            throw new IllegalArgumentException("this program was not created by this renderer's API: " + call.program());
+        }
+        if (!(call.mesh() instanceof ApiMesh mesh) || mesh.vertexCount == 0) {
+            return;
+        }
+        if (!program.desc.layout().equals(mesh.desc.layout())) {
+            throw new IllegalArgumentException("the mesh's layout is not the program's");
+        }
+        if (!FrameDraws.record(new FrameDraws.ApiDrawIndirect(call, storage.buffer.handle(), commands.offset(),
+                commands.count(), commands.stride(), RenderStages.current()))) {
+            throw new IllegalStateException("an indirect draw was recorded outside a frame");
+        }
     }
 
     @Override
     public void dispatch(Pass pass, Compute compute, DispatchSize groups) {
-        throw UnsupportedCapability.notYet(backendId, CapabilityGroup.COMPUTE, "a dispatch");
+        if (!(compute instanceof ApiCompute apiCompute)) {
+            throw new IllegalArgumentException("this compute program was not created by this renderer's API: "
+                    + compute);
+        }
+        if (!FrameDraws.record(new FrameDraws.ApiDispatch(apiCompute, groups.groupsX(), groups.groupsY(),
+                groups.groupsZ(), RenderStages.current()))) {
+            throw new IllegalStateException("a dispatch was recorded outside a frame");
+        }
     }
 
     @Override
@@ -315,12 +351,41 @@ final class VulkanRenderApi implements RenderApi {
 
     @Override
     public Compute compute(ComputeDesc desc) {
-        throw UnsupportedCapability.notYet(backendId, CapabilityGroup.COMPUTE, "creating a compute program");
+        return computeCache.computeIfAbsent(desc.source(), source -> {
+            int shader = GlShaders.createShader(GlShaders.COMPUTE_SHADER);
+            GlShaders.shaderSource(shader, source);
+            GlShaders.compileShader(shader);
+            if (GlShaders.shaderStatus(shader, GlShaders.COMPILE_STATUS) == 0) {
+                String log = GlShaders.shaderLog(shader);
+                GlShaders.deleteShader(shader);
+                throw new IllegalStateException("the API compute program did not compile:\n" + log);
+            }
+            int program = GlShaders.createProgram();
+            GlShaders.attachShader(program, shader);
+            GlShaders.linkProgram(program);
+            GlShaders.Program linked = GlShaders.program(program);
+            if (linked == null) {
+                throw new IllegalStateException("the API compute program did not link:\n"
+                        + GlShaders.programLog(program));
+            }
+            return new ApiCompute(desc, VulkanCompute.create(context.device(), linked));
+        });
     }
 
     @Override
     public Storage storage(StorageDesc desc) {
-        throw UnsupportedCapability.notYet(backendId, CapabilityGroup.STORAGE_BUFFERS, "creating a storage buffer");
+        ApiStorage existing = storages.get(desc.name());
+        if (existing != null) {
+            if (existing.desc.bytes() != desc.bytes()) {
+                throw new IllegalArgumentException("a storage buffer named '" + desc.name() + "' already exists with "
+                        + existing.desc.bytes() + " bytes; a shader reads it by name, so the size cannot change"
+                        + " without replacing it");
+            }
+            return existing;
+        }
+        ApiStorage created = new ApiStorage(desc);
+        storages.put(desc.name(), created);
+        return created;
     }
 
     // ---- the frame -----------------------------------------------------------------------------------------------
@@ -338,6 +403,12 @@ final class VulkanRenderApi implements RenderApi {
         }
         for (ApiTexture texture : apiTextures) {
             texture.applyPending(commandBuffer, slot);
+        }
+        for (ApiStorage storage : storages.values()) {
+            storage.applyPending();
+        }
+        for (ApiCompute compute : computeCache.values()) {
+            compute.pipeline.prepareFrame(slot);
         }
         List<Runnable> done = retired.remove(slot);
         if (done != null) {
@@ -365,6 +436,53 @@ final class VulkanRenderApi implements RenderApi {
             return;
         }
         retired.computeIfAbsent(slot, ignored -> new ArrayList<>(4)).add(release);
+    }
+
+    /** Records one dispatch. Called by the replay between the end of one instance and the start of the next. */
+    void recordDispatch(VkCommandBuffer commandBuffer, int slot, FrameDraws.ApiDispatch dispatch) {
+        VulkanCompute pipeline = ((ApiCompute) dispatch.compute()).pipeline;
+        pipeline.record(commandBuffer, slot, dispatch.groupsX(), dispatch.groupsY(), dispatch.groupsZ(),
+                (name, blockName) -> {
+                    ApiStorage storage = storages.get(name);
+                    if (storage == null) {
+                        storage = storages.get(blockName);
+                    }
+                    return storage == null ? 0L : storage.buffer.handle();
+                });
+    }
+
+    /** Records one indirect draw, from the buffer the mod named. */
+    void recordIndirect(VkCommandBuffer commandBuffer, int slot, FrameDraws.ApiDrawIndirect indirect,
+                        FrameRenderTarget target) {
+        DrawCall call = indirect.call();
+        ApiProgram program = (ApiProgram) call.program();
+        ApiMesh mesh = (ApiMesh) call.mesh();
+        int width = target.width();
+        int height = target.height();
+        boolean flip = !target.flipsVertically();
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            VkViewport.Buffer viewport = VkViewport.calloc(1, stack);
+            viewport.get(0).x(0.0F).y(flip ? height : 0.0F).width(width).height(flip ? -height : height)
+                    .minDepth(0.0F).maxDepth(1.0F);
+            org.lwjgl.vulkan.VK10.vkCmdSetViewport(commandBuffer, 0, viewport);
+            VkRect2D.Buffer scissor = VkRect2D.calloc(1, stack);
+            scissor.get(0).offset().x(0).y(0);
+            scissor.get(0).extent().width(width).height(height);
+            org.lwjgl.vulkan.VK10.vkCmdSetScissor(commandBuffer, 0, scissor);
+
+            program.applyBlock(call.uniforms());
+            VulkanPipeline.PipelineState state = state(mesh.desc().topology(), call.blend(), call.depth(),
+                    call.cull(), target.flipsVertically(), target.colorAttachmentCount());
+            ApiUniforms uniforms = call.uniforms() instanceof ApiUniforms api ? api : null;
+            programs.record(commandBuffer, slot, program.gl, state, null, program.block(),
+                    index -> resolveSampler(program, uniforms, index), false, target.colorFormat());
+            org.lwjgl.vulkan.VK10.vkCmdBindVertexBuffers(commandBuffer, 0,
+                    stack.longs(mesh.vertexHandle()), stack.longs(0L));
+            org.lwjgl.vulkan.VK10.vkCmdBindIndexBuffer(commandBuffer, mesh.indexHandle(), 0L,
+                    mesh.desc.indices() == IndexType.U16 ? VK_INDEX_TYPE_UINT16 : VK_INDEX_TYPE_UINT32);
+            org.lwjgl.vulkan.VK10.vkCmdDrawIndexedIndirect(commandBuffer, indirect.commands(),
+                    indirect.offset(), indirect.count(), indirect.stride());
+        }
     }
 
     /**
@@ -1025,6 +1143,84 @@ final class VulkanRenderApi implements RenderApi {
         @Override
         public void close() {
             handle.close();
+        }
+    }
+
+    /**
+     * A compute program: the pipeline, and the pipeline's own descriptor sets.
+     *
+     * <p>Hold on to nothing else: a compute program has no per-draw state, so one pipeline per source is the whole
+     * object.</p>
+     */
+    private final class ApiCompute implements Compute {
+
+        private final ComputeDesc desc;
+        private final VulkanCompute pipeline;
+
+        private ApiCompute(ComputeDesc desc, VulkanCompute pipeline) {
+            this.desc = desc;
+            this.pipeline = pipeline;
+        }
+
+        @Override
+        public ComputeDesc desc() {
+            return desc;
+        }
+
+        @Override
+        public void close() {
+            // Cached for the session and shared by every dispatch that asked for it, like a graphics program.
+        }
+    }
+
+    /**
+     * A storage buffer the mod owns.
+     *
+     * <p>Fixed size: a shader's block is declared with a size, and growing one would invalidate the descriptor every
+     * dispatch was bound with. Replacement is "create a bigger one, close the old", which is what the document says.</p>
+     */
+    private final class ApiStorage implements Storage {
+
+        private final StorageDesc desc;
+        private final VulkanBuffer buffer;
+        private final ConcurrentLinkedQueue<byte[]> pending = new ConcurrentLinkedQueue<>();
+
+        private ApiStorage(StorageDesc desc) {
+            this.desc = desc;
+            this.buffer = VulkanBuffer.createStorage(context.device(), context, desc.bytes());
+        }
+
+        @Override
+        public StorageDesc desc() {
+            return desc;
+        }
+
+        @Override
+        public void write(ByteBuffer data) {
+            if (data.remaining() != desc.bytes()) {
+                throw new IllegalArgumentException("storage buffer '" + desc.name() + "' is " + desc.bytes()
+                        + " bytes, and the write has " + data.remaining() + ": a partial write leaves the rest"
+                        + " holding what an earlier frame put there");
+            }
+            byte[] bytes = new byte[desc.bytes()];
+            data.duplicate().get(bytes);
+            pending.add(bytes);
+        }
+
+        /** Applies the queued writes, at the point the slot's fence has been waited on. */
+        private void applyPending() {
+            byte[] bytes;
+            while ((bytes = pending.poll()) != null) {
+                ByteBuffer mapped = MemoryUtil.memByteBuffer(buffer.mappedAddress(), (int) buffer.size());
+                mapped.position(0);
+                mapped.put(bytes);
+            }
+        }
+
+        @Override
+        public void close() {
+            storages.remove(desc.name(), this);
+            retire(buffer, slot);
         }
     }
 

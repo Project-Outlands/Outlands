@@ -46,12 +46,14 @@ public final class GlslCompiler {
     /** Which stage a source is. */
     public enum Stage {
         VERTEX,
-        FRAGMENT;
+        FRAGMENT,
+        COMPUTE;
 
         int kind() {
             return switch (this) {
                 case VERTEX -> shaderc_glsl_vertex_shader;
                 case FRAGMENT -> shaderc_glsl_fragment_shader;
+                case COMPUTE -> org.lwjgl.util.shaderc.Shaderc.shaderc_glsl_compute_shader;
             };
         }
     }

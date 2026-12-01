@@ -39,7 +39,7 @@ public final class FrameDraws {
 
     /** One thing the frame asked a backend to do, in the order it asked. */
     public sealed interface Operation permits Draw, FramebufferCopy, ReadPixels, TerrainLayer, Clear, TargetBind,
-            Blit, ApiDraw {
+            Blit, ApiDraw, ApiDispatch, ApiDrawIndirect {
 
         /**
          * Which class of thing this operation draws, as {@link RenderStages} names them.
@@ -203,6 +203,25 @@ public final class FrameDraws {
      *              being built - see {@link Operation#stage()}
      */
     public record ApiDraw(net.minecraftforge.client.render.api.DrawCall call, int stage) implements Operation {}
+
+    /**
+     * One compute dispatch issued through the render API.
+     *
+     * <p>Its own operation because Vulkan forbids a dispatch inside a rendering instance: the replay has to end the
+     * instance, dispatch, and open another one over the same attachments. That is a property of the command stream,
+     * not of the caller, which is why the caller just says "dispatch here".</p>
+     */
+    public record ApiDispatch(net.minecraftforge.client.render.api.Compute compute, int groupsX, int groupsY,
+                              int groupsZ, int stage) implements Operation {}
+
+    /**
+     * One indirect draw issued through the render API: the parameters come from a buffer a compute pass may have
+     * written.
+     *
+     * @param commands the buffer's handle, read as {@code VkDrawIndexedIndirectCommand} records
+     */
+    public record ApiDrawIndirect(net.minecraftforge.client.render.api.DrawCall call, long commands, int offset,
+                                  int count, int stride, int stage) implements Operation {}
 
     /**
      * One framebuffer copy: a rectangle of what the frame has drawn so far, into a texture.
