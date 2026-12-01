@@ -11,6 +11,7 @@ import net.minecraftforge.client.render.api.DispatchSize;
 import net.minecraftforge.client.render.api.DrawCall;
 import net.minecraftforge.client.render.api.DrawIndirect;
 import net.minecraftforge.client.render.api.IndexType;
+import net.minecraftforge.client.render.api.SamplerDesc;
 import net.minecraftforge.client.render.api.Mesh;
 import net.minecraftforge.client.render.api.MeshDesc;
 import net.minecraftforge.client.render.api.Pass;
@@ -20,7 +21,6 @@ import net.minecraftforge.client.render.api.ProgramDesc;
 import net.minecraftforge.client.render.api.Rect;
 import net.minecraftforge.client.render.api.RenderApi;
 import net.minecraftforge.client.render.api.Sampler;
-import net.minecraftforge.client.render.api.SamplerDesc;
 import net.minecraftforge.client.render.api.Stage;
 import net.minecraftforge.client.render.api.Storage;
 import net.minecraftforge.client.render.api.StorageDesc;
@@ -93,21 +93,27 @@ final class VulkanRenderApi implements RenderApi {
     private final VulkanPrograms programs;
     private final Caps caps;
 
+    private final VulkanTextures textures;
     private final Map<ProgramKey, ApiProgram> programCache = new ConcurrentHashMap<>();
+    private final List<ApiTexture> apiTextures = new java.util.concurrent.CopyOnWriteArrayList<>();
     private final List<ApiMesh> meshes = new java.util.concurrent.CopyOnWriteArrayList<>();
-    /** Buffers a mesh stopped using, waiting for the frame slot that last read them to fence. */
-    private final Map<Integer, List<VulkanBuffer>> retired = new HashMap<>();
+    /** Resources that stopped being used, waiting for the frame slot that last read them to fence. */
+    private final Map<Integer, List<Runnable>> retired = new HashMap<>();
 
     /** The slot being recorded, or -1 before the first frame. Guarded by this: written by the render thread only. */
     private int slot = -1;
 
-    VulkanRenderApi(String backendId, VulkanContext context, VulkanPrograms programs) {
+    VulkanRenderApi(String backendId, VulkanContext context, VulkanPrograms programs, VulkanTextures textures) {
         this.backendId = backendId;
         this.context = context;
         this.programs = programs;
-        // No group is claimed: see the class comment. The limits are real, because a mod may size something by them
-        // even while it decides what to register.
-        this.caps = Caps.of(backendId, Collections.<CapabilityGroup>emptySet(), 1, context.maxTextureSize(), 0);
+        this.textures = textures;
+        // Samplers are objects, decoupled from images: one uploaded texture read as texels by one draw and as a
+        // filtered image by the next, in the same frame. Measured before it was claimed - two 8x8 checkerboards, one
+        // of them 2 colours and the other 609.
+        //
+        // CORE still is not: it includes targets, and a pass cannot name one yet.
+        this.caps = Caps.of(backendId, EnumSet.of(CapabilityGroup.SEPARATE_SAMPLER), 1, context.maxTextureSize(), 0);
     }
 
     @Override
@@ -215,12 +221,12 @@ final class VulkanRenderApi implements RenderApi {
 
     @Override
     public Texture texture(TextureDesc desc) {
-        throw UnsupportedCapability.notYet(backendId, CapabilityGroup.CORE, "creating a texture");
+        return createTexture(desc);
     }
 
     @Override
     public Sampler sampler(SamplerDesc desc) {
-        throw UnsupportedCapability.notYet(backendId, CapabilityGroup.SEPARATE_SAMPLER, "creating a sampler");
+        return new ApiSampler(desc);
     }
 
     @Override
@@ -246,30 +252,40 @@ final class VulkanRenderApi implements RenderApi {
      * <p>Called by the swapchain after it waited for this slot's fence, which is the only moment at which writing a
      * buffer cannot disturb a frame that is still reading it.</p>
      */
-    void beginFrame(int slot) {
+    void beginFrame(VkCommandBuffer commandBuffer, int slot) {
         this.slot = slot;
         for (ApiMesh mesh : meshes) {
             mesh.applyPending(slot);
         }
-        List<VulkanBuffer> done = retired.remove(slot);
+        for (ApiTexture texture : apiTextures) {
+            texture.applyPending(commandBuffer, slot);
+        }
+        List<Runnable> done = retired.remove(slot);
         if (done != null) {
-            for (VulkanBuffer buffer : done) {
-                buffer.close();
+            for (Runnable release : done) {
+                release.run();
             }
         }
     }
 
     /** Hands a buffer to the slot that last read it, to be freed when that slot comes round again. */
     private void retire(@Nullable VulkanBuffer buffer, int slot) {
-        if (buffer == null) {
-            return;
+        if (buffer != null) {
+            retire(buffer::close, slot);
         }
+    }
+
+    private void retire(VulkanImage image, int slot) {
+        retire(image::close, slot);
+    }
+
+    private void retire(Runnable release, int slot) {
         if (slot < 0) {
             // Before the first frame nothing is in flight, so there is nothing to wait for.
-            buffer.close();
+            release.run();
             return;
         }
-        retired.computeIfAbsent(slot, ignored -> new ArrayList<>(4)).add(buffer);
+        retired.computeIfAbsent(slot, ignored -> new ArrayList<>(4)).add(release);
     }
 
     /**
@@ -315,11 +331,9 @@ final class VulkanRenderApi implements RenderApi {
                     call.cull(), target.flipsVertically());
             // No push block: this program reads its matrix and its constants from its own uniform block, and a program
             // that reads the game's matrix instead is refused when it is linked (see ApiProgram.link).
+            ApiUniforms uniforms = call.uniforms() instanceof ApiUniforms api ? api : null;
             programs.record(commandBuffer, slot, program.gl, state, null, program.block(),
-                    index -> {
-                        throw new IllegalStateException("program " + program.gl.id() + " declares sampler " + index
-                                + ", and an API program with a sampler is refused when it is linked");
-                    }, false);
+                    index -> resolveSampler(program, uniforms, index), false);
 
             org.lwjgl.vulkan.VK10.vkCmdBindVertexBuffers(commandBuffer, 0,
                     stack.longs(mesh.vertexHandle()), stack.longs(0L));
@@ -331,6 +345,39 @@ final class VulkanRenderApi implements RenderApi {
                 org.lwjgl.vulkan.VK10.vkCmdDraw(commandBuffer, mesh.vertexCount, call.instances(), 0, 0);
             }
         }
+    }
+
+    /**
+     * The image and sampler one of a program's sampler bindings reads.
+     *
+     * <p>The index is the program's own: {@code GlShaders} ordered the samplers by (set, binding), and the descriptor
+     * write walks them in that order, so the name at the same index is the name the mod wrote.</p>
+     *
+     * <p>An unbound sampler reads white, which is what GL's default texture is. A Mod that binds a texture the program
+     * does not declare is reported once and reads white as well - the alternative is a draw that fails to record, and a
+     * typo in a uniform name should not cost the frame.</p>
+     */
+    private VulkanTextures.ImageBinding resolveSampler(ApiProgram program, @Nullable ApiUniforms uniforms, int index) {
+        GlShaders.Uniform sampler = program.gl.samplerUniforms().get(index);
+        Bound bound = uniforms == null ? null : uniforms.bound(sampler.name());
+        ApiTexture texture = bound == null ? null : bound.texture();
+        if (texture == null) {
+            for (Bound binding : uniforms == null ? List.<Bound>of() : uniforms.bound()) {
+                if (program.gl.uniform(binding.name()) == null) {
+                    net.minecraftforge.client.render.state.backend.FrameStates.reportSkippedOnce(
+                            "api sampler " + program.gl.id() + " " + binding.name(),
+                            "a draw bound a texture to '" + binding.name() + "' on program " + program.gl.id()
+                                    + ", which has no sampler by that name");
+                }
+            }
+            return textures.whiteBinding();
+        }
+        // The draw's own sampler, not the texture's: that is what decoupling them means, and the whole point of one
+        // image being readable two ways in one frame. A bind that named none carries the texture's default, which is
+        // where the value came from in the first place.
+        VulkanTextures.ImageBinding binding = textures.adoptedBinding(texture.handle(),
+                texture.samplerKey(bound.sampler()));
+        return binding != null ? binding : textures.whiteBinding();
     }
 
     /**
@@ -467,7 +514,7 @@ final class VulkanRenderApi implements RenderApi {
             if (!(uniforms instanceof ApiUniforms api)) {
                 return;
             }
-            for (Write write : api.writes) {
+            for (Write write : api.staged()) {
                 GlShaders.Uniform member = gl.uniform(write.name());
                 if (member == null || member.sampler()) {
                     // A name the shader does not have. Legitimate: an unused uniform is removed by the compiler, and
@@ -542,10 +589,9 @@ final class VulkanRenderApi implements RenderApi {
             throw UnsupportedCapability.notYet(backendId, CapabilityGroup.CORE,
                     "a program that reads the game's model-view matrix (send your own through Uniforms.mat4)");
         }
-        if (!linked.samplerUniforms().isEmpty()) {
-            throw UnsupportedCapability.notYet(backendId, CapabilityGroup.SEPARATE_SAMPLER,
-                    "a program that samples a texture (textures are not implemented yet)");
-        }
+        // Device objects now, not at the first draw: a program this backend cannot build has to fail here, in the
+        // mod's own initialisation, rather than inside a frame's replay where the failure stops presentation.
+        programs.ensure(linked);
         return new ApiProgram(desc, linked);
     }
 
@@ -657,6 +703,125 @@ final class VulkanRenderApi implements RenderApi {
         }
     }
 
+    /** One queued pixel upload. */
+    private record Pixels(byte[] bytes, int level) {}
+
+    /**
+     * An image the API owns, sampled through {@link VulkanTextures}.
+     *
+     * <p>One level, one 2D image, RGBA8. Those are the limits of what the image class will upload - it writes a level
+     * as {@code width * height * 4} bytes and derives every other size from the level number - and a texture that says
+     * up front what it cannot do is worth more than one that fails at the first frame it is drawn.</p>
+     */
+    private final class ApiTexture implements Texture {
+
+        private final TextureDesc desc;
+        private final int handle;
+        private final VulkanImage image;
+        private final ConcurrentLinkedQueue<Pixels> pending = new ConcurrentLinkedQueue<>();
+
+        private ApiTexture(TextureDesc desc, int handle, VulkanImage image) {
+            this.desc = desc;
+            this.handle = handle;
+            this.image = image;
+        }
+
+        private int handle() {
+            return handle;
+        }
+
+        private SamplerDesc defaultSampler() {
+            return desc.sampler();
+        }
+
+        /**
+         * The sampler this texture is read with, clamped to the levels it has.
+         *
+         * <p>The clamp is not a convenience: a sampler offering more levels than its view's chain is undefined
+         * behaviour, and it is the kind of undefined that works on the developer's driver.</p>
+         */
+        private VulkanTextures.SamplerKey samplerKey(SamplerDesc sampler) {
+            VulkanTextures.SamplerKey key = VulkanTextures.samplerKeyFor(sampler);
+            return key.maxLevel() == 0 ? key
+                    : new VulkanTextures.SamplerKey(key.minFilter(), key.magFilter(), key.wrapS(), key.wrapT(), 0);
+        }
+
+        @Override
+        public TextureDesc desc() {
+            return desc;
+        }
+
+        @Override
+        public void upload(ByteBuffer pixels, int level) {
+            if (level != 0) {
+                throw UnsupportedCapability.notYet(backendId, CapabilityGroup.CORE,
+                        "uploading a mip level other than 0 (an API texture has one level)");
+            }
+            int expected = desc.width() * desc.height() * 4;
+            if (pixels.remaining() != expected) {
+                throw new IllegalArgumentException("this texture is " + desc.width() + "x" + desc.height()
+                        + " RGBA8, so a level is " + expected + " bytes; the upload has " + pixels.remaining());
+            }
+            byte[] bytes = new byte[expected];
+            pixels.duplicate().get(bytes);
+            pending.add(new Pixels(bytes, level));
+        }
+
+        private void applyPending(VkCommandBuffer commandBuffer, int slot) {
+            Pixels upload;
+            while ((upload = pending.poll()) != null) {
+                textures.uploadAdopted(commandBuffer, slot, handle, upload.bytes());
+            }
+        }
+
+        @Override
+        public void close() {
+            apiTextures.remove(this);
+            textures.releaseAdopted(handle);
+            // The image is this object's, so it goes the way a mesh's buffers go: after the frame slot that may still
+            // be sampling it has fenced.
+            retire(image, slot);
+        }
+    }
+
+    /**
+     * Creates a texture, and refuses the shapes this backend cannot hold.
+     *
+     * <p>Refused by name rather than approximated: a cube map rendered as a 2D image is not a smaller version of the
+     * effect, it is a different picture.</p>
+     */
+    private ApiTexture createTexture(TextureDesc desc) {
+        if (desc.dims() != net.minecraftforge.client.render.api.Dimensions.D2 || desc.layers() != 1) {
+            throw UnsupportedCapability.notYet(backendId, CapabilityGroup.TEXTURE_DIMENSIONS,
+                    "a texture that is not one 2D image (" + desc.dims() + ", " + desc.layers() + " layers)");
+        }
+        int format = switch (desc.format()) {
+            case RGBA8_UNORM -> org.lwjgl.vulkan.VK10.VK_FORMAT_R8G8B8A8_UNORM;
+            case RGBA8_SRGB -> org.lwjgl.vulkan.VK10.VK_FORMAT_R8G8B8A8_SRGB;
+            case RGBA16_SFLOAT, R8_UNORM, DEPTH32 ->
+                    throw UnsupportedCapability.notYet(backendId, CapabilityGroup.CORE,
+                            "a " + desc.format() + " texture (only RGBA8 is implemented)");
+        };
+        VulkanImage image = VulkanImage.create(context.device(), context, desc.width(), desc.height(), format, 1);
+        try {
+            int handle = textures.adopt(image, textures.samplerKeyFor(desc.sampler()));
+            ApiTexture texture = new ApiTexture(desc, handle, image);
+            apiTextures.add(texture);
+            return texture;
+        } catch (RuntimeException e) {
+            retire(image, slot);
+            throw e;
+        }
+    }
+
+    /** A sampler: a description and nothing on the device, because the device object is created when it is bound. */
+    private record ApiSampler(SamplerDesc desc) implements Sampler {
+        @Override
+        public void close() {
+            // Samplers are cached per description by the texture cache; there is no per-handle object to release.
+        }
+    }
+
     /** A pass that draws where it is called. The only kind this backend can express so far. */
     private record ApiPass(PassDesc desc) implements Pass {}
 
@@ -672,11 +837,39 @@ final class VulkanRenderApi implements RenderApi {
     private final class ApiUniforms implements Uniforms {
 
         private final List<Write> writes = new ArrayList<>(8);
+        /** Texture bindings, kept apart because they are not block members: they become descriptor writes. */
+        private final List<Bound> bound = new ArrayList<>(2);
 
         @Override
-        public Uniforms texture(String name, Texture texture, @Nullable Sampler sampler) {
-            throw UnsupportedCapability.notYet(backendId, CapabilityGroup.SEPARATE_SAMPLER,
-                    "binding a texture to a sampler");
+        public Uniforms texture(String name, @Nullable Texture texture, @Nullable Sampler sampler) {
+            if (!(texture instanceof ApiTexture apiTexture)) {
+                throw new IllegalArgumentException("this texture was not created by this renderer's API: " + texture);
+            }
+            if (sampler != null && !(sampler instanceof ApiSampler)) {
+                throw new IllegalArgumentException("this sampler was not created by this renderer's API: " + sampler);
+            }
+            SamplerDesc readWith = sampler instanceof ApiSampler api ? api.desc() : apiTexture.defaultSampler();
+            // A second write of the same name replaces the first: the last thing said about a binding is what it is.
+            bound.removeIf(existing -> existing.name().equals(name));
+            bound.add(new Bound(name, apiTexture, readWith));
+            return this;
+        }
+
+        private @Nullable Bound bound(String name) {
+            for (Bound binding : bound) {
+                if (binding.name().equals(name)) {
+                    return binding;
+                }
+            }
+            return null;
+        }
+
+        private List<Write> staged() {
+            return writes;
+        }
+
+        private List<Bound> bound() {
+            return bound;
         }
 
         @Override
@@ -722,9 +915,13 @@ final class VulkanRenderApi implements RenderApi {
         @Override
         public Uniforms clear() {
             writes.clear();
+            bound.clear();
             return this;
         }
     }
+
+    /** One texture bound to a sampler name. */
+    private record Bound(String name, ApiTexture texture, SamplerDesc sampler) {}
 
     /** One staged write: the name, and the values as floats or as one int. */
     private record Write(String name, float[] floats, int[] integers) {

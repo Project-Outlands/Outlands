@@ -298,6 +298,17 @@ final class VulkanPrograms implements AutoCloseable {
         return offset;
     }
 
+    /**
+     * Builds a program's device objects now, so that a program this backend cannot build fails where it is created.
+     *
+     * <p>Without this the first draw with a bad program throws inside the frame's replay, and the frame loop's
+     * answer to that is to stop presenting - a black window for a mistake in one shader. At creation it is an
+     * exception in the mod's own initialisation, with the mod's own stack frame on it.</p>
+     */
+    void ensure(GlShaders.Program source) {
+        program(source);
+    }
+
     /** The device objects for a program, built on first use and rebuilt if the program was re-linked. */
     private VulkanProgram program(GlShaders.Program source) {
         VulkanProgram existing = programs.get(source.id());

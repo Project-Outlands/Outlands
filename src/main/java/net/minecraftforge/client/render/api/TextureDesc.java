@@ -1,7 +1,8 @@
 package net.minecraftforge.client.render.api;
 
 /**
- * What a texture is, before there is one: size, shape, format, and whether a shader may sample it.
+ * What a texture is, before there is one: size, shape, format, whether a shader may sample it, and how it is read by
+ * default.
  *
  * <p><b>Whether it is sampled is part of the description.</b> A backend chooses usage flags and layouts from it, and
  * a texture that is only ever a colour attachment is a different object on two of the three backends: undefined
@@ -9,7 +10,7 @@ package net.minecraftforge.client.render.api;
  * have to guess from how the texture is later used.</p>
  */
 public record TextureDesc(int width, int height, int layers, int depth, Dimensions dims, TextureFormat format,
-                          boolean sampled) {
+                          boolean sampled, SamplerDesc sampler) {
 
     public TextureDesc {
         if (width <= 0 || height <= 0) {
@@ -17,6 +18,11 @@ public record TextureDesc(int width, int height, int layers, int depth, Dimensio
         }
         if (dims == null || format == null) {
             throw new IllegalArgumentException("a texture needs dimensions and a format");
+        }
+        if (sampler == null) {
+            throw new IllegalArgumentException("a texture needs a default sampler: a draw that binds it without naming"
+                    + " one reads it with this, and 'some default the backend picked' is not an answer a picture can"
+                    + " be reasoned about with");
         }
         if (layers < 1 || depth < 1) {
             throw new IllegalArgumentException("layers and depth are at least 1: " + layers + ", " + depth);
@@ -33,8 +39,13 @@ public record TextureDesc(int width, int height, int layers, int depth, Dimensio
         }
     }
 
-    /** One 2D image, no mips beyond the base level. */
+    /** One 2D image, no mips beyond the base level, read with nearest sampling. */
     public static TextureDesc of(int width, int height, TextureFormat format) {
-        return new TextureDesc(width, height, 1, 1, Dimensions.D2, format, true);
+        return new TextureDesc(width, height, 1, 1, Dimensions.D2, format, true, SamplerDesc.NEAREST);
+    }
+
+    /** The same, read with the given sampler when a bind names none. */
+    public TextureDesc withSampler(SamplerDesc readWith) {
+        return new TextureDesc(width, height, layers, depth, dims, format, sampled, readWith);
     }
 }

@@ -75,6 +75,15 @@ final class VulkanTextures implements AutoCloseable {
      * is resized.</p>
      */
     private final Int2ObjectMap<External> externals = new Int2ObjectOpenHashMap<>();
+
+    /**
+     * Images the render API owns: this class binds them and never creates or frees them.
+     *
+     * <p>A separate map from {@link #entries} because the two differ in who owns the pixels. An entry here is created
+     * from a {@code TextureDesc} by the mod and uploaded by the mod, so there is no {@code TextureImage} to consult and
+     * no version to compare - the upload happened before the frame, and the image is current by construction.</p>
+     */
+    private final Int2ObjectMap<Entry> adopted = new Int2ObjectOpenHashMap<>();
     /** Samplers, keyed by the GL parameters that produced them. Vanilla uses a handful of combinations. */
     private final java.util.Map<SamplerKey, Long> samplers = new java.util.HashMap<>();
 
@@ -275,6 +284,10 @@ final class VulkanTextures implements AutoCloseable {
      */
     private Entry ensure(int textureId, VkCommandBuffer commandBuffer, int slot) {
         ensureWhiteUploaded(commandBuffer, slot);
+        Entry adoptedEntry = adopted.get(textureId);
+        if (adoptedEntry != null) {
+            return adoptedEntry;
+        }
         if (textureId == 0 || externals.containsKey(textureId)) {
             return null;
         }
@@ -776,6 +789,99 @@ final class VulkanTextures implements AutoCloseable {
     /** Whether a handle is registered as a render target's colour attachment. */
     boolean hasExternal(int textureId) {
         return externals.containsKey(textureId);
+    }
+
+    /**
+     * Registers an image the caller owns, and answers the handle it is bound and sampled by.
+     *
+     * <p>The handle comes from the same allocator the game's texture names do, so a mod's texture and a game texture
+     * are the same kind of number everywhere downstream - which is what lets one descriptor-set writer serve both.</p>
+     */
+    int adopt(VulkanImage image, SamplerKey sampler) {
+        int textureId = source.create();
+        long handle = sampler(sampler);
+        long set = descriptors.allocate(image.view(), handle);
+        Long2LongMap sets = new Long2LongOpenHashMap();
+        sets.put(handle, set);
+        adopted.put(textureId, new Entry(image, sampler, sets, set, -1L));
+        return textureId;
+    }
+
+    /** Releases a handle {@link #adopt} returned. The image is the caller's to close. */
+    void releaseAdopted(int textureId) {
+        adopted.remove(textureId);
+        source.delete(textureId);
+    }
+
+    /**
+     * The image and sampler one binding reads, with the sampler this draw named rather than the texture's own.
+     *
+     * <p><b>This is what decoupling samplers is for.</b> The same image under two filters is two samplers and one set
+     * of pixels; the sampler is a cached object, so asking for a different one costs a map lookup and, the first time,
+     * a {@code vkCreateSampler}.</p>
+     *
+     * @param textureId an adopted handle, or {@code 0} for "nothing bound"
+     * @param sampler   the sampler this binding uses, or {@code null} for the texture's default
+     * @return the binding, or {@code null} when the handle is not an adopted image
+     */
+    @org.jspecify.annotations.Nullable
+    ImageBinding adoptedBinding(int textureId, @org.jspecify.annotations.Nullable SamplerKey sampler) {
+        Entry entry = adopted.get(textureId);
+        if (entry == null) {
+            return null;
+        }
+        long handle = sampler != null ? sampler(sampler) : sampler(entry.sampler());
+        return new ImageBinding(entry.image().view(), handle);
+    }
+
+    /**
+     * Copies host pixels into an adopted image's level 0 and leaves it sampleable.
+     *
+     * <p>The bytes go back to back into a staging buffer and the copy takes its extent from the image, so the caller's
+     * buffer is exactly {@code width * height * 4} bytes and the row pitch question does not arise.</p>
+     */
+    void uploadAdopted(VkCommandBuffer commandBuffer, int slot, int textureId, byte[] pixels) {
+        Entry entry = adopted.get(textureId);
+        if (entry == null) {
+            return;
+        }
+        VulkanBuffer staging = acquireStaging(pixels.length);
+        org.lwjgl.system.MemoryUtil.memByteBuffer(staging.mappedAddress(), (int) staging.size()).put(0, pixels);
+        pendingStaging[slot].add(staging);
+        entry.image().upload(commandBuffer, staging.handle());
+    }
+
+    /** What an unbound sampler reads: opaque white, the same stand-in GL's default texture is. */
+    ImageBinding whiteBinding() {
+        return new ImageBinding(white.view(), whiteSampler);
+    }
+
+    /**
+     * The sampler a {@code SamplerDesc} names, in the numbers this class already keys samplers by.
+     *
+     * <p>The filters and wraps are the GL ones because that is what {@link SamplerKey} was built for; an API that
+     * named its own enums would need a second key type and a second cache, and the two would disagree about which
+     * sampler a pair of descriptions means.</p>
+     */
+    static SamplerKey samplerKeyFor(net.minecraftforge.client.render.api.SamplerDesc desc) {
+        int maxLevel = desc.mips() == null ? 0 : desc.mips().max();
+        return new SamplerKey(filter(desc.min()), filter(desc.mag()), wrap(desc.wrapS()), wrap(desc.wrapT()),
+                maxLevel);
+    }
+
+    private static int filter(net.minecraftforge.client.render.api.SamplerDesc.Filter filter) {
+        return switch (filter) {
+            case NEAREST -> 9728;
+            case LINEAR -> 9729;
+        };
+    }
+
+    private static int wrap(net.minecraftforge.client.render.api.SamplerDesc.Wrap wrap) {
+        return switch (wrap) {
+            case REPEAT -> 10497;
+            case CLAMP -> 33071;
+            case MIRRORED_REPEAT -> 33648;
+        };
     }
 
     /**

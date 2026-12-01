@@ -218,15 +218,11 @@ final class VulkanProgram implements AutoCloseable {
             sets.get(binding.set()).add(binding);
         }
 
-        for (int set = 0; set < highest; set++) {
-            if (sets.get(set).isEmpty()) {
-                // Vulkan binds sets as a range, so a hole cannot be skipped: it would need an empty layout and an
-                // allocated set that exists only to be bound. Nothing produces this, and failing here says which
-                // program and which set rather than letting the driver report a broken binding later.
-                throw new IllegalStateException("program " + source.id() + " has no binding in set " + set
-                        + " but uses set " + highest + "; descriptor set indexes have to be contiguous");
-            }
-        }
+        // A hole stays a hole: Vulkan binds sets as a range starting at the first one, so set 0 has to exist even
+        // when nothing is bound in it, and an empty descriptor set layout is the way to say "nothing". This used to
+        // throw, on the reasoning that nothing produces a hole - and then a shader arrived that declares only
+        // `layout(set = 1, binding = 0) uniform sampler2D`, which is exactly the shape the game's own post-processing
+        // shaders use for their textures. Throwing took the whole frame down for a program that is valid Vulkan.
         for (List<Binding> set : sets) {
             for (int i = 0; i < set.size(); i++) {
                 for (int j = i + 1; j < set.size(); j++) {

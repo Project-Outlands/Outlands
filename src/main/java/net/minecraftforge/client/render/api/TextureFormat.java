@@ -12,8 +12,15 @@ package net.minecraftforge.client.render.api;
  * names its colour ones.</p>
  */
 public enum TextureFormat {
-    /** Four 8-bit channels, linear. The game's own colour format. */
+    /**
+     * Four 8-bit channels, holding linear values.
+     *
+     * <p>For data: a mask, a height, a value written by a shader. Pixels that came from a PNG are not this - they are
+     * sRGB-encoded, and sampling them as linear is the washed-out look that comes from decoding twice.</p>
+     */
     RGBA8_UNORM,
+    /** Four 8-bit channels, holding sRGB-encoded values. What an image file's pixels are. */
+    RGBA8_SRGB,
     /** Four 16-bit floats, for anything that accumulates light past 1.0. */
     RGBA16_SFLOAT,
     /** One 8-bit channel: masks, coverage, single-channel noise. */

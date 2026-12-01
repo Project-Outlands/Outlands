@@ -208,7 +208,7 @@ final class VulkanStream implements AutoCloseable {
         if (api != null) {
             // The API's queued mesh uploads land here: this runs after the swapchain waited for this slot's fence, so
             // no frame that may still be reading a buffer is written over.
-            api.beginFrame(slot);
+            api.beginFrame(commandBuffer, slot);
         }
         resolved.clear();
         textures.ensureWhiteUploaded(commandBuffer, slot);

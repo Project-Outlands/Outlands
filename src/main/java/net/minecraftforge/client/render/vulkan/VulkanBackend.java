@@ -147,7 +147,7 @@ public final class VulkanBackend implements RenderBackend {
             stream.setPrograms(programs);
             // The API mods will talk to. Installed before any mod's preInit, so a mod that decides what to register at
             // that moment gets an answer from this session rather than from the stand-in.
-            api = new VulkanRenderApi(ID, context, programs);
+            api = new VulkanRenderApi(ID, context, programs, textureCache);
             stream.setApi(api);
             net.minecraftforge.client.render.api.RenderApis.install(api);
             // Framebuffers the game creates after this point - the shader groups among them - get their attachments

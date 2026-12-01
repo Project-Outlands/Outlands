@@ -86,9 +86,12 @@ class VulkanProgramLayoutTest {
     }
 
     @Test
-    void aGapBetweenSetIndexesIsRefusedByName() {
-        // Sets are bound as a range, so a program that uses set 2 but not set 1 cannot be bound at all. Saying so here
-        // names the program and the set; letting the driver find it reports a binding mismatch with no program in it.
+    void aGapBetweenSetIndexesBecomesAnEmptySet() {
+        // Sets are bound as a range, so set 1 has to exist even when nothing is bound in it - and an empty descriptor
+        // set layout is exactly how to say "nothing". This used to throw, on the reasoning that nothing produces a
+        // gap; then a shader whose only descriptor is `layout(set = 1, binding = 0) uniform sampler2D` arrived, and
+        // since that is the shape the game's own post-processing stages use, taking the frame down over it was the
+        // wrong answer.
         GlShaders.Program program = link("""
                 #version 120
                 void main() { gl_Position = vec4(0.0); }
@@ -100,10 +103,31 @@ class VulkanProgramLayoutTest {
                 void main() { fragColor = texture(DiffuseSampler, vec2(0.5)) * Strength; }
                 """);
 
-        IllegalStateException error = assertThrows(IllegalStateException.class,
-                () -> VulkanProgram.describe(program));
-        assertTrue(error.getMessage().contains("set 1"), error.getMessage());
-        assertTrue(error.getMessage().contains(String.valueOf(program.id())), error.getMessage());
+        java.util.List<java.util.List<VulkanProgram.Binding>> sets = VulkanProgram.describe(program);
+
+        assertEquals(3, sets.size(), "every set up to the highest one exists, or the range cannot be bound");
+        assertTrue(sets.get(1).isEmpty(), "the hole is an empty set, not a missing one");
+        assertEquals(2, sets.get(2).get(0).set(), "and the set after it keeps its own index");
+    }
+
+    @Test
+    void aProgramWhoseOnlyDescriptorIsInSetOneStartsWithAnEmptySetZero() {
+        // The shape that crashed the frame: one sampler, no uniform block, so nothing is at set 0 at all.
+        GlShaders.Program program = link("""
+                #version 120
+                void main() { gl_Position = vec4(0.0); }
+                """, """
+                #version 450
+                layout(set = 1, binding = 0) uniform sampler2D DiffuseSampler;
+                layout(location = 0) out vec4 fragColor;
+                void main() { fragColor = texture(DiffuseSampler, vec2(0.5)); }
+                """);
+
+        java.util.List<java.util.List<VulkanProgram.Binding>> sets = VulkanProgram.describe(program);
+
+        assertEquals(2, sets.size());
+        assertTrue(sets.get(0).isEmpty(), "set 0 exists and holds nothing");
+        assertEquals("DiffuseSampler", sets.get(1).get(0).name());
     }
 
     @Test

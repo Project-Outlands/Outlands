@@ -36,15 +36,20 @@ class RenderApiTypesTest {
         assertEquals(Dimensions.D2, one.dims());
 
         assertThrows(IllegalArgumentException.class,
-                () -> new TextureDesc(64, 32, 3, 1, Dimensions.D2, TextureFormat.RGBA8_UNORM, true),
+                () -> texture(64, 32, 3, 1, Dimensions.D2),
                 "three layers of a 2D texture is an array, and calling it 2D would hide the layer index");
         assertThrows(IllegalArgumentException.class,
-                () -> new TextureDesc(64, 32, 1, 4, Dimensions.D2, TextureFormat.RGBA8_UNORM, true));
+                () -> texture(64, 32, 1, 4, Dimensions.D2));
         assertThrows(IllegalArgumentException.class,
-                () -> new TextureDesc(64, 32, 5, 1, Dimensions.CUBE, TextureFormat.RGBA8_UNORM, true),
+                () -> texture(64, 32, 5, 1, Dimensions.CUBE),
                 "a cube has six faces");
         assertThrows(IllegalArgumentException.class,
-                () -> new TextureDesc(0, 32, 1, 1, Dimensions.D2, TextureFormat.RGBA8_UNORM, true));
+                () -> texture(0, 32, 1, 1, Dimensions.D2));
+    }
+
+    private static TextureDesc texture(int width, int height, int layers, int depth, Dimensions dims) {
+        return new TextureDesc(width, height, layers, depth, dims, TextureFormat.RGBA8_UNORM, true,
+                SamplerDesc.NEAREST);
     }
 
     @Test
