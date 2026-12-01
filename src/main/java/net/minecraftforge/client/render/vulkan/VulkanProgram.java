@@ -69,6 +69,11 @@ final class VulkanProgram implements AutoCloseable {
     private final int blockSize;
     /** The vertex attributes this program's vertex stage reads, which is what its pipelines declare. */
     private final int[] vertexInputs;
+    /** The GLSL the stages were compiled from, kept for the terrain variant's second compilation. */
+    private final String vertexGlsl;
+    private final String fragmentGlsl;
+    private VulkanShader terrainVertex;
+    private VulkanShader terrainFragment;
     private final Map<VulkanPipeline.PipelineState, VulkanPipeline> pipelines = new HashMap<>();
     /** The same program's pipelines for the terrain's compact vertex layout. */
     private final Map<VulkanPipeline.PipelineState, VulkanPipeline> terrainPipelines = new HashMap<>();
@@ -88,6 +93,8 @@ final class VulkanProgram implements AutoCloseable {
         this.blockSize = source.blockSize();
         this.samplers = source.samplerUniforms();
         this.vertexInputs = source.vertexInputLocations();
+        this.vertexGlsl = source.stageSource(GlShaders.VERTEX_SHADER);
+        this.fragmentGlsl = source.stageSource(GlShaders.FRAGMENT_SHADER);
     }
 
     /**
@@ -310,12 +317,52 @@ final class VulkanProgram implements AutoCloseable {
             return existing;
         }
         VulkanPipeline created = terrain
-                ? VulkanPipeline.createTerrainLayout(device, vertex, fragment, colorFormat, depthFormat,
-                        pipelineLayout, state)
+                ? VulkanPipeline.createTerrainLayout(device, terrainVertex(), terrainFragment(), colorFormat,
+                        depthFormat, pipelineLayout, state)
                 : VulkanPipeline.create(device, vertex, fragment, colorFormat, depthFormat, pipelineLayout,
                         VK_NULL_HANDLE, state, vertexInputs);
         cache.put(state, created);
         return created;
+    }
+
+    /**
+     * The vertex stage compiled for the terrain's compact layout.
+     *
+     * <p><b>Why a second compilation.</b> A module is compiled against one vertex layout: the prologue declares the
+     * inputs, and what they mean comes from the pipeline's formats. This program's module declares the stream's
+     * {@code vec3}/{@code vec4} inputs at 28-byte stride, while a terrain pipeline feeds 16-byte packed vertices with
+     * three attributes - so a program drawn over terrain with the stream module read positions out of the wrong bytes
+     * and put nothing on screen. The layout is not a hint a shader can ignore, so the shader is built again.</p>
+     */
+    private VulkanShader terrainVertex() {
+        if (terrainVertex == null) {
+            terrainVertex = compileTerrainStage(GlShaders.VERTEX_SHADER, vertexGlsl, "vertex");
+        }
+        return terrainVertex;
+    }
+
+    private VulkanShader terrainFragment() {
+        if (terrainFragment == null) {
+            terrainFragment = compileTerrainStage(GlShaders.FRAGMENT_SHADER, fragmentGlsl, "fragment");
+        }
+        return terrainFragment;
+    }
+
+    private VulkanShader compileTerrainStage(int glType, String glsl, String stageName) {
+        if (glsl == null) {
+            throw new IllegalStateException("program " + programId + " has no " + stageName + " source, so the terrain"
+                    + " variant of its " + stageName + " stage cannot be compiled; a program drawn over the terrain's"
+                    + " compact vertices needs its source, not just the module built for the stream layout");
+        }
+        net.minecraftforge.client.render.vulkan.shader.GlslCompiler.Stage stage =
+                glType == GlShaders.VERTEX_SHADER
+                        ? net.minecraftforge.client.render.vulkan.shader.GlslCompiler.Stage.VERTEX
+                        : net.minecraftforge.client.render.vulkan.shader.GlslCompiler.Stage.FRAGMENT;
+        String forwarded = net.minecraftforge.client.render.vulkan.shader.GlslPreprocessor
+                .forVulkan(glsl, stage, true);
+        byte[] spirv = net.minecraftforge.client.render.vulkan.shader.GlslCompiler.compile(forwarded, stage,
+                "program " + programId + " terrain " + stageName, true);
+        return VulkanShader.create(device, spirv, "program " + programId + " terrain " + stageName);
     }
 
     @Override
@@ -324,6 +371,14 @@ final class VulkanProgram implements AutoCloseable {
             pipeline.close();
         }
         terrainPipelines.clear();
+        if (terrainVertex != null) {
+            terrainVertex.close();
+            terrainVertex = null;
+        }
+        if (terrainFragment != null) {
+            terrainFragment.close();
+            terrainFragment = null;
+        }
         for (VulkanPipeline pipeline : pipelines.values()) {
             pipeline.close();
         }

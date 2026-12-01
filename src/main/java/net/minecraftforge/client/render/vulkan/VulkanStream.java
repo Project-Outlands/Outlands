@@ -424,9 +424,10 @@ final class VulkanStream implements AutoCloseable {
             FrameRenderTarget current = windowTarget;
             FrameDump.maybeDump(ops);
             for (FrameDraws.Operation op : ops) {
-                // Anything other than a copy has touched this frame's image by the time the next operation runs,
-                // which is what makes a copy the frame's first operation a copy of the last one.
-                if (!(op instanceof FrameDraws.Blit)) {
+                // Anything that paints has touched this frame's image by the time the next operation runs. Binding a
+                // target does not paint, and the game binds the window at the top of every world pass - counting that
+                // as paint is what kept the sky block's top-of-frame copy reading a cleared image.
+                if (!(op instanceof FrameDraws.Blit) && !(op instanceof FrameDraws.TargetBind)) {
                     frameDrew = true;
                 }
                 if (op instanceof FrameDraws.TargetBind bind) {

@@ -228,6 +228,18 @@ public final class GlShaders {
             return glType == VERTEX_SHADER ? syntheticVertex : null;
         }
 
+        /**
+         * The GLSL a stage was compiled from, or {@code null} when this program supplies none for that stage.
+         *
+         * <p>Needed because a module is compiled for one vertex layout: a program drawn over the terrain's compact
+         * vertices needs its stages forwarded again with the other prologue, and that can only be done from the
+         * source.</p>
+         */
+        public String stageSource(int glType) {
+            Shader shader = stageModules.get(glType);
+            return shader == null ? null : shader.source();
+        }
+
         /** The texture unit a sampler reads, or -1 when the game never set one. */
         public int samplerUnit(String samplerName) {
             Integer unit = samplerUnits.get(samplerName);
