@@ -300,15 +300,41 @@ final class VulkanTerrainLayer implements AutoCloseable {
      * every case in the pack is the window. A program layer drawn into a target would need that target's flip, and
      * there is no such case to test against yet.</p>
      */
-    private int recordProgramSlices(VkCommandBuffer commandBuffer, int slot,
+    private int recordProgramSlices(VkCommandBuffer commandBuffer, int slot, int layer,
                                     net.minecraftforge.client.render.vertex.DrawState programState,
                                     VulkanPrograms programs, ByteBuffer constants,
-                                    List<TerrainSlice> renderSlices, int count, boolean cullFrustum) {
+                                    List<TerrainSlice> renderSlices, int count, int held, int visible,
+                                    boolean cullFrustum) {
         if (programs == null) {
             net.minecraftforge.client.render.state.backend.FrameStates.reportSkippedOnce("terrain program",
                     "a layer was drawn under a shader program and no program cache is installed, so the layer cannot be"
                             + " drawn at all");
             return 0;
+        }
+        {
+            // One line per (program, layer) for the whole session: a program-bearing layer is rare, and what this
+            // answers - was the geometry submitted, and which texture did the sampler resolve to - is exactly what
+            // cannot be told from the picture afterwards.
+            String key = "program " + programState.program().id();
+            if (TRACE_ONCE.add(key)) {
+            StringBuilder units = new StringBuilder();
+            int[] samplers = programState.programSamplers();
+            for (int i = 0; i < samplers.length; i++) {
+                units.append(' ').append(i).append('=').append(samplers[i]);
+            }
+            String[] resolved = new String[samplers.length];
+            for (int i = 0; i < samplers.length; i++) {
+                VulkanTextures.ImageBinding binding = textures == null ? null
+                        : textures.binding(samplers[i], commandBuffer, slot);
+                resolved[i] = i + "=" + (binding == null ? "none" : binding.view() + "/" + binding.sampler());
+            }
+            LOGGER.info("terrain program trace: program={} layer={} slices={} visible={} alphaTest={} depth={} "
+                            + "blend={} cull={} held={} samplerUnits:{} boundViews:{} capturedLayers:{}",
+                    programState.program().id(), layer, count, visible,
+                    programState.alphaTest(), programState.depthTest(), programState.blend(), programState.cull(),
+                    held, units, String.join(" ", resolved),
+                    net.minecraftforge.client.render.ChunkMeshCapture.capturedPerLayer());
+            }
         }
         VulkanPipeline pipeline = programs.record(commandBuffer, slot, programState,
                 VulkanPipeline.VK10Topology.TRIANGLE_LIST, false, constants, true);
@@ -350,6 +376,8 @@ final class VulkanTerrainLayer implements AutoCloseable {
         }
         return drawn;
     }
+
+    private static final java.util.Set<String> TRACE_ONCE = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
     static long chunkPosKey(int x, int y, int z) {
         return ((long) (x & 0x3FFFFFF) << 38) | ((long) (y & 0xFFF) << 26) | (long) (z & 0x3FFFFFF);
@@ -580,6 +608,15 @@ final class VulkanTerrainLayer implements AutoCloseable {
         }
         List<TerrainSlice> list = layerSlices[layer];
         if (list.isEmpty() && (visibleChunks == null || visibleChunks.isEmpty())) {
+            if (programState != null && programState.program() != null) {
+                // A program-bearing layer with no geometry is the one case where "the effect is on" and "the effect is
+                // drawn" come apart silently: the mod's shader is bound, the draw is requested, and there is nothing to
+                // put through it. Said out loud, once per layer.
+                net.minecraftforge.client.render.state.backend.FrameStates.reportSkippedOnce(
+                        "terrain program layer " + layer + " has no geometry",
+                        "a mod bound a shader and drew render layer " + layer + ", and this renderer holds no chunk"
+                                + " geometry for that layer, so the shader draws nothing");
+            }
             return;
         }
         int drawn = 0;
@@ -704,15 +741,40 @@ final class VulkanTerrainLayer implements AutoCloseable {
                     }
                 }
                 matched = found;
-                if (isTranslucent) {
-                    this.cameraX = viewX;
-                    this.cameraY = viewY;
-                    this.cameraZ = viewZ;
-                    translucentSortedList.sort(translucentComparator);
+                if (found == 0 && !list.isEmpty()) {
+                    // The game's list and our geometry disagree about this layer. That happens for a layer whose mesh
+                    // exists but which the classification did not report - a mod's own layer, whose `layersUsed` flag
+                    // and the mesh can come apart, or a chunk whose rebuild landed after the walk. Trusting the empty
+                    // list draws nothing at all, which looks exactly like a renderer that cannot draw the layer; the
+                    // list is an optimisation, our geometry is the fact.
+                    net.minecraftforge.client.render.state.backend.FrameStates.reportSkippedOnce(
+                            "terrain layer " + layer + " list disagrees",
+                            "the game reported no visible chunks for this layer while this renderer holds " + list.size()
+                                    + "; falling back to this renderer's own frustum culling for it");
+                    renderSlices = list;
+                    renderSlicesCount = list.size();
+                    bypassFrustum = false;
+                    if (isTranslucent) {
+                        this.cameraX = viewX;
+                        this.cameraY = viewY;
+                        this.cameraZ = viewZ;
+                        translucentSortedList.clear();
+                        translucentSortedList.addAll(list);
+                        translucentSortedList.sort(translucentComparator);
+                        renderSlices = translucentSortedList;
+                        renderSlicesCount = translucentSortedList.size();
+                    }
+                } else {
+                    if (isTranslucent) {
+                        this.cameraX = viewX;
+                        this.cameraY = viewY;
+                        this.cameraZ = viewZ;
+                        translucentSortedList.sort(translucentComparator);
+                    }
+                    renderSlices = translucentSortedList;
+                    renderSlicesCount = renderSlices.size();
+                    bypassFrustum = true;
                 }
-                renderSlices = translucentSortedList;
-                renderSlicesCount = renderSlices.size();
-                bypassFrustum = true;
             } else if (isTranslucent) {
                 this.cameraX = viewX;
                 this.cameraY = viewY;
@@ -741,8 +803,10 @@ final class VulkanTerrainLayer implements AutoCloseable {
                 // layer's commands are not one. The shader reads each chunk's offset from a push constant, which an
                 // indirect draw cannot vary - that is the whole reason a program-bearing layer leaves the MDI path,
                 // and it is the rare case, so the cost lands where it is earned.
-                int programDrawn = recordProgramSlices(commandBuffer, slot, programState, programs, constants,
-                        renderSlices, renderSlicesCount, !bypassFrustum && !isTranslucent);
+                int programDrawn = recordProgramSlices(commandBuffer, slot, layer, programState, programs,
+                        constants, renderSlices, renderSlicesCount, list.size(),
+                        visibleChunks == null ? -1 : visibleChunks.size(),
+                        !bypassFrustum && !isTranslucent);
                 drawCount += programDrawn;
                 return;
             }

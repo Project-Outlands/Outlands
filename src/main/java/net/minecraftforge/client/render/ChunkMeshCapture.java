@@ -349,6 +349,7 @@ public final class ChunkMeshCapture {
                                        CompiledChunk compiled) {
         try {
             int quadCount = buffer.getVertexCount() / 4;
+            CAPTURED_PER_LAYER.incrementAndGet(layer.ordinal());
             captureCount++;
             captureQuads += quadCount;
             int chunkX = chunk.getPosition().getX();
@@ -398,6 +399,22 @@ public final class ChunkMeshCapture {
             LOGGER.error("Failed to capture a chunk mesh for {} at {}; falling back to the GL path", layer, chunk, t);
             return false;
         }
+    }
+
+    /** How many meshes have ever been captured per render layer ordinal. */
+    private static final java.util.concurrent.atomic.AtomicIntegerArray CAPTURED_PER_LAYER =
+            new java.util.concurrent.atomic.AtomicIntegerArray(16);
+
+    /** The same figure, for a report that has to say whether a layer ever reached this class at all. */
+    public static String capturedPerLayer() {
+        StringBuilder out = new StringBuilder();
+        for (int i = 0; i < CAPTURED_PER_LAYER.length(); i++) {
+            int n = CAPTURED_PER_LAYER.get(i);
+            if (n > 0) {
+                out.append(' ').append(i).append('=').append(n);
+            }
+        }
+        return out.length() == 0 ? " none" : out.toString();
     }
 
     /** Diagnostics: how many captures were taken, and how many failed. */
