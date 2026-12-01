@@ -54,6 +54,7 @@ public final class VulkanBackend implements RenderBackend {
     private VulkanSwapchain swapchain;
     private VulkanTerrainLayer terrainLayer;
     private VulkanPrograms programs;
+    private VulkanRenderApi api;
     private VulkanDescriptors descriptors;
     private VulkanTextures textureCache;
     /** What the game asks of each frame; installed so Framebuffer's calls land here instead of in GL. */
@@ -144,6 +145,11 @@ public final class VulkanBackend implements RenderBackend {
                     descriptors, textureCache);
             programs = new VulkanPrograms(context, swapchain.imageFormat(), swapchain.depthFormat(), textureCache);
             stream.setPrograms(programs);
+            // The API mods will talk to. Installed before any mod's preInit, so a mod that decides what to register at
+            // that moment gets an answer from this session rather than from the stand-in.
+            api = new VulkanRenderApi(ID, context, programs);
+            stream.setApi(api);
+            net.minecraftforge.client.render.api.RenderApis.install(api);
             // Framebuffers the game creates after this point - the shader groups among them - get their attachments
             // from here. Their formats are the swapchain's, because every pipeline in this renderer is built for that
             // one format (see docs/vulkan-backend-plan.md 11.3 D1).
@@ -190,6 +196,11 @@ public final class VulkanBackend implements RenderBackend {
                     net.minecraftforge.client.render.state.backend.FrameStates.forNonGl();
             if (stream != null && frameState != null) {
                 stream.setLightmapTexture(frameState.lightmapTexture());
+            }
+            // Recorded last, so it lands after everything the game drew - over the GUI, in the corner, where a
+            // missing or misplaced quad is unmistakable. Off unless -Doutlands.render.api.selftest=true.
+            if (api != null) {
+                ApiSelfTest.draw(api);
             }
             // Whatever the game drew while building this frame is replayed inside it, then the next frame starts
             // collecting from empty.
@@ -290,6 +301,7 @@ public final class VulkanBackend implements RenderBackend {
             LOGGER.info("Mod GL calls: {} routed to the frame state",
                     net.minecraftforge.client.render.shim.FrameShim.routedCalls());
         }
+        net.minecraftforge.client.render.api.RenderApis.uninstall();
         net.minecraftforge.client.render.shim.ShimGl.setImpl(null);
         net.minecraftforge.client.render.target.FrameRecordings.install(null);
         if (renderTargets != null) {

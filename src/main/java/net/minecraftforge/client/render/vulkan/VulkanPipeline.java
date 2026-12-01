@@ -170,7 +170,8 @@ final class VulkanPipeline implements AutoCloseable {
                          boolean cull, int srcColor, int dstColor, int srcAlpha, int dstAlpha, int colorWriteMask,
                          boolean flippedWinding, boolean stencilTest, int stencilFunc, int stencilReference,
                          int stencilCompareMask, int stencilWriteMask, int stencilFail, int stencilDepthFail,
-                         int stencilPass, int blendEquation, int logicOp, int polygonModeFace, int polygonModeMode) {
+                         int stencilPass, int blendEquation, int logicOp, int polygonModeFace, int polygonModeMode,
+                         boolean cullFront) {
         /** Every colour channel, which is what a pipeline built without a mask writes. */
         static final int ALL_CHANNELS = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT
                 | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
@@ -180,7 +181,7 @@ final class VulkanPipeline implements AutoCloseable {
             return new PipelineState(VK10Topology.TRIANGLE_LIST, true, true, 515, false, true,
                     GL_ONE, GL_ZERO, GL_ONE, GL_ZERO, ALL_CHANNELS, false,
                     false, 519, 0, 0xFFFFFFFF, 0xFFFFFFFF, 7680, 7680, 7680,
-                    GL_FUNC_ADD, GL_COPY, GL_FRONT_AND_BACK, GL_FILL);
+                    GL_FUNC_ADD, GL_COPY, GL_FRONT_AND_BACK, GL_FILL, false);
         }
 
         /**
@@ -205,7 +206,7 @@ final class VulkanPipeline implements AutoCloseable {
                     state.stencilTest(), state.stencilComparison(), state.stencilReference(),
                     state.stencilCompareMask(), state.stencilWriteMask(), state.stencilFail(),
                     state.stencilDepthFail(), state.stencilPass(), state.blendEquation(), state.logicOp(),
-                    state.polygonModeFace(), state.polygonModeMode());
+                    state.polygonModeFace(), state.polygonModeMode(), false);
         }
 
         /** The state for translucent terrain (water, stained glass): blending enabled, depth write disabled. */
@@ -213,7 +214,7 @@ final class VulkanPipeline implements AutoCloseable {
             return new PipelineState(VK10Topology.TRIANGLE_LIST, true, false, 515, true, true,
                     770, 771, 1, 0, ALL_CHANNELS, false,
                     false, 519, 0, 0xFFFFFFFF, 0xFFFFFFFF, 7680, 7680, 7680,
-                    GL_FUNC_ADD, GL_COPY, GL_FRONT_AND_BACK, GL_FILL);
+                    GL_FUNC_ADD, GL_COPY, GL_FRONT_AND_BACK, GL_FILL, false);
         }
     }
 
@@ -464,7 +465,9 @@ final class VulkanPipeline implements AutoCloseable {
                 // Clamped, not passed on, when the device has no fillModeNonSolid: a pipeline that asks for LINE
                 // without the feature fails validation, which is the same shape as the line width and wideLines.
                 .polygonMode(polygonMode(state.polygonModeMode()))
-                .cullMode(state.cull() ? VK_CULL_MODE_BACK_BIT : org.lwjgl.vulkan.VK10.VK_CULL_MODE_NONE)
+                .cullMode(!state.cull() ? org.lwjgl.vulkan.VK10.VK_CULL_MODE_NONE
+                        : state.cullFront() ? org.lwjgl.vulkan.VK10.VK_CULL_MODE_FRONT_BIT
+                        : VK_CULL_MODE_BACK_BIT)
                 // An offscreen target is drawn with an inverted viewport so that its image ends up in GL's bottom-up
                 // order, and inverting y inverts which side of a triangle is counter-clockwise: a quad that was front
                 // facing becomes back facing and gets culled away. The front face is part of the pipeline state for

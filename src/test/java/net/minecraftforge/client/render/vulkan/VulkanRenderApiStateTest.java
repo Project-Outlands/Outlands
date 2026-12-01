@@ -1,0 +1,127 @@
+package net.minecraftforge.client.render.vulkan;
+
+import net.minecraftforge.client.render.api.Blend;
+import net.minecraftforge.client.render.api.Cull;
+import net.minecraftforge.client.render.api.Depth;
+import net.minecraftforge.client.render.api.Topology;
+import org.junit.jupiter.api.Test;
+
+import static net.minecraftforge.client.render.vulkan.VulkanPipeline.VK10Topology;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * What the API's own state values become in the only object that decides how a triangle is rasterised.
+ *
+ * <p><b>Why this is worth pinning rather than reviewing.</b> The mapping is a table of GL numbers, and a wrong entry in
+ * it does not throw: {@code GL_ONE_MINUS_SRC_ALPHA} written as {@code GL_ONE_MINUS_SRC_COLOR} is a valid blend factor
+ * that produces a picture where opaque geometry looks almost right, and a depth compare of {@code LESS} in place of
+ * {@code LESS_OR_EQUAL} is a one-pixel seam nobody would find. These are exactly the values that have to be asserted
+ * once and then left alone.</p>
+ *
+ * <p>The other thing asserted here is the direction the API's vocabulary is <em>not</em> mapped: a disabled test still
+ * needs a comparison, and it is {@code ALWAYS}, not whichever enum value happened to be first.</p>
+ */
+class VulkanRenderApiStateTest {
+
+    // The GL numbers the pipeline builder takes, spelled out here so a test that passes cannot pass by sharing a
+    // mistyped constant with the code under test.
+    private static final int GL_ZERO = 0;
+    private static final int GL_ONE = 1;
+    private static final int GL_SRC_ALPHA = 770;
+    private static final int GL_ONE_MINUS_SRC_ALPHA = 771;
+    private static final int GL_LEQUAL = 515;
+    private static final int GL_ALWAYS = 519;
+    private static final int GL_FUNC_ADD = 32774;
+    private static final int GL_FUNC_REVERSE_SUBTRACT = 32779;
+
+    @Test
+    void topologyMapsToTheSamePrimitive() {
+        assertEquals(VK10Topology.TRIANGLE_LIST, VulkanRenderApi.topology(Topology.TRIANGLES));
+        assertEquals(VK10Topology.TRIANGLE_STRIP, VulkanRenderApi.topology(Topology.TRIANGLE_STRIP));
+        assertEquals(VK10Topology.LINE_LIST, VulkanRenderApi.topology(Topology.LINES));
+        assertEquals(VK10Topology.LINE_STRIP, VulkanRenderApi.topology(Topology.LINE_STRIP));
+        assertEquals(VK10Topology.POINT_LIST, VulkanRenderApi.topology(Topology.POINTS));
+    }
+
+    @Test
+    void anOpaqueDrawLeavesBlendingOffAndKeepsTheFactorsLegal() {
+        VulkanPipeline.PipelineState state = VulkanRenderApi.state(Topology.TRIANGLES, Blend.REPLACE, Depth.READ_WRITE,
+                Cull.BACK, false);
+
+        assertFalse(state.blend(), "REPLACE means the fragment replaces the target");
+        assertEquals(GL_ONE, state.srcColor(), "a disabled attachment state still declares factors; ONE/ZERO is the"
+                + " pair that would change nothing if it were enabled");
+        assertEquals(GL_ZERO, state.dstColor());
+        assertTrue(state.depthTest());
+        assertTrue(state.depthWrite(), "READ_WRITE is the default for opaque geometry");
+        assertEquals(GL_LEQUAL, state.depthFunc());
+    }
+
+    @Test
+    void straightAlphaIsSrcAlphaOverOneMinusSrcAlphaOnBothChannels() {
+        VulkanPipeline.PipelineState state = VulkanRenderApi.state(Topology.TRIANGLES, Blend.ALPHA, Depth.READ,
+                Cull.NONE, false);
+
+        assertTrue(state.blend());
+        assertEquals(GL_SRC_ALPHA, state.srcColor());
+        assertEquals(GL_ONE_MINUS_SRC_ALPHA, state.dstColor());
+        assertEquals(GL_ONE, state.srcAlpha(), "colour and alpha carry the same blend mode, which is what straight"
+                + " alpha means - ONE_MINUS_SRC_ALPHA on alpha would darken it a second time");
+        assertEquals(GL_ONE_MINUS_SRC_ALPHA, state.dstAlpha());
+        assertEquals(GL_FUNC_ADD, state.blendEquation());
+    }
+
+    @Test
+    void premultipliedAddsItselfAndSubtractReversesTheEquation() {
+        VulkanPipeline.PipelineState premultiplied = VulkanRenderApi.state(Topology.TRIANGLES, Blend.PREMULTIPLIED,
+                Depth.READ, Cull.NONE, false);
+        assertEquals(GL_ONE, premultiplied.srcColor(), "premultiplied colour is already multiplied");
+        assertEquals(GL_ONE_MINUS_SRC_ALPHA, premultiplied.dstColor());
+
+        VulkanPipeline.PipelineState additive = VulkanRenderApi.state(Topology.TRIANGLES, Blend.ADDITIVE, Depth.READ,
+                Cull.NONE, false);
+        assertEquals(GL_ONE, additive.srcColor());
+        assertEquals(GL_ONE, additive.dstColor(), "light adds to light");
+
+        VulkanPipeline.PipelineState subtract = VulkanRenderApi.state(Topology.TRIANGLES, Blend.SUBTRACT, Depth.READ,
+                Cull.NONE, false);
+        assertEquals(GL_FUNC_REVERSE_SUBTRACT, subtract.blendEquation(), "dst minus src, which is the reverse of the"
+                + " additive equation and the only one of the two that subtracts");
+    }
+
+    @Test
+    void cullingSaysWhichSideAndWhetherAtAll() {
+        assertFalse(VulkanRenderApi.state(Topology.TRIANGLES, Blend.REPLACE, Depth.READ, Cull.NONE, false).cull());
+
+        VulkanPipeline.PipelineState back = VulkanRenderApi.state(Topology.TRIANGLES, Blend.REPLACE, Depth.READ,
+                Cull.BACK, false);
+        assertTrue(back.cull());
+        assertFalse(back.cullFront());
+
+        VulkanPipeline.PipelineState front = VulkanRenderApi.state(Topology.TRIANGLES, Blend.REPLACE, Depth.READ,
+                Cull.FRONT, false);
+        assertTrue(front.cull());
+        assertTrue(front.cullFront(), "FRONT has to reach the pipeline as a side, not as 'cull something'");
+    }
+
+    @Test
+    void aDisabledDepthTestStillNamesAComparison() {
+        VulkanPipeline.PipelineState state = VulkanRenderApi.state(Topology.TRIANGLES, Blend.ALPHA, Depth.OFF,
+                Cull.NONE, false);
+
+        assertFalse(state.depthTest());
+        assertFalse(state.depthWrite());
+        assertEquals(GL_ALWAYS, state.depthFunc(), "the comparison is ignored while the test is off, and ALWAYS is the"
+                + " value that stays correct if it is ever switched on by the pipeline builder");
+    }
+
+    @Test
+    void theFlipIsPassedThroughBecauseTheTargetDecidesIt() {
+        assertFalse(VulkanRenderApi.state(Topology.TRIANGLES, Blend.REPLACE, Depth.READ, Cull.BACK, false)
+                .flippedWinding());
+        assertTrue(VulkanRenderApi.state(Topology.TRIANGLES, Blend.REPLACE, Depth.READ, Cull.BACK, true)
+                .flippedWinding(), "a target drawn bottom-up winds the other way, and the pipeline is what says so");
+    }
+}

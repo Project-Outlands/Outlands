@@ -178,6 +178,14 @@ final class FrameDump {
                     .append(" dst=(").append(copy.xOffset()).append(',').append(copy.yOffset()).append(')');
             case FrameDraws.ReadPixels read -> out.append("readpixels ").append(read.width()).append('x')
                     .append(read.height()).append(" at (").append(read.x()).append(',').append(read.y()).append(')');
+            case FrameDraws.ApiDraw api -> out.append("api draw ")
+                    .append(net.minecraftforge.client.render.stage.RenderStages.name(api.stage()))
+                    .append(" blend=").append(api.call().blend())
+                    .append(" depth=").append(api.call().depth().test()
+                            ? api.call().depth().compare() : "off")
+                    .append(" cull=").append(api.call().cull())
+                    .append(" instances=").append(api.call().instances())
+                    .append(api.call().scissor() ? " scissor=" + api.call().scissorBox() : "");
             case FrameDraws.TerrainLayer layer -> out.append(net.minecraftforge.client.render.stage.RenderStages.name(layer.stage()))
                     .append(" layer=").append(layer.layer())
                     .append(" chunks=").append(layer.visibleChunks() == null ? 0 : layer.visibleChunks().size());

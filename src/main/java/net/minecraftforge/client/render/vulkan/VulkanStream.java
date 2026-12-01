@@ -5,6 +5,8 @@ import net.minecraftforge.client.render.state.backend.FrameStates;
 import net.minecraftforge.client.render.texture.TextureBackends;
 import net.minecraftforge.client.render.texture.TextureImage;
 import net.minecraftforge.client.render.vertex.DrawState;
+
+import org.jspecify.annotations.Nullable;
 import net.minecraftforge.client.render.vertex.FrameDraws;
 import net.minecraftforge.client.render.vertex.PrimitiveShape;
 import net.minecraftforge.client.render.vertex.VertexConverter;
@@ -137,6 +139,8 @@ final class VulkanStream implements AutoCloseable {
      * {@code VUID-vkCmdDrawIndexed-None-08600}.</p>
      */
     private boolean streamSetsStale;
+    /** The render API, or {@code null} before it is installed. */
+    private @Nullable VulkanRenderApi api;
     /**
      * Descriptor sets resolved for the frame being recorded, by texture handle.
      *
@@ -201,6 +205,11 @@ final class VulkanStream implements AutoCloseable {
      * @param extra additional texture handles to resolve, for paths outside the draw list
      */
     void prepareTextures(VkCommandBuffer commandBuffer, List<FrameDraws.Operation> ops, int slot, int... extra) {
+        if (api != null) {
+            // The API's queued mesh uploads land here: this runs after the swapchain waited for this slot's fence, so
+            // no frame that may still be reading a buffer is written over.
+            api.beginFrame(slot);
+        }
         resolved.clear();
         textures.ensureWhiteUploaded(commandBuffer, slot);
         if (lightmapTexture != 0) {
@@ -273,6 +282,11 @@ final class VulkanStream implements AutoCloseable {
     /** Told who owns the programs the game links, so a draw with one can be recorded with it. */
     void setPrograms(VulkanPrograms programs) {
         this.programs = programs;
+    }
+
+    /** Told the render API, so a draw its mods recorded can be replayed in its place. */
+    void setApi(VulkanRenderApi api) {
+        this.api = api;
     }
 
     void replay(VkCommandBuffer commandBuffer, List<FrameDraws.Operation> ops, int slot, int viewportWidth,
@@ -577,6 +591,28 @@ final class VulkanStream implements AutoCloseable {
                             org.lwjgl.vulkan.VK10.vkCmdClearAttachments(commandBuffer, clearAttachments, clearRects);
                         }
                     }
+                    continue;
+                }
+                if (op instanceof FrameDraws.ApiDraw apiOp) {
+                    if (api == null) {
+                        net.minecraftforge.client.render.state.backend.FrameStates.reportSkippedOnce("api draw",
+                                "a draw recorded through the render API reached the replay with no API installed,"
+                                        + " so it cannot be recorded");
+                        continue;
+                    }
+                    // Both are declared dynamic by every pipeline here, so they have to hold a value before the first
+                    // draw of an instance - and an API draw is often that draw.
+                    applyLineWidth(commandBuffer, appliedLineWidth, null);
+                    applyBlendConstants(commandBuffer, appliedBlendConstants, null);
+                    api.record(commandBuffer, slot, apiOp.call(), current);
+                    // The API bound its own pipeline, descriptor sets, vertex and index buffers, so nothing the
+                    // stream had cached survives it. Same invalidation a terrain layer does, and for the same reason.
+                    boundPipeline = 0L;
+                    boundSet = 0L;
+                    boundIndexBuffer = 0L;
+                    streamSetsStale = true;
+                    appliedViewport[0] = Integer.MIN_VALUE;
+                    appliedScissor[0] = Integer.MIN_VALUE;
                     continue;
                 }
                 long headStartedAt = SPLIT ? System.nanoTime() : 0L;

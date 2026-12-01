@@ -1,0 +1,739 @@
+package net.minecraftforge.client.render.vulkan;
+
+import net.minecraftforge.client.render.api.Blend;
+import net.minecraftforge.client.render.api.CapabilityGroup;
+import net.minecraftforge.client.render.api.Caps;
+import net.minecraftforge.client.render.api.Compute;
+import net.minecraftforge.client.render.api.ComputeDesc;
+import net.minecraftforge.client.render.api.Cull;
+import net.minecraftforge.client.render.api.Depth;
+import net.minecraftforge.client.render.api.DispatchSize;
+import net.minecraftforge.client.render.api.DrawCall;
+import net.minecraftforge.client.render.api.DrawIndirect;
+import net.minecraftforge.client.render.api.IndexType;
+import net.minecraftforge.client.render.api.Mesh;
+import net.minecraftforge.client.render.api.MeshDesc;
+import net.minecraftforge.client.render.api.Pass;
+import net.minecraftforge.client.render.api.PassDesc;
+import net.minecraftforge.client.render.api.Program;
+import net.minecraftforge.client.render.api.ProgramDesc;
+import net.minecraftforge.client.render.api.Rect;
+import net.minecraftforge.client.render.api.RenderApi;
+import net.minecraftforge.client.render.api.Sampler;
+import net.minecraftforge.client.render.api.SamplerDesc;
+import net.minecraftforge.client.render.api.Stage;
+import net.minecraftforge.client.render.api.Storage;
+import net.minecraftforge.client.render.api.StorageDesc;
+import net.minecraftforge.client.render.api.Target;
+import net.minecraftforge.client.render.api.TargetDesc;
+import net.minecraftforge.client.render.api.Texture;
+import net.minecraftforge.client.render.api.TextureDesc;
+import net.minecraftforge.client.render.api.Topology;
+import net.minecraftforge.client.render.api.Uniforms;
+import net.minecraftforge.client.render.api.UnsupportedCapability;
+import net.minecraftforge.client.render.shader.GlShaders;
+import net.minecraftforge.client.render.stage.RenderStages;
+import net.minecraftforge.client.render.vertex.FrameDraws;
+import net.minecraftforge.client.render.vertex.VertexLayout;
+
+import net.minecraft.client.renderer.vertex.DefaultVertexFormats;
+import org.jspecify.annotations.Nullable;
+import org.lwjgl.system.MemoryStack;
+import org.lwjgl.system.MemoryUtil;
+import org.lwjgl.vulkan.VkCommandBuffer;
+import org.lwjgl.vulkan.VkRect2D;
+import org.lwjgl.vulkan.VkViewport;
+
+import java.nio.ByteBuffer;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.EnumSet;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentLinkedQueue;
+
+import static org.lwjgl.vulkan.VK10.VK_BUFFER_USAGE_INDEX_BUFFER_BIT;
+import static org.lwjgl.vulkan.VK10.VK_BUFFER_USAGE_VERTEX_BUFFER_BIT;
+import static org.lwjgl.vulkan.VK10.VK_INDEX_TYPE_UINT16;
+import static org.lwjgl.vulkan.VK10.VK_INDEX_TYPE_UINT32;
+
+/**
+ * The render API, as Vulkan answers it.
+ *
+ * <p><b>What is implemented, and what that is worth.</b> Programs, meshes, uniforms, passes without a target, and draws.
+ * A mod can build a mesh, link a program of its own, and draw it into whatever the frame is rendering into at the
+ * moment it calls - which is the shape of every effect that draws in the world or over the GUI. What is not here yet is
+ * everything that needs an image: textures, targets, samplers. So {@link #caps()} declares <b>no</b> capability group,
+ * not even {@link CapabilityGroup#CORE}: CORE as the document defines it includes targets, and a group is a promise, not
+ * a progress report. A mod that asks whether it can run gets "no" until it actually can, which is the conservative
+ * direction and the one this layer was built to keep.</p>
+ *
+ * <p><b>Why draws are recorded rather than issued.</b> A draw appended to {@link FrameDraws} is replayed in the frame at
+ * the position the mod called it from, between the vanilla operations it was called between. Issuing immediately is not
+ * available at all: the mod's callback runs while the frame is being built, and there is no command buffer recording
+ * then.</p>
+ *
+ * <p><b>Uploads are applied at the start of the next frame.</b> {@code upload} copies into host memory and queues the
+ * bytes; the copy to the buffer happens in {@link #beginFrame}, which the swapchain calls after waiting for that slot's
+ * fence - so no frame that may still be reading a buffer is ever written over, and a mesh that grows retires its old
+ * buffer instead of freeing it under a frame in flight.</p>
+ */
+final class VulkanRenderApi implements RenderApi {
+
+    /** The bytes one vertex takes in the only layout this backend can feed. See {@link #requireLayout}. */
+    private static final int VERTEX_BYTES = TerrainVertexFormat.RAW_STRIDE;
+
+    /** The canonical layout, compared by identity of its attributes rather than by stride alone. */
+    private static final VertexLayout CANONICAL = VertexLayout.of(DefaultVertexFormats.ITEM);
+
+    private final String backendId;
+    private final VulkanContext context;
+    private final VulkanPrograms programs;
+    private final Caps caps;
+
+    private final Map<ProgramKey, ApiProgram> programCache = new ConcurrentHashMap<>();
+    private final List<ApiMesh> meshes = new java.util.concurrent.CopyOnWriteArrayList<>();
+    /** Buffers a mesh stopped using, waiting for the frame slot that last read them to fence. */
+    private final Map<Integer, List<VulkanBuffer>> retired = new HashMap<>();
+
+    /** The slot being recorded, or -1 before the first frame. Guarded by this: written by the render thread only. */
+    private int slot = -1;
+
+    VulkanRenderApi(String backendId, VulkanContext context, VulkanPrograms programs) {
+        this.backendId = backendId;
+        this.context = context;
+        this.programs = programs;
+        // No group is claimed: see the class comment. The limits are real, because a mod may size something by them
+        // even while it decides what to register.
+        this.caps = Caps.of(backendId, Collections.<CapabilityGroup>emptySet(), 1, context.maxTextureSize(), 0);
+    }
+
+    @Override
+    public Caps caps() {
+        return caps;
+    }
+
+    // ---- objects -------------------------------------------------------------------------------------------------
+
+    @Override
+    public Program program(ProgramDesc desc) {
+        requireLayout(desc.layout(), "the program's vertex layout");
+        ProgramKey key = new ProgramKey(desc.source(Stage.VERTEX), desc.source(Stage.FRAGMENT));
+        return programCache.computeIfAbsent(key, ignored -> linkProgram(desc));
+    }
+
+    @Override
+    public Mesh mesh(MeshDesc desc) {
+        requireLayout(desc.layout(), "the mesh's vertex layout");
+        ApiMesh mesh = new ApiMesh(context, desc);
+        meshes.add(mesh);
+        return mesh;
+    }
+
+    @Override
+    public Pass pass(PassDesc desc) {
+        if (desc.target() != null) {
+            throw UnsupportedCapability.notYet(backendId, CapabilityGroup.CORE,
+                    "a pass that names its own target");
+        }
+        return new ApiPass(desc);
+    }
+
+    @Override
+    public Uniforms uniforms() {
+        return new ApiUniforms();
+    }
+
+    /**
+     * The one layout this backend can feed, and the reason it is one.
+     *
+     * <p>Vulkan bakes the vertex input into the pipeline: the attributes' locations, formats and offsets are pipeline
+     * state, and the pipeline builder derives them from the shader's declared inputs against a fixed table. That table
+     * is the shim's 28-byte vertex - position, colour, uv, lightmap - and a layout that disagrees would be drawn with
+     * the wrong strides rather than refused. So it is refused here, by name, until the table becomes a parameter.</p>
+     */
+    private void requireLayout(VertexLayout layout, String what) {
+        if (layout.equals(CANONICAL)) {
+            return;
+        }
+        throw new IllegalArgumentException(what + " is " + layout.stride() + " bytes and "
+                + layout.attributes().size() + " attributes; this backend feeds the canonical "
+                + VERTEX_BYTES + "-byte layout (position, colour, uv, lightmap) and nothing else yet"
+                + " - a second layout needs a second vertex-input table in the pipeline builder");
+    }
+
+    // ---- drawing -------------------------------------------------------------------------------------------------
+
+    @Override
+    public void draw(Pass pass, DrawCall call) {
+        if (!(pass instanceof ApiPass apiPass)) {
+            throw new IllegalArgumentException("this pass was not created by this renderer's API: " + pass);
+        }
+        if (!(call.program() instanceof ApiProgram program)) {
+            throw new IllegalArgumentException("this program was not created by this renderer's API: " + call.program());
+        }
+        if (!(call.mesh() instanceof ApiMesh mesh)) {
+            throw new IllegalArgumentException("this mesh was not created by this renderer's API: " + call.mesh());
+        }
+        if (!program.desc.layout().equals(mesh.desc.layout())) {
+            throw new IllegalArgumentException("the mesh's layout (" + mesh.desc.layout().stride()
+                    + " bytes) is not the program's (" + program.desc.layout().stride() + " bytes): a draw reads the"
+                    + " buffer with the program's strides, so the two have to be the same layout");
+        }
+        if (apiPass.desc.target() != null) {
+            throw UnsupportedCapability.notYet(backendId, CapabilityGroup.CORE, "a pass that names its own target");
+        }
+        if (mesh.vertexCount == 0) {
+            // Nothing has been uploaded yet. Legal and worth no operation: a mesh the mod has built but not filled is
+            // an ordinary state on the frame before its first upload lands.
+            return;
+        }
+        if (!FrameDraws.record(new FrameDraws.ApiDraw(call, RenderStages.current()))) {
+            throw new IllegalStateException("a draw was recorded outside a frame: the backend is not collecting, which"
+                    + " means nothing would ever replay it and the draw would vanish without a trace");
+        }
+    }
+
+    @Override
+    public void drawIndirect(Pass pass, DrawCall call, DrawIndirect commands) {
+        throw UnsupportedCapability.notYet(backendId, CapabilityGroup.INDIRECT_DRAW, "an indirect draw");
+    }
+
+    @Override
+    public void dispatch(Pass pass, Compute compute, DispatchSize groups) {
+        throw UnsupportedCapability.notYet(backendId, CapabilityGroup.COMPUTE, "a dispatch");
+    }
+
+    @Override
+    public void fullscreenPass(Pass pass, DrawCall call) {
+        throw UnsupportedCapability.notYet(backendId, CapabilityGroup.CORE, "a full-screen pass");
+    }
+
+    // ---- not implemented, each refused by the capability it would need -------------------------------------------
+
+    @Override
+    public Texture texture(TextureDesc desc) {
+        throw UnsupportedCapability.notYet(backendId, CapabilityGroup.CORE, "creating a texture");
+    }
+
+    @Override
+    public Sampler sampler(SamplerDesc desc) {
+        throw UnsupportedCapability.notYet(backendId, CapabilityGroup.SEPARATE_SAMPLER, "creating a sampler");
+    }
+
+    @Override
+    public Target target(TargetDesc desc) {
+        throw UnsupportedCapability.notYet(backendId, CapabilityGroup.CORE, "creating a target");
+    }
+
+    @Override
+    public Compute compute(ComputeDesc desc) {
+        throw UnsupportedCapability.notYet(backendId, CapabilityGroup.COMPUTE, "creating a compute program");
+    }
+
+    @Override
+    public Storage storage(StorageDesc desc) {
+        throw UnsupportedCapability.notYet(backendId, CapabilityGroup.STORAGE_BUFFERS, "creating a storage buffer");
+    }
+
+    // ---- the frame -----------------------------------------------------------------------------------------------
+
+    /**
+     * Starts a frame slot: applies the uploads queued since the last one and frees buffers whose slot has fenced.
+     *
+     * <p>Called by the swapchain after it waited for this slot's fence, which is the only moment at which writing a
+     * buffer cannot disturb a frame that is still reading it.</p>
+     */
+    void beginFrame(int slot) {
+        this.slot = slot;
+        for (ApiMesh mesh : meshes) {
+            mesh.applyPending(slot);
+        }
+        List<VulkanBuffer> done = retired.remove(slot);
+        if (done != null) {
+            for (VulkanBuffer buffer : done) {
+                buffer.close();
+            }
+        }
+    }
+
+    /** Hands a buffer to the slot that last read it, to be freed when that slot comes round again. */
+    private void retire(@Nullable VulkanBuffer buffer, int slot) {
+        if (buffer == null) {
+            return;
+        }
+        if (slot < 0) {
+            // Before the first frame nothing is in flight, so there is nothing to wait for.
+            buffer.close();
+            return;
+        }
+        retired.computeIfAbsent(slot, ignored -> new ArrayList<>(4)).add(buffer);
+    }
+
+    /**
+     * Records one API draw into the frame's command buffer.
+     *
+     * <p>Called from the replay, inside the rendering instance the frame has open, with the bindings the stream had
+     * cached already invalidated by its caller.</p>
+     */
+    void record(VkCommandBuffer commandBuffer, int slot, DrawCall call, FrameRenderTarget target) {
+        ApiProgram program = (ApiProgram) call.program();
+        ApiMesh mesh = (ApiMesh) call.mesh();
+        int width = target.width();
+        int height = target.height();
+        // The API's programs carry their own matrix in their own block, so they are in the same case as a recorded
+        // program with its own matrix: into the window the viewport is inverted, into a target it is not.
+        boolean flip = !target.flipsVertically();
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            VkViewport.Buffer viewport = VkViewport.calloc(1, stack);
+            float y = flip ? height : 0.0F;
+            float h = flip ? -height : height;
+            viewport.get(0).x(0.0F).y(y).width(width).height(h).minDepth(0.0F).maxDepth(1.0F);
+            org.lwjgl.vulkan.VK10.vkCmdSetViewport(commandBuffer, 0, viewport);
+
+            VkRect2D.Buffer scissor = VkRect2D.calloc(1, stack);
+            int sx = 0;
+            int sy = 0;
+            int sw = width;
+            int sh = height;
+            if (call.scissor() && call.scissorBox() != null) {
+                Rect box = call.scissorBox();
+                sx = Math.max(0, box.x());
+                // GL counts the scissor's origin from the bottom, Vulkan from the top.
+                sy = Math.max(0, height - box.y() - box.height());
+                sw = Math.min(box.width(), width - sx);
+                sh = Math.min(box.height(), height - sy);
+            }
+            scissor.get(0).offset().x(sx).y(sy);
+            scissor.get(0).extent().width(sw).height(sh);
+            org.lwjgl.vulkan.VK10.vkCmdSetScissor(commandBuffer, 0, scissor);
+
+            program.applyBlock(call.uniforms());
+            VulkanPipeline.PipelineState state = state(mesh.desc().topology(), call.blend(), call.depth(),
+                    call.cull(), target.flipsVertically());
+            // No push block: this program reads its matrix and its constants from its own uniform block, and a program
+            // that reads the game's matrix instead is refused when it is linked (see ApiProgram.link).
+            programs.record(commandBuffer, slot, program.gl, state, null, program.block(),
+                    index -> {
+                        throw new IllegalStateException("program " + program.gl.id() + " declares sampler " + index
+                                + ", and an API program with a sampler is refused when it is linked");
+                    }, false);
+
+            org.lwjgl.vulkan.VK10.vkCmdBindVertexBuffers(commandBuffer, 0,
+                    stack.longs(mesh.vertexHandle()), stack.longs(0L));
+            if (mesh.indexCount > 0) {
+                org.lwjgl.vulkan.VK10.vkCmdBindIndexBuffer(commandBuffer, mesh.indexHandle(), 0L,
+                        mesh.desc.indices() == IndexType.U16 ? VK_INDEX_TYPE_UINT16 : VK_INDEX_TYPE_UINT32);
+                org.lwjgl.vulkan.VK10.vkCmdDrawIndexed(commandBuffer, mesh.indexCount, call.instances(), 0, 0, 0);
+            } else {
+                org.lwjgl.vulkan.VK10.vkCmdDraw(commandBuffer, mesh.vertexCount, call.instances(), 0, 0);
+            }
+        }
+    }
+
+    /**
+     * The pipeline key for one API draw.
+     *
+     * <p>Built here rather than through {@code PipelineState.of(DrawState)} because there is no draw state: the values
+     * are this API's own enums, and the mapping between them and GL's numbers - which is what the pipeline builder
+     * takes - is the whole content of this method.</p>
+     */
+    static VulkanPipeline.PipelineState state(Topology topology, Blend blend, Depth depth, Cull cull, boolean flipped) {
+        int srcColor = VulkanPipeline.GL_ONE;
+        int dstColor = VulkanPipeline.GL_ZERO;
+        int srcAlpha = VulkanPipeline.GL_ONE;
+        int dstAlpha = VulkanPipeline.GL_ZERO;
+        int equation = GL_FUNC_ADD;
+        switch (blend) {
+            case REPLACE -> {
+                // Leave the factors at (ONE, ZERO): blending is disabled, and a disabled attachment state still has to
+                // name something.
+            }
+            case ALPHA -> {
+                srcColor = GL_SRC_ALPHA;
+                dstColor = GL_ONE_MINUS_SRC_ALPHA;
+                srcAlpha = VulkanPipeline.GL_ONE;
+                dstAlpha = GL_ONE_MINUS_SRC_ALPHA;
+            }
+            case PREMULTIPLIED -> {
+                srcColor = VulkanPipeline.GL_ONE;
+                dstColor = GL_ONE_MINUS_SRC_ALPHA;
+                srcAlpha = VulkanPipeline.GL_ONE;
+                dstAlpha = GL_ONE_MINUS_SRC_ALPHA;
+            }
+            case ADDITIVE -> {
+                srcColor = VulkanPipeline.GL_ONE;
+                dstColor = VulkanPipeline.GL_ONE;
+                srcAlpha = VulkanPipeline.GL_ONE;
+                dstAlpha = VulkanPipeline.GL_ONE;
+            }
+            case SUBTRACT -> {
+                srcColor = VulkanPipeline.GL_ONE;
+                dstColor = VulkanPipeline.GL_ONE;
+                srcAlpha = VulkanPipeline.GL_ONE;
+                dstAlpha = VulkanPipeline.GL_ONE;
+                equation = GL_FUNC_REVERSE_SUBTRACT;
+            }
+        }
+        return new VulkanPipeline.PipelineState(topology(topology), depth.test(), depth.write(),
+                depth.compare() == null ? GL_ALWAYS : compare(depth.compare()), blend != Blend.REPLACE,
+                cull != Cull.NONE, srcColor, dstColor, srcAlpha, dstAlpha, VulkanPipeline.PipelineState.ALL_CHANNELS,
+                flipped,
+                // No stencil: the API has no stencil state, and a disabled test ignores every value here.
+                false, GL_ALWAYS, 0, 0xFFFFFFFF, 0xFFFFFFFF, GL_KEEP, GL_KEEP, GL_KEEP,
+                equation, GL_COPY, GL_FRONT_AND_BACK, GL_FILL,
+                cull == Cull.FRONT);
+    }
+
+    static VulkanPipeline.VK10Topology topology(Topology topology) {
+        return switch (topology) {
+            case TRIANGLES -> VulkanPipeline.VK10Topology.TRIANGLE_LIST;
+            case TRIANGLE_STRIP -> VulkanPipeline.VK10Topology.TRIANGLE_STRIP;
+            case LINES -> VulkanPipeline.VK10Topology.LINE_LIST;
+            case LINE_STRIP -> VulkanPipeline.VK10Topology.LINE_STRIP;
+            case POINTS -> VulkanPipeline.VK10Topology.POINT_LIST;
+        };
+    }
+
+    private static int compare(Depth.Compare compare) {
+        return switch (compare) {
+            case NEVER -> GL_NEVER;
+            case LESS -> GL_LESS;
+            case LESS_OR_EQUAL -> GL_LEQUAL;
+            case EQUAL -> GL_EQUAL;
+            case GREATER_OR_EQUAL -> GL_GEQUAL;
+            case GREATER -> GL_GREATER;
+            case ALWAYS -> GL_ALWAYS;
+        };
+    }
+
+    // The GL numbers the pipeline builder takes, named so the table above reads as state rather than as magic.
+    private static final int GL_NEVER = 512;
+    private static final int GL_LESS = 513;
+    private static final int GL_EQUAL = 514;
+    private static final int GL_LEQUAL = 515;
+    private static final int GL_GREATER = 516;
+    private static final int GL_GEQUAL = 518;
+    private static final int GL_ALWAYS = 519;
+    private static final int GL_SRC_ALPHA = 770;
+    private static final int GL_ONE_MINUS_SRC_ALPHA = 771;
+    private static final int GL_KEEP = 7680;
+    private static final int GL_COPY = 5379;
+    private static final int GL_FUNC_ADD = 32774;
+    private static final int GL_FUNC_REVERSE_SUBTRACT = 32779;
+    private static final int GL_FRONT_AND_BACK = 1032;
+    private static final int GL_FILL = 6914;
+
+    /** The cache key: the two stages' sources. Two programs with the same sources are the same program. */
+    private record ProgramKey(String vertex, String fragment) {}
+
+    // ---- the objects a mod holds ---------------------------------------------------------------------------------
+
+    /** A linked program: the GL-side object the shader machinery produced, plus the block a draw writes into. */
+    private final class ApiProgram implements Program {
+
+        private final ProgramDesc desc;
+        private final GlShaders.Program gl;
+        /** The program's uniform block, one instance: values persist on the program, as GL's uniforms do. */
+        private final byte[] block;
+
+        private final ByteBuffer view;
+
+        private ApiProgram(ProgramDesc desc, GlShaders.Program gl) {
+            this.desc = desc;
+            this.gl = gl;
+            this.block = new byte[Math.max(1, gl.blockSize())];
+            this.view = ByteBuffer.wrap(block).order(java.nio.ByteOrder.nativeOrder());
+        }
+
+        private byte[] block() {
+            return block;
+        }
+
+        /**
+         * Writes one draw's staged values into this program's block.
+         *
+         * <p>The block belongs to the program, not to the draw, which is GL's own rule: a uniform keeps the value it
+         * was last given, so a mod that sets a projection once and a tint per draw behaves the way 1.12 mod authors
+         * already expect. Each draw copies the block into the frame's arena before it is recorded, so two draws never
+         * share one copy.</p>
+         */
+        private void applyBlock(@Nullable Uniforms uniforms) {
+            if (uniforms == null) {
+                return;
+            }
+            if (!(uniforms instanceof ApiUniforms api)) {
+                return;
+            }
+            for (Write write : api.writes) {
+                GlShaders.Uniform member = gl.uniform(write.name());
+                if (member == null || member.sampler()) {
+                    // A name the shader does not have. Legitimate: an unused uniform is removed by the compiler, and
+                    // the mod's intent - "set this if you use it" - is served by ignoring it.
+                    net.minecraftforge.client.render.state.backend.FrameStates.reportSkippedOnce(
+                            "api uniform " + gl.id() + " " + write.name(),
+                            "a draw set uniform '" + write.name() + "' on program " + gl.id()
+                                    + ", which has no such member (a compiler removes the ones nothing reads)");
+                    continue;
+                }
+                if (write.floats() != null) {
+                    float[] values = write.floats();
+                    if (values.length * Float.BYTES > member.size()) {
+                        throw new IllegalArgumentException("uniform '" + write.name() + "' is " + member.size()
+                                + " bytes in program " + gl.id() + ", and " + values.length + " floats do not fit");
+                    }
+                    for (int i = 0; i < values.length; i++) {
+                        view.putFloat(member.offset() + i * Float.BYTES, values[i]);
+                    }
+                } else {
+                    int[] values = write.integers();
+                    if (values.length * Integer.BYTES > member.size()) {
+                        throw new IllegalArgumentException("uniform '" + write.name() + "' is " + member.size()
+                                + " bytes in program " + gl.id() + ", and an int does not fit");
+                    }
+                    view.putInt(member.offset(), values[0]);
+                }
+            }
+        }
+
+        @Override
+        public ProgramDesc desc() {
+            return desc;
+        }
+
+        @Override
+        public void close() {
+            // A program is cached for the session and shared by every draw that asked for it: there is no owner to
+            // close it, and closing one out from under another is the failure this avoids.
+        }
+    }
+
+    /**
+     * Links a program from the API's description.
+     *
+     * <p>Through the same GL facade every mod shader goes through, on purpose: the source rewriting that turns GLSL
+     * 1.20 into something a Vulkan device accepts, the uniform block the preprocessor synthesises for loose uniforms,
+     * and the reflection the descriptor layouts are built from are all that code, and a second compilation path would
+     * be a second set of rules for what a shader is allowed to say.</p>
+     */
+    private ApiProgram linkProgram(ProgramDesc desc) {
+        int vertex = compile(desc, Stage.VERTEX, GlShaders.VERTEX_SHADER);
+        int fragment;
+        try {
+            fragment = compile(desc, Stage.FRAGMENT, GlShaders.FRAGMENT_SHADER);
+        } catch (RuntimeException e) {
+            GlShaders.deleteShader(vertex);
+            throw e;
+        }
+        int id = GlShaders.createProgram();
+        GlShaders.attachShader(id, vertex);
+        GlShaders.attachShader(id, fragment);
+        GlShaders.linkProgram(id);
+        GlShaders.Program linked = GlShaders.program(id);
+        if (linked == null) {
+            throw new IllegalStateException("the API program did not link:\n" + GlShaders.programLog(id));
+        }
+        if (linked.usesFixedFunctionMatrix()) {
+            // The shim pushes the game's matrix as a push constant before every program draw; an API draw pushes
+            // nothing, because an API program carries its own matrix in its own block. A program that reads the
+            // game's matrix would therefore be drawn with whatever the last shim draw left in the push block.
+            throw UnsupportedCapability.notYet(backendId, CapabilityGroup.CORE,
+                    "a program that reads the game's model-view matrix (send your own through Uniforms.mat4)");
+        }
+        if (!linked.samplerUniforms().isEmpty()) {
+            throw UnsupportedCapability.notYet(backendId, CapabilityGroup.SEPARATE_SAMPLER,
+                    "a program that samples a texture (textures are not implemented yet)");
+        }
+        return new ApiProgram(desc, linked);
+    }
+
+    private int compile(ProgramDesc desc, Stage stage, int glType) {
+        int shader = GlShaders.createShader(glType);
+        GlShaders.shaderSource(shader, desc.source(stage));
+        GlShaders.compileShader(shader);
+        if (GlShaders.shaderStatus(shader, GlShaders.COMPILE_STATUS) == 0) {
+            String log = GlShaders.shaderLog(shader);
+            GlShaders.deleteShader(shader);
+            throw new IllegalStateException("the API program's " + stage + " stage did not compile:\n" + log);
+        }
+        return shader;
+    }
+
+    /** One queued upload, copied out of the caller's buffer so the caller may reuse it immediately. */
+    private record Upload(byte[] vertices, byte[] indices) {}
+
+    /** A mesh: two host-visible buffers, and whatever uploads are waiting for the next frame. */
+    private final class ApiMesh implements Mesh {
+
+        private final MeshDesc desc;
+        private final ConcurrentLinkedQueue<Upload> pending = new ConcurrentLinkedQueue<>();
+        @Nullable private VulkanBuffer vertices;
+        @Nullable private VulkanBuffer indices;
+        private int vertexCount;
+        private int indexCount;
+
+        private ApiMesh(VulkanContext context, MeshDesc desc) {
+            this.desc = desc;
+        }
+
+        @Override
+        public MeshDesc desc() {
+            return desc;
+        }
+
+        @Override
+        public void upload(ByteBuffer vertices, @Nullable ByteBuffer indices) {
+            byte[] vertexBytes = new byte[vertices.remaining()];
+            vertices.duplicate().get(vertexBytes);
+            byte[] indexBytes = null;
+            if (desc.indices() != IndexType.NONE) {
+                if (indices == null) {
+                    throw new IllegalArgumentException("this mesh's descriptor says its indices are " + desc.indices()
+                            + ", so an upload has to bring them");
+                }
+                indexBytes = new byte[indices.remaining()];
+                indices.duplicate().get(indexBytes);
+            }
+            pending.add(new Upload(vertexBytes, indexBytes));
+        }
+
+        /** Applies the queued uploads, into this slot's safe hands. */
+        private void applyPending(int slot) {
+            Upload upload;
+            while ((upload = pending.poll()) != null) {
+                vertexCount = upload.vertices().length / desc.layout().stride();
+                indexCount = upload.indices() == null ? 0 : upload.indices().length / desc.indexSize();
+                vertices = write(vertices, upload.vertices(), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, slot);
+                if (upload.indices() != null) {
+                    indices = write(indices, upload.indices(), VK_BUFFER_USAGE_INDEX_BUFFER_BIT, slot);
+                }
+            }
+        }
+
+        /**
+         * Copies bytes into a buffer, growing by replacement rather than by reallocation.
+         *
+         * <p>{@code VulkanBuffer.ensureCapacity} frees the old buffer immediately, which is exactly what must not
+         * happen to a buffer a frame in flight may be reading. So growth allocates a new one and retires the old into
+         * the slot that last read it.</p>
+         */
+        private VulkanBuffer write(@Nullable VulkanBuffer buffer, byte[] bytes, int usage, int slot) {
+            if (buffer == null || buffer.size() < bytes.length) {
+                VulkanBuffer created = VulkanBuffer.create(context.device(), context, bytes, usage);
+                retire(buffer, slot);
+                return created;
+            }
+            ByteBuffer mapped = MemoryUtil.memByteBuffer(buffer.mappedAddress(), (int) buffer.size());
+            mapped.position(0);
+            mapped.put(bytes);
+            return buffer;
+        }
+
+        private long vertexHandle() {
+            if (vertices == null) {
+                throw new IllegalStateException("a mesh that has never been uploaded is being drawn");
+            }
+            return vertices.handle();
+        }
+
+        private long indexHandle() {
+            if (indices == null) {
+                throw new IllegalStateException("a mesh with indices is being drawn before its indices arrived");
+            }
+            return indices.handle();
+        }
+
+        @Override
+        public void close() {
+            VulkanBuffer vertexBuffer = vertices;
+            VulkanBuffer indexBuffer = indices;
+            vertices = null;
+            indices = null;
+            meshes.remove(this);
+            retire(vertexBuffer, slot);
+            retire(indexBuffer, slot);
+        }
+    }
+
+    /** A pass that draws where it is called. The only kind this backend can express so far. */
+    private record ApiPass(PassDesc desc) implements Pass {}
+
+    /**
+     * One draw's values, written by name.
+     *
+     * <p>Writes are staged here and resolved against the program's reflection when the draw happens, because a mod
+     * builds its uniforms before it names the program they belong to. Resolution is by the name the compiler kept:
+     * a name the program does not have is reported once and ignored, since a shader whose uniform was optimised away
+     * legitimately has no such member and failing the frame over it would be worse than the frame that draws
+     * unchanged.</p>
+     */
+    private final class ApiUniforms implements Uniforms {
+
+        private final List<Write> writes = new ArrayList<>(8);
+
+        @Override
+        public Uniforms texture(String name, Texture texture, @Nullable Sampler sampler) {
+            throw UnsupportedCapability.notYet(backendId, CapabilityGroup.SEPARATE_SAMPLER,
+                    "binding a texture to a sampler");
+        }
+
+        @Override
+        public Uniforms mat4(String name, float[] value) {
+            if (value == null || value.length != 16) {
+                throw new IllegalArgumentException("mat4 '" + name + "' needs 16 floats, got "
+                        + (value == null ? "null" : value.length));
+            }
+            writes.add(new Write(name, value.clone()));
+            return this;
+        }
+
+        @Override
+        public Uniforms vec4(String name, float x, float y, float z, float w) {
+            writes.add(new Write(name, new float[] {x, y, z, w}));
+            return this;
+        }
+
+        @Override
+        public Uniforms vec3(String name, float x, float y, float z) {
+            writes.add(new Write(name, new float[] {x, y, z}));
+            return this;
+        }
+
+        @Override
+        public Uniforms vec2(String name, float x, float y) {
+            writes.add(new Write(name, new float[] {x, y}));
+            return this;
+        }
+
+        @Override
+        public Uniforms f32(String name, float value) {
+            writes.add(new Write(name, new float[] {value}));
+            return this;
+        }
+
+        @Override
+        public Uniforms i32(String name, int value) {
+            writes.add(new Write(name, new int[] {value}));
+            return this;
+        }
+
+        @Override
+        public Uniforms clear() {
+            writes.clear();
+            return this;
+        }
+    }
+
+    /** One staged write: the name, and the values as floats or as one int. */
+    private record Write(String name, float[] floats, int[] integers) {
+        Write(String name, float[] floats) {
+            this(name, floats, null);
+        }
+
+        Write(String name, int[] integers) {
+            this(name, null, integers);
+        }
+    }
+}

@@ -39,7 +39,7 @@ public final class FrameDraws {
 
     /** One thing the frame asked a backend to do, in the order it asked. */
     public sealed interface Operation permits Draw, FramebufferCopy, ReadPixels, TerrainLayer, Clear, TargetBind,
-            Blit {
+            Blit, ApiDraw {
 
         /**
          * Which class of thing this operation draws, as {@link RenderStages} names them.
@@ -188,6 +188,22 @@ public final class FrameDraws {
     /**
      * A framebuffer-to-texture copy, at its place in the sequence.
      */
+    /**
+     * One draw issued through {@link net.minecraftforge.client.render.api.RenderApi}.
+     *
+     * <p><b>Why it shares the operation list rather than getting a list of its own.</b> The frame is a sequence, and
+     * the only thing that makes an API draw land in the right place is being in that sequence where the mod called it.
+     * A parallel list would need a merge rule, and every merge rule is a guess about what the mod meant.</p>
+     *
+     * <p>Carries no vertices: a mesh is a buffer the API owns and uploads once, which is the difference between this
+     * and {@link Draw} - that one carries the game's per-draw vertices because GL had no choice. Carries no target
+     * either: an API draw into a target is recorded as a {@link TargetBind} before it, in the same list.</p>
+     *
+     * @param stage the frame stage the call site was in, recorded here because it exists only while the frame is
+     *              being built - see {@link Operation#stage()}
+     */
+    public record ApiDraw(net.minecraftforge.client.render.api.DrawCall call, int stage) implements Operation {}
+
     /**
      * One framebuffer copy: a rectangle of what the frame has drawn so far, into a texture.
      *
@@ -403,6 +419,24 @@ public final class FrameDraws {
             collectBytes += (long) vertexCount * layout.stride();
             collectDraws++;
         }
+    }
+
+    /**
+     * Adds an operation that is not a GL draw, at this point in the frame.
+     *
+     * <p>For a caller whose operation already carries everything the replay needs - a draw the render API recorded -
+     * and for which nothing can be folded: two API draws are two calls, whatever their state.</p>
+     *
+     * @return {@code false} when nothing is collecting, which means the operation would never be replayed
+     */
+    public static boolean record(Operation operation) {
+        if (!collecting) {
+            return false;
+        }
+        synchronized (LOCK) {
+            ACTIVE_DRAWS.add(operation);
+        }
+        return true;
     }
 
     private static long collectNanos;
