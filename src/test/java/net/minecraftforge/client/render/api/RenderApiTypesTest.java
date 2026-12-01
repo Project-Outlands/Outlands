@@ -78,7 +78,10 @@ class RenderApiTypesTest {
         assertEquals(1, pass.ops().size(), "the ops list is the pass's, not the caller's");
         assertThrows(IllegalArgumentException.class, () -> new PassDesc(target, List.of(), null),
                 "a pass that says nothing about its contents would inherit whatever the last pass left");
-        assertThrows(IllegalArgumentException.class, () -> new PassDesc(null, pass.ops(), null));
+        assertThrows(IllegalArgumentException.class, () -> new PassDesc(null, pass.ops(), null),
+                "a pass that does not own the attachments cannot clear them");
+        assertTrue(PassDesc.current().ops().isEmpty());
+        assertNull(PassDesc.current().target(), "no target is the ordinary case: draw where I am called");
         assertNull(pass.anchor(), "no anchor means 'where I was called from', which is the normal case");
         assertEquals("after:terrain.layer", pass.at("after:terrain.layer").anchor());
     }

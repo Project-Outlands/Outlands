@@ -909,6 +909,16 @@ final class VulkanStream implements AutoCloseable {
                                       DrawState state) {
         java.nio.FloatBuffer push = constants.asFloatBuffer();
         packConstants(constants, 0, push, state);
+        pushConstantsBytes(commandBuffer, layout, constants);
+    }
+
+    /**
+     * Pushes a block that is already packed.
+     *
+     * <p>Split from {@link #pushConstants} for the caller that has no draw state to pack from: the API packs its own
+     * uniform block, and the push it needs is byte-for-byte the same call.</p>
+     */
+    static void pushConstantsBytes(VkCommandBuffer commandBuffer, long layout, ByteBuffer constants) {
         constants.position(0);
         constants.limit(VulkanPipeline.PUSH_CONSTANT_BYTES);
         callsPush++;

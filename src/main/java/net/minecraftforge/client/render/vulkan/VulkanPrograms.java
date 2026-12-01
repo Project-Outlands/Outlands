@@ -3,6 +3,7 @@ package net.minecraftforge.client.render.vulkan;
 import net.minecraftforge.client.render.shader.GlShaders;
 import net.minecraftforge.client.render.vertex.DrawState;
 
+import org.jspecify.annotations.Nullable;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.system.MemoryUtil;
 import org.lwjgl.vulkan.VkCommandBuffer;
@@ -148,12 +149,52 @@ final class VulkanPrograms implements AutoCloseable {
         if (source == null) {
             throw new IllegalStateException("a draw without a program reached the program path");
         }
+        // The draw state is unpacked here and nowhere else: everything below this line is values, which is what lets a
+        // caller that has no GL state - the render API - reach the same descriptor and pipeline code.
+        int[] samplerTextures = state.programSamplers();
+        return record(commandBuffer, slot, source,
+                VulkanPipeline.PipelineState.of(topology, state, flippedWinding), constants,
+                state.programBlock(),
+                index -> textures.binding(samplerTextures[index], commandBuffer, slot),
+                terrainLayout);
+    }
+
+    /**
+     * Where a program's samplers come from, in the order {@link VulkanProgram#samplers()} lists them.
+     *
+     * <p>An interface rather than a resolved array so that resolving happens in the same place it always did - inside
+     * {@link #record}, between the pipeline bind and the descriptor write. Resolving earlier would be harmless in
+     * Vulkan's terms and is still not a change worth making blind: {@code binding} records image layout transitions
+     * into the frame's command buffer, and moving them changes the command order this renderer was measured with.</p>
+     */
+    interface Samplers {
+        /** The image binding for the program's sampler at {@code index}. */
+        VulkanTextures.ImageBinding binding(int index);
+    }
+
+    /**
+     * Records one draw with a program, from values: no draw state, no GL, nothing this class has to interpret.
+     *
+     * <p><b>Why this is the interesting signature.</b> The two callers that need it agree on nothing above this line -
+     * one is replaying a recorded GL draw and has a state snapshot, the other is the render API and has bytes and a
+     * mesh - but everything below it is the same work: choose the pipeline for this state, push the constants, place
+     * the block in the arena, write the descriptor set, bind it. Duplicating that for the second caller would be two
+     * implementations of std140 block placement and sampler binding, and they would disagree within a month.</p>
+     *
+     * @param constants the push block, already packed, or {@code null} to push nothing
+     * @param block     the program's uniform block bytes; the arena reserves the program's own size
+     * @param samplers  where the program's samplers bind, resolved lazily so the order stays the one above
+     */
+    VulkanPipeline record(VkCommandBuffer commandBuffer, int slot, GlShaders.Program source,
+                          VulkanPipeline.PipelineState state, @Nullable ByteBuffer constants,
+                          byte[] block, Samplers samplers, boolean terrainLayout) {
         VulkanProgram program = program(source);
-        VulkanPipeline pipeline = program.pipeline(VulkanPipeline.PipelineState.of(topology, state, flippedWinding),
-                colorFormat, depthFormat, terrainLayout);
+        VulkanPipeline pipeline = program.pipeline(state, colorFormat, depthFormat, terrainLayout);
         vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline.handle());
         // After the bind, so the layout the constants are pushed with is this pipeline's own.
-        VulkanStream.pushConstants(commandBuffer, pipeline.layout(), constants, state);
+        if (constants != null) {
+            VulkanStream.pushConstantsBytes(commandBuffer, pipeline.layout(), constants);
+        }
 
         long[] setLayouts = program.setLayouts();
         if (setLayouts.length == 0) {
@@ -162,7 +203,7 @@ final class VulkanPrograms implements AutoCloseable {
 
         int dynamicOffset = 0;
         if (program.blockSize() > 0) {
-            dynamicOffset = reserve(slot, state.programBlock(), program.blockSize(), program.programId());
+            dynamicOffset = reserve(slot, block, program.blockSize(), program.programId());
         }
 
         try (MemoryStack stack = MemoryStack.stackPush()) {
@@ -178,19 +219,18 @@ final class VulkanPrograms implements AutoCloseable {
             if (bufferInfo != null) {
                 bufferInfo.get(0).buffer(arenas[slot].handle()).offset(0L).range(program.blockSize());
             }
-            List<GlShaders.Uniform> samplers = program.samplers();
-            VkDescriptorImageInfo.Buffer imageInfos = samplers.isEmpty()
-                    ? null : VkDescriptorImageInfo.calloc(samplers.size(), stack);
-            for (int i = 0; i < samplers.size(); i++) {
-                VulkanTextures.ImageBinding binding =
-                        textures.binding(state.programSamplers()[i], commandBuffer, slot);
+            List<GlShaders.Uniform> samplerUniforms = program.samplers();
+            VkDescriptorImageInfo.Buffer imageInfos = samplerUniforms.isEmpty()
+                    ? null : VkDescriptorImageInfo.calloc(samplerUniforms.size(), stack);
+            for (int i = 0; i < samplerUniforms.size(); i++) {
+                VulkanTextures.ImageBinding binding = samplers.binding(i);
                 imageInfos.get(i)
                         .sampler(binding.sampler())
                         .imageView(binding.view())
                         .imageLayout(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
             }
 
-            int writes = (program.blockSize() > 0 ? 1 : 0) + samplers.size();
+            int writes = (program.blockSize() > 0 ? 1 : 0) + samplerUniforms.size();
             VkWriteDescriptorSet.Buffer write = VkWriteDescriptorSet.calloc(writes, stack);
             int at = 0;
             if (program.blockSize() > 0) {
@@ -202,8 +242,8 @@ final class VulkanPrograms implements AutoCloseable {
                         .descriptorType(VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC)
                         .pBufferInfo(bufferInfo);
             }
-            for (int i = 0; i < samplers.size(); i++) {
-                GlShaders.Uniform sampler = samplers.get(i);
+            for (int i = 0; i < samplerUniforms.size(); i++) {
+                GlShaders.Uniform sampler = samplerUniforms.get(i);
                 write.get(at++)
                         .sType$Default()
                         .dstSet(sets.get(sampler.descriptorSet()))
