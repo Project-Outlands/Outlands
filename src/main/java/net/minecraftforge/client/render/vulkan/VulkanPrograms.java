@@ -156,7 +156,7 @@ final class VulkanPrograms implements AutoCloseable {
                 VulkanPipeline.PipelineState.of(topology, state, flippedWinding), constants,
                 state.programBlock(),
                 index -> textures.binding(samplerTextures[index], commandBuffer, slot),
-                terrainLayout);
+                terrainLayout, this.colorFormat);
     }
 
     /**
@@ -187,7 +187,7 @@ final class VulkanPrograms implements AutoCloseable {
      */
     VulkanPipeline record(VkCommandBuffer commandBuffer, int slot, GlShaders.Program source,
                           VulkanPipeline.PipelineState state, @Nullable ByteBuffer constants,
-                          byte[] block, Samplers samplers, boolean terrainLayout) {
+                          byte[] block, Samplers samplers, boolean terrainLayout, int colorFormat) {
         VulkanProgram program = program(source);
         VulkanPipeline pipeline = program.pipeline(state, colorFormat, depthFormat, terrainLayout);
         vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline.handle());

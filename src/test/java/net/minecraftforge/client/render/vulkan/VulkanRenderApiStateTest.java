@@ -48,7 +48,7 @@ class VulkanRenderApiStateTest {
     @Test
     void anOpaqueDrawLeavesBlendingOffAndKeepsTheFactorsLegal() {
         VulkanPipeline.PipelineState state = VulkanRenderApi.state(Topology.TRIANGLES, Blend.REPLACE, Depth.READ_WRITE,
-                Cull.BACK, false);
+                Cull.BACK, false, 1);
 
         assertFalse(state.blend(), "REPLACE means the fragment replaces the target");
         assertEquals(GL_ONE, state.srcColor(), "a disabled attachment state still declares factors; ONE/ZERO is the"
@@ -62,7 +62,7 @@ class VulkanRenderApiStateTest {
     @Test
     void straightAlphaIsSrcAlphaOverOneMinusSrcAlphaOnBothChannels() {
         VulkanPipeline.PipelineState state = VulkanRenderApi.state(Topology.TRIANGLES, Blend.ALPHA, Depth.READ,
-                Cull.NONE, false);
+                Cull.NONE, false, 1);
 
         assertTrue(state.blend());
         assertEquals(GL_SRC_ALPHA, state.srcColor());
@@ -76,32 +76,32 @@ class VulkanRenderApiStateTest {
     @Test
     void premultipliedAddsItselfAndSubtractReversesTheEquation() {
         VulkanPipeline.PipelineState premultiplied = VulkanRenderApi.state(Topology.TRIANGLES, Blend.PREMULTIPLIED,
-                Depth.READ, Cull.NONE, false);
+                Depth.READ, Cull.NONE, false, 1);
         assertEquals(GL_ONE, premultiplied.srcColor(), "premultiplied colour is already multiplied");
         assertEquals(GL_ONE_MINUS_SRC_ALPHA, premultiplied.dstColor());
 
         VulkanPipeline.PipelineState additive = VulkanRenderApi.state(Topology.TRIANGLES, Blend.ADDITIVE, Depth.READ,
-                Cull.NONE, false);
+                Cull.NONE, false, 1);
         assertEquals(GL_ONE, additive.srcColor());
         assertEquals(GL_ONE, additive.dstColor(), "light adds to light");
 
         VulkanPipeline.PipelineState subtract = VulkanRenderApi.state(Topology.TRIANGLES, Blend.SUBTRACT, Depth.READ,
-                Cull.NONE, false);
+                Cull.NONE, false, 1);
         assertEquals(GL_FUNC_REVERSE_SUBTRACT, subtract.blendEquation(), "dst minus src, which is the reverse of the"
                 + " additive equation and the only one of the two that subtracts");
     }
 
     @Test
     void cullingSaysWhichSideAndWhetherAtAll() {
-        assertFalse(VulkanRenderApi.state(Topology.TRIANGLES, Blend.REPLACE, Depth.READ, Cull.NONE, false).cull());
+        assertFalse(VulkanRenderApi.state(Topology.TRIANGLES, Blend.REPLACE, Depth.READ, Cull.NONE, false, 1).cull());
 
         VulkanPipeline.PipelineState back = VulkanRenderApi.state(Topology.TRIANGLES, Blend.REPLACE, Depth.READ,
-                Cull.BACK, false);
+                Cull.BACK, false, 1);
         assertTrue(back.cull());
         assertFalse(back.cullFront());
 
         VulkanPipeline.PipelineState front = VulkanRenderApi.state(Topology.TRIANGLES, Blend.REPLACE, Depth.READ,
-                Cull.FRONT, false);
+                Cull.FRONT, false, 1);
         assertTrue(front.cull());
         assertTrue(front.cullFront(), "FRONT has to reach the pipeline as a side, not as 'cull something'");
     }
@@ -109,7 +109,7 @@ class VulkanRenderApiStateTest {
     @Test
     void aDisabledDepthTestStillNamesAComparison() {
         VulkanPipeline.PipelineState state = VulkanRenderApi.state(Topology.TRIANGLES, Blend.ALPHA, Depth.OFF,
-                Cull.NONE, false);
+                Cull.NONE, false, 1);
 
         assertFalse(state.depthTest());
         assertFalse(state.depthWrite());
@@ -119,9 +119,9 @@ class VulkanRenderApiStateTest {
 
     @Test
     void theFlipIsPassedThroughBecauseTheTargetDecidesIt() {
-        assertFalse(VulkanRenderApi.state(Topology.TRIANGLES, Blend.REPLACE, Depth.READ, Cull.BACK, false)
+        assertFalse(VulkanRenderApi.state(Topology.TRIANGLES, Blend.REPLACE, Depth.READ, Cull.BACK, false, 1)
                 .flippedWinding());
-        assertTrue(VulkanRenderApi.state(Topology.TRIANGLES, Blend.REPLACE, Depth.READ, Cull.BACK, true)
+        assertTrue(VulkanRenderApi.state(Topology.TRIANGLES, Blend.REPLACE, Depth.READ, Cull.BACK, true, 1)
                 .flippedWinding(), "a target drawn bottom-up winds the other way, and the pipeline is what says so");
     }
 }

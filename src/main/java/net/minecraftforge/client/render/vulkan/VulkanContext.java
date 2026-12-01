@@ -194,6 +194,20 @@ final class VulkanContext {
     }
 
     /**
+     * How many colour attachments one rendering instance may have.
+     *
+     * <p>Asked rather than assumed: the number is a device limit, and a target with more attachments than the device
+     * allows is a validation error at {@code vkCmdBeginRendering} rather than at creation, which is the wrong end.</p>
+     */
+    int maxColorAttachments() {
+        try (org.lwjgl.system.MemoryStack stack = org.lwjgl.system.MemoryStack.stackPush()) {
+            VkPhysicalDeviceProperties properties = VkPhysicalDeviceProperties.calloc(stack);
+            vkGetPhysicalDeviceProperties(physicalDevice, properties);
+            return properties.limits().maxColorAttachments();
+        }
+    }
+
+    /**
      * A line width this device will actually rasterise.
      *
      * <p>GL clamps too - {@code glLineWidth} is specified to clamp into the implementation's range - so this is the

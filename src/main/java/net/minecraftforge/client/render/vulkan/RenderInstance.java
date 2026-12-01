@@ -56,6 +56,19 @@ final class RenderInstance {
      */
     static void begin(VkCommandBuffer commandBuffer, long colorView, long depthView, int width, int height,
                       int colorLoadOp, float[] clearColor, boolean opaqueAlpha, int depthLoadOp, float clearDepth) {
+        begin(commandBuffer, new long[] {colorView}, depthView, width, height, colorLoadOp, clearColor, opaqueAlpha,
+                depthLoadOp, clearDepth);
+    }
+
+    /**
+     * Opens an instance over several colour attachments.
+     *
+     * <p>All of them take the same load operation and the same clear value, which is what the API's single `Blend`
+     * and one `AttachmentOp` per attachment already imply: a pass that wants one attachment kept and another cleared
+     * clears the one it wants cleared with an explicit clear operation, and opens with {@code LOAD}.</p>
+     */
+    static void begin(VkCommandBuffer commandBuffer, long[] colorViews, long depthView, int width, int height,
+                      int colorLoadOp, float[] clearColor, boolean opaqueAlpha, int depthLoadOp, float clearDepth) {
         try (MemoryStack stack = MemoryStack.stackPush()) {
             VkClearValue clearColorValue = VkClearValue.calloc(stack);
             float red = clearColor != null ? clearColor[0] : 0.0F;
@@ -65,14 +78,16 @@ final class RenderInstance {
             clearColorValue.color().float32(0, red).float32(1, green).float32(2, blue)
                     .float32(3, opaqueAlpha ? 1.0F : alpha);
 
-            VkRenderingAttachmentInfo.Buffer colorAttachment = VkRenderingAttachmentInfo.calloc(1, stack);
-            colorAttachment.get(0)
-                    .sType$Default()
-                    .imageView(colorView)
-                    .imageLayout(VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL)
-                    .loadOp(colorLoadOp)
-                    .storeOp(org.lwjgl.vulkan.VK10.VK_ATTACHMENT_STORE_OP_STORE)
-                    .clearValue(clearColorValue);
+            VkRenderingAttachmentInfo.Buffer colorAttachment = VkRenderingAttachmentInfo.calloc(colorViews.length, stack);
+            for (int i = 0; i < colorViews.length; i++) {
+                colorAttachment.get(i)
+                        .sType$Default()
+                        .imageView(colorViews[i])
+                        .imageLayout(VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL)
+                        .loadOp(colorLoadOp)
+                        .storeOp(org.lwjgl.vulkan.VK10.VK_ATTACHMENT_STORE_OP_STORE)
+                        .clearValue(clearColorValue);
+            }
 
             VkRenderingInfo renderingInfo = VkRenderingInfo.calloc(stack)
                     .sType$Default()

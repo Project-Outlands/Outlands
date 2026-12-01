@@ -543,7 +543,9 @@ final class VulkanStream implements AutoCloseable {
                             float[] c = clearOp.color();
                             clearAttachments.get(atIdx)
                                     .aspectMask(org.lwjgl.vulkan.VK10.VK_IMAGE_ASPECT_COLOR_BIT)
-                                    .colorAttachment(0);
+                                    // Named by the operation: a pass writing several colour attachments clears
+                                    // them one at a time, and attachment 0 is only the common case.
+                                    .colorAttachment(clearOp.colorAttachment());
                             clearAttachments.get(atIdx).clearValue().color()
                                     // The alpha is the game's, not an opaque default. A target cleared to
                                     // (0,0,0,0) and then sampled is the normal case: the entity outline's chain

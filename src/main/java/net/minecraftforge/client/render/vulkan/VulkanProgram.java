@@ -74,9 +74,19 @@ final class VulkanProgram implements AutoCloseable {
     private final String fragmentGlsl;
     private VulkanShader terrainVertex;
     private VulkanShader terrainFragment;
-    private final Map<VulkanPipeline.PipelineState, VulkanPipeline> pipelines = new HashMap<>();
+    private final Map<PipelineKey, VulkanPipeline> pipelines = new HashMap<>();
     /** The same program's pipelines for the terrain's compact vertex layout. */
-    private final Map<VulkanPipeline.PipelineState, VulkanPipeline> terrainPipelines = new HashMap<>();
+    private final Map<PipelineKey, VulkanPipeline> terrainPipelines = new HashMap<>();
+
+    /**
+     * What a built pipeline is a function of besides its state.
+     *
+     * <p>The colour format is here because a pipeline names the format it renders into, and a target may be in a
+     * different one from the window - the render API's own images are, since their format is the mod's choice rather
+     * than the swapchain's. Keying on the state alone handed such a draw the pipeline built for the other format,
+     * which is undefined behaviour that happens to produce a picture.</p>
+     */
+    private record PipelineKey(VulkanPipeline.PipelineState state, int colorFormat) {}
 
     private VulkanProgram(VkDevice device, GlShaders.Program source, byte[] vertexBytes, byte[] fragmentBytes,
                           VulkanShader vertex, VulkanShader fragment, long[] setLayouts, long pipelineLayout) {
@@ -307,8 +317,9 @@ final class VulkanProgram implements AutoCloseable {
      * happened to match.</p>
      */
     VulkanPipeline pipeline(VulkanPipeline.PipelineState state, int colorFormat, int depthFormat, boolean terrain) {
-        Map<VulkanPipeline.PipelineState, VulkanPipeline> cache = terrain ? terrainPipelines : pipelines;
-        VulkanPipeline existing = cache.get(state);
+        Map<PipelineKey, VulkanPipeline> cache = terrain ? terrainPipelines : pipelines;
+        PipelineKey key = new PipelineKey(state, colorFormat);
+        VulkanPipeline existing = cache.get(key);
         if (existing != null) {
             return existing;
         }
@@ -317,7 +328,7 @@ final class VulkanProgram implements AutoCloseable {
                         depthFormat, pipelineLayout, state)
                 : VulkanPipeline.create(device, vertex, fragment, colorFormat, depthFormat, pipelineLayout,
                         VK_NULL_HANDLE, state, vertexInputs);
-        cache.put(state, created);
+        cache.put(key, created);
         return created;
     }
 

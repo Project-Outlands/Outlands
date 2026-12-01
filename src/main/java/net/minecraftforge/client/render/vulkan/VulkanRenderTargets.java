@@ -71,10 +71,11 @@ final class VulkanRenderTargets implements RenderTargets.Factory {
      * <p>The same registry as {@link #create}: a recorded switch finds a target by that handle and knows nothing about
      * whether this backend allocated the images or a mod did.</p>
      */
-    VulkanRenderTarget adopt(VulkanImage color, @org.jspecify.annotations.Nullable VulkanImage depth, int width,
-                             int height, int textureId) {
+    VulkanRenderTarget adopt(VulkanImage color, @org.jspecify.annotations.Nullable VulkanImage[] extraColors,
+                             @org.jspecify.annotations.Nullable VulkanImage depth, int width, int height,
+                             int textureId) {
         VulkanRenderTarget target = VulkanRenderTarget.borrowing(context, textures, color, depth, width, height,
-                textureId, depthFormat);
+                textureId, depthFormat, extraColors);
         target.ownedBy(this);
         byTexture.put(textureId, target);
         created++;

@@ -88,6 +88,17 @@ interface FrameRenderTarget {
 
     int colorFormat();
 
+    /**
+     * How many colour attachments the instance over this target has.
+     *
+     * <p>Every pipeline bound inside the instance declares this many, so the two have to agree: a pipeline built for
+     * one attachment cannot render into two. It is a property of the target because the target is what the instance is
+     * opened over - there is no other place where the count could differ.</p>
+     */
+    default int colorAttachmentCount() {
+        return 1;
+    }
+
     int width();
 
     int height();

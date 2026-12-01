@@ -118,8 +118,14 @@ final class VulkanRenderApi implements RenderApi {
         // by the next; a pass clearing a target and painting into it, closed, then sampled by a second pass - measured
         // (0,0,153) for the clear and (25,229,25) for the paint, with the paint in the bottom-left quarter of the
         // image. SEPARATE_SAMPLER is where the two-sampler property is named.
-        this.caps = Caps.of(backendId, EnumSet.of(CapabilityGroup.CORE, CapabilityGroup.SEPARATE_SAMPLER), 1,
-                context.maxTextureSize(), 0);
+        int attachments = context.maxColorAttachments();
+        EnumSet<CapabilityGroup> groups = EnumSet.of(CapabilityGroup.CORE, CapabilityGroup.SEPARATE_SAMPLER);
+        if (attachments > 1) {
+            // Only because it is implemented: a pass writes several attachments, a pipeline declares all of them, and
+            // each attachment takes its own clear. Measured before this line existed - see the commit that added it.
+            groups.add(CapabilityGroup.MULTI_TARGET);
+        }
+        this.caps = Caps.of(backendId, groups, attachments, context.maxTextureSize(), 0);
     }
 
     @Override
@@ -163,12 +169,18 @@ final class VulkanRenderApi implements RenderApi {
             if (op.content() != net.minecraftforge.client.render.api.Content.CLEAR) {
                 continue;
             }
-            boolean depth = target.isDepth((ApiTexture) op.target());
+            ApiTexture attachment = (ApiTexture) op.target();
+            boolean depth = target.isDepth(attachment);
+            int index = target.colorIndex(attachment);
+            if (!depth && index < 0) {
+                throw new IllegalArgumentException("a pass clears " + attachment.desc + ", which is not one of its"
+                        + " target's attachments");
+            }
             float[] value = op.clearValue();
             int mask = depth ? GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT : GL_COLOR_BUFFER_BIT;
             float[] color = depth ? new float[] {0.0F, 0.0F, 0.0F, 0.0F} : value;
             FrameDraws.record(new FrameDraws.Clear(mask, color, depth ? value[0] : 0.0,
-                    0, false, new int[] {0, 0, 0, 0}));
+                    0, false, new int[] {0, 0, 0, 0}, Math.max(0, index)));
         }
         return new ApiPass(desc, target, previous);
     }
@@ -213,6 +225,20 @@ final class VulkanRenderApi implements RenderApi {
             throw new IllegalArgumentException("the mesh's layout (" + mesh.desc.layout().stride()
                     + " bytes) is not the program's (" + program.desc.layout().stride() + " bytes): a draw reads the"
                     + " buffer with the program's strides, so the two have to be the same layout");
+        }
+        if (apiPass.target != null && call.uniforms() instanceof ApiUniforms bound) {
+            for (Bound binding : bound.bound()) {
+                boolean attachment = apiPass.target.isDepth(binding.texture())
+                        || apiPass.target.colorIndex(binding.texture()) >= 0;
+                if (attachment) {
+                    // A pass cannot read what it is writing: the image would be in two layouts at once, which Vulkan
+                    // answers with a validation error about layouts rather than about this. It is a natural mistake -
+                    // a blur that writes its result back into its own input - and it needs a sentence, not a VUID.
+                    throw new IllegalArgumentException("this pass renders into '" + binding.name() + "' and the draw"
+                            + " samples it: a target cannot be read and written by the same pass, which is what a"
+                            + " ping-pong pair is for - two targets, alternating");
+                }
+            }
         }
         if (mesh.vertexCount == 0) {
             // Nothing has been uploaded yet. Legal and worth no operation: a mesh the mod has built but not filled is
@@ -351,12 +377,12 @@ final class VulkanRenderApi implements RenderApi {
 
             program.applyBlock(call.uniforms());
             VulkanPipeline.PipelineState state = state(mesh.desc().topology(), call.blend(), call.depth(),
-                    call.cull(), target.flipsVertically());
+                    call.cull(), target.flipsVertically(), target.colorAttachmentCount());
             // No push block: this program reads its matrix and its constants from its own uniform block, and a program
             // that reads the game's matrix instead is refused when it is linked (see ApiProgram.link).
             ApiUniforms uniforms = call.uniforms() instanceof ApiUniforms api ? api : null;
             programs.record(commandBuffer, slot, program.gl, state, null, program.block(),
-                    index -> resolveSampler(program, uniforms, index), false);
+                    index -> resolveSampler(program, uniforms, index), false, target.colorFormat());
 
             org.lwjgl.vulkan.VK10.vkCmdBindVertexBuffers(commandBuffer, 0,
                     stack.longs(mesh.vertexHandle()), stack.longs(0L));
@@ -410,7 +436,8 @@ final class VulkanRenderApi implements RenderApi {
      * are this API's own enums, and the mapping between them and GL's numbers - which is what the pipeline builder
      * takes - is the whole content of this method.</p>
      */
-    static VulkanPipeline.PipelineState state(Topology topology, Blend blend, Depth depth, Cull cull, boolean flipped) {
+    static VulkanPipeline.PipelineState state(Topology topology, Blend blend, Depth depth, Cull cull, boolean flipped,
+                                              int colorAttachmentCount) {
         int srcColor = VulkanPipeline.GL_ONE;
         int dstColor = VulkanPipeline.GL_ZERO;
         int srcAlpha = VulkanPipeline.GL_ONE;
@@ -454,7 +481,7 @@ final class VulkanRenderApi implements RenderApi {
                 // No stencil: the API has no stencil state, and a disabled test ignores every value here.
                 false, GL_ALWAYS, 0, 0xFFFFFFFF, 0xFFFFFFFF, GL_KEEP, GL_KEEP, GL_KEEP,
                 equation, GL_COPY, GL_FRONT_AND_BACK, GL_FILL,
-                cull == Cull.FRONT);
+                cull == Cull.FRONT, Math.max(1, colorAttachmentCount));
     }
 
     static VulkanPipeline.VK10Topology topology(Topology topology) {
@@ -851,9 +878,9 @@ final class VulkanRenderApi implements RenderApi {
      * told about the other.</p>
      */
     private ApiTarget createTarget(TargetDesc desc) {
-        if (desc.colors().size() > 1) {
+        if (desc.colors().size() > caps.maxColorAttachments()) {
             throw UnsupportedCapability.notYet(backendId, CapabilityGroup.MULTI_TARGET,
-                    "a target with " + desc.colors().size() + " colour attachments (this backend renders into one)");
+                    "a target with " + desc.colors().size() + " colour attachments");
         }
         List<ApiTexture> colors = new ArrayList<>(desc.colors().size());
         for (Texture color : desc.colors()) {
@@ -866,6 +893,17 @@ final class VulkanRenderApi implements RenderApi {
             colors.add(api);
         }
         ApiTexture color = colors.get(0);
+        for (ApiTexture other : colors) {
+            // One format and one size for the whole target: a pipeline declares its colour formats and they are all
+            // built for the frame's, and a rendering instance's attachments share the render area.
+            if (other.desc.format() != color.desc.format()
+                    || other.desc.width() != color.desc.width()
+                    || other.desc.height() != color.desc.height()) {
+                throw new IllegalArgumentException("a target's colour attachments have to agree: " + color.desc.width()
+                        + "x" + color.desc.height() + " " + color.desc.format() + " is the first, and another is "
+                        + other.desc.width() + "x" + other.desc.height() + " " + other.desc.format());
+            }
+        }
         ApiTexture depthTexture = null;
         if (desc.depth() != null) {
             if (!(desc.depth() instanceof ApiTexture api)) {
@@ -884,9 +922,14 @@ final class VulkanRenderApi implements RenderApi {
                     + color.desc.width() + "x" + color.desc.height() + ", depth is " + depthTexture.desc.width()
                     + "x" + depthTexture.desc.height());
         }
-        VulkanRenderTarget handle = targets.adopt(color.image, depthTexture == null ? null : depthTexture.image,
-                color.desc.width(), color.desc.height(), color.handle());
-        return new ApiTarget(desc, handle, color, depthTexture);
+        VulkanImage[] extraImages = new VulkanImage[colors.size() - 1];
+        for (int i = 1; i < colors.size(); i++) {
+            extraImages[i - 1] = colors.get(i).image;
+        }
+        VulkanRenderTarget handle = targets.adopt(color.image, extraImages,
+                depthTexture == null ? null : depthTexture.image, color.desc.width(), color.desc.height(),
+                color.handle());
+        return new ApiTarget(desc, handle, colors, depthTexture);
     }
 
     /**
@@ -897,24 +940,37 @@ final class VulkanRenderApi implements RenderApi {
 
         private final TargetDesc desc;
         private final VulkanRenderTarget handle;
-        private final ApiTexture color;
+        private final List<ApiTexture> colors;
         private final @Nullable ApiTexture depth;
         private final int width;
         private final int height;
         private final int textureId;
+        private final int colorFormat;
 
-        private ApiTarget(TargetDesc desc, VulkanRenderTarget handle, ApiTexture color, @Nullable ApiTexture depth) {
+        private ApiTarget(TargetDesc desc, VulkanRenderTarget handle, List<ApiTexture> colors,
+                          @Nullable ApiTexture depth) {
             this.desc = desc;
             this.handle = handle;
-            this.color = color;
+            this.colors = colors;
             this.depth = depth;
-            this.width = color.desc.width();
-            this.height = color.desc.height();
-            this.textureId = color.handle();
+            this.width = colors.get(0).desc.width();
+            this.height = colors.get(0).desc.height();
+            this.textureId = colors.get(0).handle();
+            this.colorFormat = colors.get(0).image.format();
         }
 
         private boolean isDepth(ApiTexture texture) {
             return depth != null && texture == depth;
+        }
+
+        /** Which colour attachment this texture is, or -1 when it is not one of them. */
+        private int colorIndex(ApiTexture texture) {
+            for (int i = 0; i < colors.size(); i++) {
+                if (colors.get(i) == texture) {
+                    return i;
+                }
+            }
+            return -1;
         }
 
         @Override

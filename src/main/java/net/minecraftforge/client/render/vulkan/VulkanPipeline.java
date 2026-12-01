@@ -171,7 +171,7 @@ final class VulkanPipeline implements AutoCloseable {
                          boolean flippedWinding, boolean stencilTest, int stencilFunc, int stencilReference,
                          int stencilCompareMask, int stencilWriteMask, int stencilFail, int stencilDepthFail,
                          int stencilPass, int blendEquation, int logicOp, int polygonModeFace, int polygonModeMode,
-                         boolean cullFront) {
+                         boolean cullFront, int colorAttachmentCount) {
         /** Every colour channel, which is what a pipeline built without a mask writes. */
         static final int ALL_CHANNELS = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT
                 | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
@@ -181,7 +181,7 @@ final class VulkanPipeline implements AutoCloseable {
             return new PipelineState(VK10Topology.TRIANGLE_LIST, true, true, 515, false, true,
                     GL_ONE, GL_ZERO, GL_ONE, GL_ZERO, ALL_CHANNELS, false,
                     false, 519, 0, 0xFFFFFFFF, 0xFFFFFFFF, 7680, 7680, 7680,
-                    GL_FUNC_ADD, GL_COPY, GL_FRONT_AND_BACK, GL_FILL, false);
+                    GL_FUNC_ADD, GL_COPY, GL_FRONT_AND_BACK, GL_FILL, false, 1);
         }
 
         /**
@@ -206,7 +206,7 @@ final class VulkanPipeline implements AutoCloseable {
                     state.stencilTest(), state.stencilComparison(), state.stencilReference(),
                     state.stencilCompareMask(), state.stencilWriteMask(), state.stencilFail(),
                     state.stencilDepthFail(), state.stencilPass(), state.blendEquation(), state.logicOp(),
-                    state.polygonModeFace(), state.polygonModeMode(), false);
+                    state.polygonModeFace(), state.polygonModeMode(), false, 1);
         }
 
         /** The state for translucent terrain (water, stained glass): blending enabled, depth write disabled. */
@@ -214,7 +214,7 @@ final class VulkanPipeline implements AutoCloseable {
             return new PipelineState(VK10Topology.TRIANGLE_LIST, true, false, 515, true, true,
                     770, 771, 1, 0, ALL_CHANNELS, false,
                     false, 519, 0, 0xFFFFFFFF, 0xFFFFFFFF, 7680, 7680, 7680,
-                    GL_FUNC_ADD, GL_COPY, GL_FRONT_AND_BACK, GL_FILL, false);
+                    GL_FUNC_ADD, GL_COPY, GL_FRONT_AND_BACK, GL_FILL, false, 1);
         }
     }
 
@@ -501,17 +501,23 @@ final class VulkanPipeline implements AutoCloseable {
             depthStencil.front(stencil).back(stencil);
         }
 
+        // One entry per colour attachment, all with the same state: v1 of the API has a single blend mode for the
+        // whole pass (docs/render-api.md §4.5 item 3). A pipeline that declares fewer entries than the rendering
+        // instance has attachments is invalid, so the count comes from the same state the instance is opened with.
+        int attachments = Math.max(1, state.colorAttachmentCount());
         VkPipelineColorBlendAttachmentState.Buffer blendAttachment =
-                VkPipelineColorBlendAttachmentState.calloc(1, stack);
-        blendAttachment.get(0)
-                .blendEnable(state.blend())
-                .srcColorBlendFactor(blendFactor(state.srcColor()))
-                .dstColorBlendFactor(blendFactor(state.dstColor()))
-                .colorBlendOp(blendOp(state.blendEquation()))
-                .srcAlphaBlendFactor(blendFactor(state.srcAlpha()))
-                .dstAlphaBlendFactor(blendFactor(state.dstAlpha()))
-                .alphaBlendOp(blendOp(state.blendEquation()))
-                .colorWriteMask(state.colorWriteMask());
+                VkPipelineColorBlendAttachmentState.calloc(attachments, stack);
+        for (int i = 0; i < attachments; i++) {
+            blendAttachment.get(i)
+                    .blendEnable(state.blend())
+                    .srcColorBlendFactor(blendFactor(state.srcColor()))
+                    .dstColorBlendFactor(blendFactor(state.dstColor()))
+                    .colorBlendOp(blendOp(state.blendEquation()))
+                    .srcAlphaBlendFactor(blendFactor(state.srcAlpha()))
+                    .dstAlphaBlendFactor(blendFactor(state.dstAlpha()))
+                    .alphaBlendOp(blendOp(state.blendEquation()))
+                    .colorWriteMask(state.colorWriteMask());
+        }
 
         // Logical operations are core Vulkan, but the spec applies them only to integer colour attachments. Every
         // target here is 8-bit UNORM, so a mod that sets one (GL_COPY is the default and means "do nothing") gets the
@@ -534,10 +540,16 @@ final class VulkanPipeline implements AutoCloseable {
                 .pDynamicStates(stack.ints(VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR,
                         VK_DYNAMIC_STATE_LINE_WIDTH, VK_DYNAMIC_STATE_BLEND_CONSTANTS));
 
+        // Every attachment has the frame's colour format: this renderer builds pipelines for one colour format, and
+        // a target in another format gets pipelines of its own (the API path keys them by format for that reason).
+        java.nio.IntBuffer formats = stack.mallocInt(attachments);
+        for (int i = 0; i < attachments; i++) {
+            formats.put(i, colorFormat);
+        }
         VkPipelineRenderingCreateInfo rendering = VkPipelineRenderingCreateInfo.calloc(stack)
                 .sType$Default()
-                .colorAttachmentCount(1)
-                .pColorAttachmentFormats(stack.ints(colorFormat))
+                .colorAttachmentCount(attachments)
+                .pColorAttachmentFormats(formats)
                 .depthAttachmentFormat(depthFormat);
 
         VkGraphicsPipelineCreateInfo.Buffer pipelineInfo = VkGraphicsPipelineCreateInfo.calloc(1, stack);

@@ -60,6 +60,18 @@ final class VulkanRenderTarget implements RenderTarget, FrameRenderTarget {
     private boolean ownsColor = true;
     private boolean ownsDepth = true;
 
+    /**
+     * Colour attachments past the first, for a pass that writes several.
+     *
+     * <p>Always borrowed: they are the mod's textures, like a borrowed first attachment. A target the game creates has
+     * none, and every path that predates multiple attachments - a blit, a screenshot, a depth capture - still names
+     * {@link #color}, which is why the first attachment stayed a field of its own.</p>
+     */
+    private VulkanImage[] extras = new VulkanImage[0];
+
+    /** The layout each extra image is in, tracked the same way {@link #currentLayout} tracks the first. */
+    private int[] extraLayouts = new int[0];
+
     VulkanRenderTarget(VulkanContext context, VulkanTextures textures, int colorFormat, int depthFormat,
                        int width, int height, boolean useDepth) {
         this.context = context;
@@ -79,7 +91,8 @@ final class VulkanRenderTarget implements RenderTarget, FrameRenderTarget {
      */
     static VulkanRenderTarget borrowing(VulkanContext context, VulkanTextures textures, VulkanImage color,
                                         @org.jspecify.annotations.Nullable VulkanImage depth, int width, int height,
-                                        int textureId, int depthFormat) {
+                                        int textureId, int depthFormat,
+                                        @org.jspecify.annotations.Nullable VulkanImage[] extraColors) {
         VulkanImage depthImage = depth;
         boolean ownsDepth = false;
         if (depthImage == null) {
@@ -93,6 +106,11 @@ final class VulkanRenderTarget implements RenderTarget, FrameRenderTarget {
                 textureId);
         target.ownsColor = false;
         target.ownsDepth = ownsDepth;
+        if (extraColors != null && extraColors.length > 0) {
+            target.extras = extraColors.clone();
+            target.extraLayouts = new int[extraColors.length];
+            java.util.Arrays.fill(target.extraLayouts, org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_UNDEFINED);
+        }
         return target;
     }
 
@@ -224,29 +242,26 @@ final class VulkanRenderTarget implements RenderTarget, FrameRenderTarget {
     @Override
     public void prepareForRendering(VkCommandBuffer commandBuffer) {
         try (MemoryStack stack = MemoryStack.stackPush()) {
-            int barriers = depthInAttachmentLayout ? 1 : 2;
-            VkImageMemoryBarrier2.Buffer barrier = VkImageMemoryBarrier2.calloc(barriers, stack);
+            // The first colour attachment, then the extras, then depth when it is not there yet. One barrier call with
+            // the whole list rather than one call per image: they all move for the same reasons.
+            boolean depthBarrier = !depthInAttachmentLayout;
+            int count = 1 + extras.length + (depthBarrier ? 1 : 0);
+            VkImageMemoryBarrier2.Buffer barrier = VkImageMemoryBarrier2.calloc(count, stack);
 
             // The colour image goes from wherever it was - UNDEFINED when new, SHADER_READ_ONLY once a pass has read it
             // and the frame is drawing into it again - to the attachment layout. The old layout is named rather than
             // UNDEFINED on purpose: claiming UNDEFINED would tell the driver the contents do not matter, and a second
             // pass into the same target does rely on them.
-            barrier.get(0)
-                    .sType$Default()
-                    .srcStageMask(org.lwjgl.vulkan.VK13.VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT
-                            | org.lwjgl.vulkan.VK13.VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT)
-                    .srcAccessMask(org.lwjgl.vulkan.VK13.VK_ACCESS_2_SHADER_SAMPLED_READ_BIT
-                            | org.lwjgl.vulkan.VK13.VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT)
-                    .dstStageMask(org.lwjgl.vulkan.VK13.VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT)
-                    .dstAccessMask(org.lwjgl.vulkan.VK13.VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT
-                            | org.lwjgl.vulkan.VK13.VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT)
-                    .oldLayout(currentLayout)
-                    .newLayout(org.lwjgl.vulkan.VK13.VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL)
-                    .image(color.image())
-                    .subresourceRange(range(stack, org.lwjgl.vulkan.VK10.VK_IMAGE_ASPECT_COLOR_BIT));
+            int at = 0;
+            toAttachment(stack, barrier.get(at++), color.image(), currentLayout);
+            currentLayout = org.lwjgl.vulkan.VK13.VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL;
+            for (int i = 0; i < extras.length; i++) {
+                toAttachment(stack, barrier.get(at++), extras[i].image(), extraLayouts[i]);
+                extraLayouts[i] = org.lwjgl.vulkan.VK13.VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL;
+            }
 
-            if (barriers == 2) {
-                barrier.get(1)
+            if (depthBarrier) {
+                barrier.get(at++)
                         .sType$Default()
                         .srcStageMask(org.lwjgl.vulkan.VK13.VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT
                                 | org.lwjgl.vulkan.VK13.VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT)
@@ -267,16 +282,34 @@ final class VulkanRenderTarget implements RenderTarget, FrameRenderTarget {
             vkCmdPipelineBarrier2(commandBuffer,
                     org.lwjgl.vulkan.VkDependencyInfo.calloc(stack).sType$Default().pImageMemoryBarriers(barrier));
         }
-        currentLayout = org.lwjgl.vulkan.VK13.VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL;
+    }
+
+    /** One colour image's move into the attachment layout, from wherever it was left. */
+    private static void toAttachment(MemoryStack stack, org.lwjgl.vulkan.VkImageMemoryBarrier2 barrier, long image,
+                                     int fromLayout) {
+        barrier
+                .sType$Default()
+                .srcStageMask(org.lwjgl.vulkan.VK13.VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT
+                        | org.lwjgl.vulkan.VK13.VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT)
+                .srcAccessMask(org.lwjgl.vulkan.VK13.VK_ACCESS_2_SHADER_SAMPLED_READ_BIT
+                        | org.lwjgl.vulkan.VK13.VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT)
+                .dstStageMask(org.lwjgl.vulkan.VK13.VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT)
+                .dstAccessMask(org.lwjgl.vulkan.VK13.VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT
+                        | org.lwjgl.vulkan.VK13.VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT)
+                .oldLayout(fromLayout)
+                .newLayout(org.lwjgl.vulkan.VK13.VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL)
+                .image(image)
+                .subresourceRange(range(stack, org.lwjgl.vulkan.VK10.VK_IMAGE_ASPECT_COLOR_BIT));
     }
 
     @Override
     public void prepareForSampling(VkCommandBuffer commandBuffer) {
-        if (currentLayout == org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL) {
+        if (currentLayout == org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL
+                && !anyExtraNeedsSampling()) {
             return;
         }
         try (MemoryStack stack = MemoryStack.stackPush()) {
-            VkImageMemoryBarrier2.Buffer barrier = VkImageMemoryBarrier2.calloc(1, stack);
+            VkImageMemoryBarrier2.Buffer barrier = VkImageMemoryBarrier2.calloc(1 + extras.length, stack);
             barrier.get(0)
                     .sType$Default()
                     .srcStageMask(org.lwjgl.vulkan.VK13.VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT)
@@ -287,10 +320,36 @@ final class VulkanRenderTarget implements RenderTarget, FrameRenderTarget {
                     .newLayout(org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL)
                     .image(color.image())
                     .subresourceRange(range(stack, org.lwjgl.vulkan.VK10.VK_IMAGE_ASPECT_COLOR_BIT));
+            for (int i = 0; i < extras.length; i++) {
+                if (extraLayouts[i] == org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL) {
+                    continue;
+                }
+                barrier.get(1 + i)
+                        .sType$Default()
+                        .srcStageMask(org.lwjgl.vulkan.VK13.VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT)
+                        .srcAccessMask(org.lwjgl.vulkan.VK13.VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT)
+                        .dstStageMask(org.lwjgl.vulkan.VK13.VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT)
+                        .dstAccessMask(org.lwjgl.vulkan.VK13.VK_ACCESS_2_SHADER_SAMPLED_READ_BIT)
+                        .oldLayout(extraLayouts[i])
+                        .newLayout(org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL)
+                        .image(extras[i].image())
+                        .subresourceRange(range(stack, org.lwjgl.vulkan.VK10.VK_IMAGE_ASPECT_COLOR_BIT));
+                extraLayouts[i] = org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+            }
             vkCmdPipelineBarrier2(commandBuffer,
                     org.lwjgl.vulkan.VkDependencyInfo.calloc(stack).sType$Default().pImageMemoryBarriers(barrier));
         }
         currentLayout = org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    }
+
+    /** Whether an extra attachment is still in a layout a shader may not read. */
+    private boolean anyExtraNeedsSampling() {
+        for (int layout : extraLayouts) {
+            if (layout != org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -319,9 +378,19 @@ final class VulkanRenderTarget implements RenderTarget, FrameRenderTarget {
     public void beginRendering(VkCommandBuffer commandBuffer) {
         // LOAD both attachments: the game cleared the target when it wanted it cleared, and a switch into a target
         // that already holds a pass's output is a continuation, not a new image.
-        RenderInstance.begin(commandBuffer, color.view(), depth.view(), width, height,
+        long[] views = new long[1 + extras.length];
+        views[0] = color.view();
+        for (int i = 0; i < extras.length; i++) {
+            views[i + 1] = extras[i].view();
+        }
+        RenderInstance.begin(commandBuffer, views, depth.view(), width, height,
                 org.lwjgl.vulkan.VK10.VK_ATTACHMENT_LOAD_OP_LOAD, null, false,
                 org.lwjgl.vulkan.VK10.VK_ATTACHMENT_LOAD_OP_LOAD, 1.0F);
+    }
+
+    @Override
+    public int colorAttachmentCount() {
+        return 1 + extras.length;
     }
 
     @Override

@@ -332,8 +332,8 @@ public final class FrameDraws {
      *
      * @param stencil the value {@code glClearStencil} set, which the stencil aspect is cleared to
      */
-    public record Clear(int mask, float[] color, double depth, int stencil, boolean scissorEnabled, int[] scissorBox)
-            implements Operation {
+    public record Clear(int mask, float[] color, double depth, int stencil, boolean scissorEnabled, int[] scissorBox,
+                        int colorAttachment) implements Operation {
         public Clear {
             if (color == null || color.length != 4) {
                 throw new IllegalArgumentException("clear color must have 4 components");
@@ -341,6 +341,14 @@ public final class FrameDraws {
             if (scissorBox == null || scissorBox.length != 4) {
                 throw new IllegalArgumentException("scissor box must have 4 values");
             }
+            if (colorAttachment < 0) {
+                throw new IllegalArgumentException("a clear names a colour attachment, and attachments start at 0");
+            }
+        }
+
+        /** A clear of the first colour attachment, which is what every caller but a multi-target pass wants. */
+        public Clear(int mask, float[] color, double depth, int stencil, boolean scissorEnabled, int[] scissorBox) {
+            this(mask, color, depth, stencil, scissorEnabled, scissorBox, 0);
         }
     }
 
