@@ -417,10 +417,18 @@ final class VulkanStream implements AutoCloseable {
             float[][] appliedBlendConstants = {{Float.NaN, 0.0F, 0.0F, 0.0F}};
 
             int indexOfOp = -1;
+            // Whether anything has been drawn into this frame yet. A copy of the window before this is true is a copy
+            // of the previous frame, which the swapchain image no longer holds.
+            boolean frameDrew = false;
             // What the instance is currently open over. A frame starts on the window's image and every switch moves it.
             FrameRenderTarget current = windowTarget;
             FrameDump.maybeDump(ops);
             for (FrameDraws.Operation op : ops) {
+                // Anything other than a copy has touched this frame's image by the time the next operation runs,
+                // which is what makes a copy the frame's first operation a copy of the last one.
+                if (!(op instanceof FrameDraws.Blit)) {
+                    frameDrew = true;
+                }
                 if (op instanceof FrameDraws.TargetBind bind) {
                     // A switch to the target already being drawn into is what GL would call a no-op; it is recorded
                     // anyway because the game cannot know what the recorder is doing. Ending the instance and opening
@@ -449,7 +457,7 @@ final class VulkanStream implements AutoCloseable {
                     // The same split a framebuffer copy needs, for the same reason: a transfer cannot happen inside a
                     // rendering instance. Both ends are resolved by handle, so either can be the window or a target.
                     vkCmdEndRendering(commandBuffer);
-                    recordBlit(commandBuffer, blit, windowTarget, stack);
+                    recordBlit(commandBuffer, blit, windowTarget, stack, frameDrew);
                     current.prepareForRendering(commandBuffer);
                     current.beginRendering(commandBuffer);
                     appliedViewport[0] = Integer.MIN_VALUE;
@@ -988,9 +996,26 @@ final class VulkanStream implements AutoCloseable {
     private static final java.util.Set<String> TRACE_ONCE = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
     private void recordBlit(VkCommandBuffer commandBuffer, FrameDraws.Blit blit, FrameRenderTarget windowTarget,
-                            MemoryStack stack) {
+                            MemoryStack stack, boolean frameDrew) {
         FrameRenderTarget source = blit.source() == 0 ? windowTarget : targetByHandle(blit.source());
         FrameRenderTarget destination = blit.destination() == 0 ? windowTarget : targetByHandle(blit.destination());
+        // A copy of the window made before this frame drew anything is a copy of the *previous* frame - that is what
+        // GL's framebuffer holds at the top of a frame, because the back buffer still contains the last finished
+        // picture. A Vulkan swapchain image holds nothing of the sort: this backend moves it out of UNDEFINED and
+        // clears it, so the sky block's copy took a black image and drew a black face. The previous frame is
+        // therefore kept in an image of its own, and a copy from the top of a frame reads that.
+        long retainedSource = 0L;
+        if (source == windowTarget && !frameDrew) {
+            retainedSource = source.retainedPreviousImage();
+            if (retainedSource == 0L) {
+                // Nothing retained yet: turn retention on so the next frame's copy has an answer. Reported once,
+                // because the first such copy genuinely cannot be answered and the mod deserves to know why.
+                source.requestFrameRetention();
+                FrameStates.reportSkippedOnce("framebuffer copy before the frame drew anything",
+                        "this renderer discards the previous frame's image, so a copy made at the top of a frame gets"
+                                + " an empty picture once; the frame's last image is retained from the next one on");
+            }
+        }
         if (TRACE_ONCE.add("blit " + blit.source() + "->" + blit.destination())) {
             org.apache.logging.log4j.LogManager.getLogger("Outlands").info("blit trace: read={} draw={} -> source={} {}x{} destination={} {}x{}", blit.source(),
                     blit.destination(), source == null ? "MISSING" : "ok", source == null ? 0 : source.width(),
@@ -1006,10 +1031,14 @@ final class VulkanStream implements AutoCloseable {
             return;
         }
         // Out of the attachment layout, at both ends, by whatever route each end needs (a target tracks its own).
-        if (source instanceof VulkanRenderTarget target) {
+        long sourceImage = source.colorImage();
+        if (retainedSource != 0L) {
+            // The retained frame is left in the transfer-source layout, and it is not an attachment: nothing to move.
+            sourceImage = retainedSource;
+        } else if (source instanceof VulkanRenderTarget target) {
             target.prepareForBlit(commandBuffer, false);
         } else {
-            VulkanImage.transitionForTransfer(commandBuffer, stack, source.colorImage(),
+            VulkanImage.transitionForTransfer(commandBuffer, stack, sourceImage,
                     org.lwjgl.vulkan.VK13.VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL,
                     org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
         }
@@ -1032,7 +1061,7 @@ final class VulkanStream implements AutoCloseable {
             blitRegion.get(0).srcOffsets(1).set(blit.sourceX1(), source.height() - blit.sourceY0(), 1);
             blitRegion.get(0).dstOffsets(0).set(blit.destinationX0(), destination.height() - blit.destinationY1(), 0);
             blitRegion.get(0).dstOffsets(1).set(blit.destinationX1(), destination.height() - blit.destinationY0(), 1);
-            org.lwjgl.vulkan.VK10.vkCmdBlitImage(commandBuffer, source.colorImage(),
+            org.lwjgl.vulkan.VK10.vkCmdBlitImage(commandBuffer, sourceImage,
                     org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
                     destination.colorImage(), org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
                     blitRegion, blit.filter() == 9729
@@ -1047,10 +1076,12 @@ final class VulkanStream implements AutoCloseable {
                     org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
                     org.lwjgl.vulkan.VK13.VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL);
         }
-        if (source instanceof VulkanRenderTarget target) {
+        if (retainedSource != 0L) {
+            // Left in TRANSFER_SRC on purpose: the next frame's top-of-frame copy reads it again.
+        } else if (source instanceof VulkanRenderTarget target) {
             target.prepareForRendering(commandBuffer);
         } else {
-            VulkanImage.transitionForTransfer(commandBuffer, stack, source.colorImage(),
+            VulkanImage.transitionForTransfer(commandBuffer, stack, sourceImage,
                     org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
                     org.lwjgl.vulkan.VK13.VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL);
         }

@@ -50,6 +50,21 @@ interface FrameRenderTarget {
      */
     boolean flipsVertically();
 
+    /**
+     * The image holding this target's last finished frame, in {@code TRANSFER_SRC_OPTIMAL}, or 0 when none is kept.
+     *
+     * <p>Only the window answers. GL's framebuffer still holds the previous frame at the top of a frame - that is what
+     * the back buffer means after a swap - and a Vulkan swapchain image holds nothing of the sort, because it is a
+     * fresh image whose contents are undefined until this backend clears it. A mod that copies "the framebuffer"
+     * before drawing anything is asking for the last frame, so that frame is kept.</p>
+     */
+    default long retainedPreviousImage() {
+        return 0L;
+    }
+
+    /** Asks this target to start keeping its last finished frame. Idempotent; a no-op for everything but the window. */
+    default void requestFrameRetention() {}
+
     /** The colour image being drawn into, in the layout the instance leaves it in. */
     long colorImage();
 

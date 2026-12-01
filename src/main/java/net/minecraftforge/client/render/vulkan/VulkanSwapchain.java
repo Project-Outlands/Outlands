@@ -197,6 +197,18 @@ final class VulkanSwapchain {
     private long depthImageMemory;
     private long depthImageView;
 
+    /**
+     * The last finished frame's colour, kept for a copy issued at the top of a frame.
+     *
+     * <p>Allocated only once something asks: the copy that needs it is one mod's effect, and every other pack should
+     * not pay a full-screen copy per frame for it. Left in {@code TRANSFER_SRC_OPTIMAL}, which is where
+     * {@code VulkanStream.recordBlit} expects to find it.</p>
+     */
+    private long retainedImage;
+    private long retainedMemory;
+    private int retainedLayout = org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_UNDEFINED;
+    private boolean retainFrames;
+
     private long commandPool;
     private final VkCommandBuffer[] commandBuffers = new VkCommandBuffer[FRAMES_IN_FLIGHT];
     private final long[] fences = new long[FRAMES_IN_FLIGHT];
@@ -237,6 +249,21 @@ final class VulkanSwapchain {
         @Override
         public boolean flipsVertically() {
             return false;
+        }
+
+        @Override
+        public long retainedPreviousImage() {
+            return retainedImage;
+        }
+
+        @Override
+        public void requestFrameRetention() {
+            if (!retainFrames) {
+                retainFrames = true;
+                LOGGER.info("A framebuffer copy was issued before the frame drew anything: the last finished frame's"
+                        + " colour will be kept from the next frame on, because a swapchain image does not survive the"
+                        + " present the way GL's back buffer does");
+            }
         }
 
         @Override
@@ -655,6 +682,10 @@ final class VulkanSwapchain {
             recordPictureCopy(commandBuffer, imageIndex, screenshot.width(), screenshot.height(), screenshot, stack);
         }
 
+        // The frame is finished here: every draw has run, the screenshot copy has read what it needed, and the image
+        // is about to be handed to the presentation engine. This is the last moment its contents can be kept.
+        retainFrame(commandBuffer, imageIndex, stack);
+
         VkImageMemoryBarrier2.Buffer presentBarrier = VkImageMemoryBarrier2.calloc(1, stack);
         presentBarrier.get(0)
                 .sType$Default()
@@ -959,6 +990,10 @@ final class VulkanSwapchain {
             }
 
             createDepthResources(stack);
+            destroyRetainedResources();
+            if (retainFrames) {
+                createRetainedResources(stack);
+            }
             createRenderCompleteSemaphores(images.length);
 
             outOfDate = false;
@@ -1005,6 +1040,98 @@ final class VulkanSwapchain {
         // view cannot be attached as a stencil target.
         depthImageView = createImageView(depthImage, depthFormat,
                 VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT, stack);
+    }
+
+    /**
+     * Allocates the image that keeps the last finished frame.
+     *
+     * <p>Same format and extent as the swapchain, because it is a straight copy of one of its images.</p>
+     */
+    private void createRetainedResources(MemoryStack stack) {
+        VkImageCreateInfo info = VkImageCreateInfo.calloc(stack)
+                .sType$Default()
+                .imageType(VK_IMAGE_TYPE_2D)
+                .format(imageFormat);
+        info.extent().width(extentWidth).height(extentHeight).depth(1);
+        info.mipLevels(1)
+                .arrayLayers(1)
+                .samples(VK_SAMPLE_COUNT_1_BIT)
+                .tiling(VK_IMAGE_TILING_OPTIMAL)
+                .usage(org.lwjgl.vulkan.VK10.VK_IMAGE_USAGE_TRANSFER_SRC_BIT
+                        | org.lwjgl.vulkan.VK10.VK_IMAGE_USAGE_TRANSFER_DST_BIT
+                        | org.lwjgl.vulkan.VK10.VK_IMAGE_USAGE_SAMPLED_BIT)
+                .sharingMode(VK_SHARING_MODE_EXCLUSIVE)
+                .initialLayout(org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_UNDEFINED);
+
+        LongBuffer imageOut = stack.mallocLong(1);
+        VkCheck.check(vkCreateImage(device, info, null, imageOut), "vkCreateImage(retained frame)");
+        retainedImage = imageOut.get(0);
+
+        VkMemoryRequirements requirements = VkMemoryRequirements.malloc(stack);
+        vkGetImageMemoryRequirements(device, retainedImage, requirements);
+        VkMemoryAllocateInfo allocateInfo = VkMemoryAllocateInfo.calloc(stack)
+                .sType$Default()
+                .allocationSize(requirements.size())
+                .memoryTypeIndex(memoryType(requirements.memoryTypeBits(), VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, stack));
+        LongBuffer memoryOut = stack.mallocLong(1);
+        VkCheck.check(vkAllocateMemory(device, allocateInfo, null, memoryOut), "vkAllocateMemory(retained frame)");
+        retainedMemory = memoryOut.get(0);
+        VkCheck.check(vkBindImageMemory(device, retainedImage, retainedMemory, 0L), "vkBindImageMemory(retained frame)");
+        retainedLayout = org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_UNDEFINED;
+    }
+
+    private void destroyRetainedResources() {
+        if (retainedImage != 0L) {
+            org.lwjgl.vulkan.VK10.vkDestroyImage(device, retainedImage, null);
+            retainedImage = 0L;
+        }
+        if (retainedMemory != 0L) {
+            org.lwjgl.vulkan.VK10.vkFreeMemory(device, retainedMemory, null);
+            retainedMemory = 0L;
+        }
+        retainedLayout = org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_UNDEFINED;
+    }
+
+    /**
+     * Copies this frame's finished image aside, for a copy issued at the top of the next frame.
+     *
+     * <p>Runs after the last draw and before the image is handed to the presentation engine, which is the last moment
+     * its contents are this renderer's to read.</p>
+     */
+    private void retainFrame(VkCommandBuffer commandBuffer, int imageIndex, MemoryStack stack) {
+        if (!retainFrames) {
+            return;
+        }
+        if (retainedImage == 0L) {
+            createRetainedResources(stack);
+        }
+        VulkanImage.transitionForTransfer(commandBuffer, stack, images[imageIndex],
+                org.lwjgl.vulkan.VK13.VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL,
+                org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+        VulkanImage.transitionForTransfer(commandBuffer, stack, retainedImage, retainedLayout,
+                org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+        try (MemoryStack region = MemoryStack.stackPush()) {
+            org.lwjgl.vulkan.VkImageCopy.Buffer copy = org.lwjgl.vulkan.VkImageCopy.calloc(1, region);
+            copy.get(0).srcSubresource().aspectMask(VK_IMAGE_ASPECT_COLOR_BIT).mipLevel(0).baseArrayLayer(0)
+                    .layerCount(1);
+            copy.get(0).dstSubresource().aspectMask(VK_IMAGE_ASPECT_COLOR_BIT).mipLevel(0).baseArrayLayer(0)
+                    .layerCount(1);
+            copy.get(0).srcOffset().set(0, 0, 0);
+            copy.get(0).dstOffset().set(0, 0, 0);
+            copy.get(0).extent().width(extentWidth).height(extentHeight).depth(1);
+            org.lwjgl.vulkan.VK10.vkCmdCopyImage(commandBuffer, images[imageIndex],
+                    org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, retainedImage,
+                    org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, copy);
+        }
+        // Straight to the layout the next frame's copy reads it in, so no frame ever has to move it again.
+        VulkanImage.transitionForTransfer(commandBuffer, stack, retainedImage,
+                org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+        retainedLayout = org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+        // And the window's image goes back, because presenting needs it as an attachment.
+        VulkanImage.transitionForTransfer(commandBuffer, stack, images[imageIndex],
+                org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                org.lwjgl.vulkan.VK13.VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL);
     }
 
     private int memoryType(int allowedBits, int required, MemoryStack stack) {
