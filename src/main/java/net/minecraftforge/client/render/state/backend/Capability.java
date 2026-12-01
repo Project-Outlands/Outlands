@@ -49,7 +49,19 @@ public enum Capability {
      * <p>In the set because a mod asks for it, not vanilla: Immersive Engineering's bottling machine masks the part
      * of an item that sits below the fluid level. Vanilla 1.12.2 uses no stencil anywhere.</p>
      */
-    STENCIL_TEST;
+    STENCIL_TEST,
+
+    /**
+     * Texture-coordinate generation, one bit per coordinate.
+     *
+     * <p>In the set because a mod turns them on: Betweenlands' sky rift projects its texture through object-linear
+     * generation of s and t, and vanilla's {@code BooleanState} sends every toggle through the capability table, so an
+     * unlisted one is an exception rather than a state bit.</p>
+     */
+    TEXTURE_GEN_S,
+    TEXTURE_GEN_T,
+    TEXTURE_GEN_R,
+    TEXTURE_GEN_Q;
 
     /** Maps a GL capability constant. Throws for anything outside the set vanilla uses. */
     public static Capability ofGlEnum(int glCapability) {
@@ -92,6 +104,10 @@ public enum Capability {
             case 10754 -> POLYGON_OFFSET_LINE;
             case 32823 -> POLYGON_OFFSET_FILL;
             case 32826 -> RESCALE_NORMAL;
+            case 3168 -> TEXTURE_GEN_S;
+            case 3169 -> TEXTURE_GEN_T;
+            case 3170 -> TEXTURE_GEN_R;
+            case 3171 -> TEXTURE_GEN_Q;
             default -> null;
         };
     }

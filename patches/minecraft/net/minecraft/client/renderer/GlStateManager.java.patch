@@ -188,23 +188,7 @@
              GL11.glLogicOp(opcode);
          }
      }
-@@ -371,11 +413,15 @@
-     public static void enableTexGenCoord(GlStateManager.TexGen texGen)
-     {
-         texGenCoord(texGen).textureGen.setEnabled();
-+        // The backend composes the generated coordinate per vertex, so it has to know which ones are on. This is
-+        // Betweenlands' sky rift: object-linear generation of s/t from the position, drawn as a sphere.
-+        net.minecraftforge.client.render.state.backend.FrameStates.texGenEnabled(texGenCoord(texGen).coord, true);
-     }
- 
-     public static void disableTexGenCoord(GlStateManager.TexGen texGen)
-     {
-         texGenCoord(texGen).textureGen.setDisabled();
-+        net.minecraftforge.client.render.state.backend.FrameStates.texGenEnabled(texGenCoord(texGen).coord, false);
-     }
- 
-     public static void texGen(GlStateManager.TexGen texGen, int param)
-@@ -385,13 +431,17 @@
+@@ -385,13 +427,17 @@
          if (param != glstatemanager$texgencoord.param)
          {
              glstatemanager$texgencoord.param = param;
@@ -223,7 +207,7 @@
      }
  
      private static GlStateManager.TexGenCoord texGenCoord(GlStateManager.TexGen texGen)
-@@ -416,6 +466,7 @@
+@@ -416,6 +462,7 @@
          if (activeTextureUnit != texture - OpenGlHelper.defaultTexUnit)
          {
              activeTextureUnit = texture - OpenGlHelper.defaultTexUnit;
@@ -231,7 +215,7 @@
              OpenGlHelper.setActiveTexture(texture);
          }
      }
-@@ -423,51 +474,67 @@
+@@ -423,51 +470,67 @@
      public static void enableTexture2D()
      {
          textureState[activeTextureUnit].texture2DState.setEnabled();
@@ -301,7 +285,7 @@
  
          for (GlStateManager.TextureState glstatemanager$texturestate : textureState)
          {
-@@ -483,6 +550,8 @@
+@@ -483,6 +546,8 @@
          if (texture != textureState[activeTextureUnit].textureName)
          {
              textureState[activeTextureUnit].textureName = texture;
@@ -310,7 +294,7 @@
              GL11.glBindTexture(GL11.GL_TEXTURE_2D, texture);
          }
      }
-@@ -499,6 +568,8 @@
+@@ -499,6 +564,8 @@
              @Nullable IntBuffer pixels
          )
      {
@@ -319,7 +303,7 @@
          GL11.glTexImage2D(target, level, internalFormat, width, height, border, format, type, pixels);
      }
  
-@@ -514,6 +585,8 @@
+@@ -514,6 +581,8 @@
              IntBuffer pixels
          )
      {
@@ -328,7 +312,7 @@
          GL11.glTexSubImage2D(target, level, xOffset, yOffset, width, height, format, type, pixels);
      }
  
-@@ -521,12 +594,27 @@
+@@ -521,12 +590,27 @@
              int target, int level, int xOffset, int yOffset, int x, int y, int width, int height
          )
      {
@@ -357,7 +341,7 @@
      }
  
      public static void enableNormalize()
-@@ -544,6 +632,8 @@
+@@ -544,6 +628,8 @@
          if (mode != activeShadeModel)
          {
              activeShadeModel = mode;
@@ -366,7 +350,7 @@
              GL11.glShadeModel(mode);
          }
      }
-@@ -560,6 +650,8 @@
+@@ -560,6 +646,8 @@
  
      public static void viewport(int x, int y, int width, int height)
      {
@@ -375,7 +359,7 @@
          GL11.glViewport(x, y, width, height);
      }
  
-@@ -574,6 +666,8 @@
+@@ -574,6 +662,8 @@
              colorMaskState.green = green;
              colorMaskState.blue = blue;
              colorMaskState.alpha = alpha;
@@ -384,7 +368,7 @@
              GL11.glColorMask(red, green, blue, alpha);
          }
      }
-@@ -583,6 +677,8 @@
+@@ -583,6 +673,8 @@
          if (depth != clearState.depth)
          {
              clearState.depth = depth;
@@ -393,7 +377,7 @@
              GL11.glClearDepth(depth);
          }
      }
-@@ -598,73 +694,100 @@
+@@ -598,73 +690,100 @@
              clearState.color.green = green;
              clearState.color.blue = blue;
              clearState.color.alpha = alpha;
@@ -496,7 +480,7 @@
      }
  
      public static void rotate(Quaternion quaternionIn)
-@@ -715,6 +838,8 @@
+@@ -715,6 +834,8 @@
              colorState.green = colorGreen;
              colorState.blue = colorBlue;
              colorState.alpha = colorAlpha;
@@ -505,7 +489,7 @@
              GL11.glColor4f(colorRed, colorGreen, colorBlue, colorAlpha);
          }
      }
-@@ -726,11 +851,15 @@
+@@ -726,11 +847,15 @@
  
      public static void glTexCoord2f(float sCoord, float tCoord)
      {
@@ -521,7 +505,7 @@
          GL11.glVertex3f(x, y, z);
      }
  
-@@ -744,121 +873,223 @@
+@@ -744,121 +869,223 @@
  
      public static void glNormalPointer(int type, int stride, ByteBuffer buffer)
      {
@@ -746,7 +730,7 @@
          return GL11.glGetInteger(parameterName);
      }
  
-@@ -956,6 +1187,12 @@
+@@ -956,6 +1183,12 @@
                  {
                      this.currentState = state;
  

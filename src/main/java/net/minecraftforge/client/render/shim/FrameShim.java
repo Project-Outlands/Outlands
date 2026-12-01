@@ -612,17 +612,24 @@ public final class FrameShim implements ShimGl.Impl {
                 "Vulkan's clip depth always maps to [0, 1]; the range is not a piece of state this backend has");
     }
 
+    /** {@code GL_TEXTURE_GEN_MODE}, the one integer parameter of {@code glTexGeni}. */
+    private static final int GL_TEXTURE_GEN_MODE_PNAME = 9472;
+
     @Override
     public void glTexGeni(int coord, int pname, int value) {
         if (state() == null) {
             GL11.glTexGeni(coord, pname, value);
             return;
         }
-        // TC6's mirror block asks for GL_SPHERE_MAP, which computes a reflection vector per vertex from the eye-space
-        // normal. No stage of this pipeline generates texture coordinates; the mirror draws with the coordinates its
-        // vertices already carry, which is the flat texture rather than the reflection.
-        FrameStates.reportSkippedOnce("glTexGeni",
-                "texture-coordinate generation has no pipeline equivalent; the coordinates come from the vertices");
+        // TC6's mirror block asks for GL_SPHERE_MAP and Betweenlands' sky rift for GL_OBJECT_LINEAR. The coordinate is
+        // composed where the vertices are, from this state - see FrameStateVk.texGenST.
+        if (pname == GL_TEXTURE_GEN_MODE_PNAME) {
+            FrameStates.texGenMode(coord, value);
+        } else {
+            FrameStates.reportSkippedOnce("glTexGeni(" + pname + ")",
+                    "only the generation mode is an integer parameter; the planes arrive through glTexGenfv, which is"
+                            + " recorded");
+        }
     }
 
     @Override
@@ -631,8 +638,7 @@ public final class FrameShim implements ShimGl.Impl {
             GL11.glTexGenfv(coord, pname, params);
             return;
         }
-        FrameStates.reportSkippedOnce("glTexGeni",
-                "texture-coordinate generation has no pipeline equivalent; the coordinates come from the vertices");
+        FrameStates.texGenPlane(coord, pname, params);
     }
 
     @Override

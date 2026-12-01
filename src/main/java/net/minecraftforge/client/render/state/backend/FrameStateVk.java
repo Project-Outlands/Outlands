@@ -896,7 +896,6 @@ final class FrameStateVk implements FrameState {
     private static final int GL_EYE_PLANE = 9473;
     private final int[] texGenMode = new int[4];
     private final float[][] texGenPlane = new float[4][4];
-    private final boolean[] texGenEnabled = new boolean[4];
 
     @Override
     public void texGenMode(int glCoord, int mode) {
@@ -929,22 +928,20 @@ final class FrameStateVk implements FrameState {
     }
 
     @Override
-    public void texGenEnabled(int glCoord, boolean enabled) {
-        int coord = glCoord - GL_TEXTURE_GEN_S;
-        if (coord >= 0 && coord < 4) {
-            texGenEnabled[coord] = enabled;
-        }
-    }
-
-    @Override
     public boolean texGenActive() {
-        return texGenEnabled[0] || texGenEnabled[1];
+        // The enable bits are capabilities like any other: vanilla's BooleanState sends GL_TEXTURE_GEN_S through the
+        // same table it sends GL_BLEND through, so they are already recorded by the time a vertex asks.
+        return isEnabled(Capability.TEXTURE_GEN_S) || isEnabled(Capability.TEXTURE_GEN_T);
     }
 
     @Override
     public void texGenST(float x, float y, float z, float[] out) {
-        out[0] = texGenEnabled[0] ? generatedCoord(0, x, y, z) : out[0];
-        out[1] = texGenEnabled[1] ? generatedCoord(1, x, y, z) : out[1];
+        if (isEnabled(Capability.TEXTURE_GEN_S)) {
+            out[0] = generatedCoord(0, x, y, z);
+        }
+        if (isEnabled(Capability.TEXTURE_GEN_T)) {
+            out[1] = generatedCoord(1, x, y, z);
+        }
     }
 
     private float generatedCoord(int coord, float x, float y, float z) {

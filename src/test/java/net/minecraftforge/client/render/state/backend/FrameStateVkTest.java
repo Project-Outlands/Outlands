@@ -78,9 +78,13 @@ class FrameStateVkTest {
         // STENCIL_TEST (2960), which only a mod enables - Immersive Engineering's bottling machine. The count is
         // asserted so that adding a capability is a deliberate act rather than a side effect - and so that removing one,
         // which would make some draw silently unrepresented, fails here.
-        assertEquals(23, Capability.values().length);
+        // 23 as it stood, plus the four texture-generation coordinates Betweenlands' sky rift enables through the same
+        // table. The count is asserted so adding a capability stays a deliberate act.
+        assertEquals(27, Capability.values().length);
         assertEquals(Capability.LIGHT_0, Capability.ofGlEnum(16384));
         assertEquals(Capability.LIGHT_7, Capability.ofGlEnum(16391));
+        assertEquals(Capability.TEXTURE_GEN_S, Capability.ofGlEnum(3168));
+        assertEquals(Capability.TEXTURE_GEN_Q, Capability.ofGlEnum(3171));
 
         state.capability(Capability.DEPTH_TEST, true);
         state.capability(Capability.DEPTH_TEST, false);

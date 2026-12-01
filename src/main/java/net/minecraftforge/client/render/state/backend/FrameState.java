@@ -341,9 +341,6 @@ public interface FrameState {
     /** {@code glTexGenfv}: the plane coefficients for one coordinate. */
     default void texGenPlane(int glCoord, int pname, java.nio.FloatBuffer plane) {}
 
-    /** {@code glEnable/glDisable(GL_TEXTURE_GEN_S)} and its three neighbours. */
-    default void texGenEnabled(int glCoord, boolean enabled) {}
-
     /**
      * Whether any coordinate is generated rather than supplied, which is what decides if a vertex has to ask.
      */

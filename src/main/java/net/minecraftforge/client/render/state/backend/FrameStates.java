@@ -247,12 +247,6 @@ public final class FrameStates {
         }
     }
 
-    public static void texGenEnabled(int glCoord, boolean enabled) {
-        FrameState state = forNonGl();
-        if (state != null) {
-            state.texGenEnabled(glCoord, enabled);
-        }
-    }
 
 
     /**
