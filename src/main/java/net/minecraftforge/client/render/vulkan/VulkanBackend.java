@@ -197,11 +197,6 @@ public final class VulkanBackend implements RenderBackend {
             if (stream != null && frameState != null) {
                 stream.setLightmapTexture(frameState.lightmapTexture());
             }
-            // Recorded last, so it lands after everything the game drew - over the GUI, in the corner, where a
-            // missing or misplaced quad is unmistakable. Off unless -Doutlands.render.api.selftest=true.
-            if (api != null) {
-                ApiSelfTest.draw(api);
-            }
             // Whatever the game drew while building this frame is replayed inside it, then the next frame starts
             // collecting from empty.
             swapchain.setPendingDraws(net.minecraftforge.client.render.vertex.FrameDraws.drain());
@@ -217,41 +212,6 @@ public final class VulkanBackend implements RenderBackend {
             close();
         }
     }
-
-    /**
-     * The vertices and fragment the program self-test compiles, written the way a mod would hand them over.
-     *
-     * <p>Deliberately GLSL a mod could write: a plain {@code uniform vec4 Tint} and a sampler with an explicit binding.
-     * The plain uniform is what the preprocessor has to collect into a block - Vulkan has no loose uniforms - and the
-     * explicit {@code (set = 1, binding = 0)} is the convention the game's own shaders follow for textures.</p>
-     *
-     * <p><b>The quad's y is Vulkan's, not the game's.</b> This shader writes clip coordinates straight from the vertex
-     * position, so there is no projection matrix to convert: clip y=-1 is the top row of the window, which is why the
-     * top-left vertex carries v=0. A shader of the game's that multiplies by {@code ProjMat} instead lands mirrored -
-     * that is the orientation question the outline chain has to answer, and it is not one a self-test should guess
-     * at.</p>
-     */
-    private static final String SELF_TEST_VERTEX = """
-            #version 450
-            layout(location = 0) in vec4 Position;
-            layout(location = 2) in vec2 TexCoord;
-            layout(location = 0) out vec2 vUv;
-            void main() {
-                gl_Position = vec4(Position.xy, 0.0, 1.0);
-                vUv = TexCoord;
-            }
-            """;
-
-    private static final String SELF_TEST_FRAGMENT = """
-            #version 450
-            uniform vec4 Tint;
-            layout(set = 1, binding = 0) uniform sampler2D DiffuseSampler;
-            layout(location = 0) in vec2 vUv;
-            layout(location = 0) out vec4 fragColor;
-            void main() {
-                fragColor = vec4(texture(DiffuseSampler, vUv).rgb, 1.0) * Tint;
-            }
-            """;
 
     @Override
     public void setSwapInterval(int interval) {
