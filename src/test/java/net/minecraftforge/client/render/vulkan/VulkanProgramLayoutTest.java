@@ -59,10 +59,15 @@ class VulkanProgramLayoutTest {
     }
 
     @Test
-    void aShaderThatNeverAsksForABindingGetsOneThatFollowsItsBlock() {
-        // What a mod's own GLSL becomes: the preprocessor collects the plain uniforms into a block with binding 0, and
-        // shaderc numbers everything else it finds. The layout has to be read back from that, not assumed, because the
-        // sampler lands in set 0 beside the block rather than in a set of its own.
+    void aShaderThatNeverAsksForABindingGetsItsSamplerInSetOne() {
+        // What a mod's own GLSL becomes: the preprocessor collects the plain uniforms into a block, and gives every
+        // sampler that did not name a binding one in set 1.
+        //
+        // The reason is the failure this used to have. shaderc numbers auto-bound uniforms per module from zero, and a
+        // block declared in the *other* stage already owns set 0 binding 0 - so a stage holding only samplers put its
+        // first one on the block's binding, and the program was refused for a collision neither module could see. Set
+        // 1 is also where the game's own post-processing shaders put their textures, so this is the documented
+        // convention rather than a workaround.
         GlShaders.Program program = link("""
                 #version 120
                 void main() { gl_Position = vec4(0.0); }
@@ -74,15 +79,15 @@ class VulkanProgramLayoutTest {
                 """);
 
         List<List<VulkanProgram.Binding>> sets = VulkanProgram.describe(program);
-        assertEquals(1, sets.size(), "an auto-bound program uses one set");
-        assertEquals(2, sets.get(0).size(), "the block and the sampler share it");
-        assertEquals(0, program.samplerUniforms().get(0).descriptorSet(),
-                "an auto-bound sampler stays in the set its block is in: " + program.samplerUniforms());
-        assertEquals(1, program.samplerUniforms().get(0).binding(),
-                "and takes the binding after the block's, which the block keeps");
+        assertEquals(2, sets.size(), "the block's set and the samplers' set");
+        assertEquals(1, sets.get(1).size());
+        assertEquals("DiffuseSampler", sets.get(1).get(0).name());
+        assertEquals(1, program.samplerUniforms().get(0).descriptorSet(),
+                "the sampler is in set 1 of its own: " + program.samplerUniforms());
+        assertEquals(0, program.samplerUniforms().get(0).binding(),
+                "numbered from zero there, since nothing else is in that set");
         assertTrue(sets.get(0).stream().anyMatch(VulkanProgram.Binding::uniformBlock));
-        assertTrue(sets.get(0).stream().noneMatch(binding -> binding.binding() == 0 && !binding.uniformBlock()),
-                "the block keeps binding 0, so the sampler has to be somewhere else");
+        assertEquals(1, sets.get(0).size(), "the block is alone in its set");
     }
 
     @Test

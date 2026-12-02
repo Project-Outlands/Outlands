@@ -146,7 +146,129 @@ public final class GlslPreprocessor {
         }
         versionIndex = injectFixedFunctionBuiltins(rewritten, versionIndex, source, stage, terrainAttributes);
         int effectiveVersion = version < 140 ? 450 : version;
-        return wrapPlainUniforms(rewritten, versionIndex, effectiveVersion);
+        return String.join("\n", bindPlainSamplers(
+                wrapPlainUniforms(rewritten, versionIndex, effectiveVersion), effectiveVersion));
+    }
+
+    /**
+     * Gives every sampler in set 1 a binding of its own, unless the source already chose one.
+     *
+     * <p><b>Why an unbound sampler is a program that cannot be built.</b> {@code shaderc} is asked to auto-bind
+     * uniforms, and it does - per module, numbering from 0 in the set it was given. The uniform block this class
+     * synthesises takes set 0 binding 0, so a stage that declares only samplers puts its first one on that same
+     * binding, and the pipeline is refused with "a block and a sampler both at set 0 binding 0". The stage that made
+     * the block is a different module, so nothing inside either module can see the collision.</p>
+     *
+     * <p><b>Why set 1.</b> It is the convention the game's own post-processing shaders already write by hand, and the
+     * one the render API documents for mods: the block in set 0, the samplers in set 1. Following it here means a
+     * mod's plain {@code uniform sampler2D Albedo;} ends up where a mod that wrote the qualifier would have put
+     * it.</p>
+     *
+     * <p><b>Why below 4.20 is left alone.</b> A {@code layout} qualifier on a sampler is only legal from 4.20, and a
+     * source that said {@code #version 150} keeps its version. Those sources have no explicit binding on their block
+     * either, so the compiler's numbering assigns the two kinds distinct bindings and there is nothing to collide
+     * with.</p>
+     */
+    private static List<String> bindPlainSamplers(List<String> lines, int effectiveVersion) {
+        if (effectiveVersion < 420) {
+            return lines;
+        }
+        java.util.BitSet taken = new java.util.BitSet();
+        for (String line : lines) {
+            SamplerDeclaration declaration = samplerDeclaration(line);
+            if (declaration != null && declaration.binding() >= 0 && declaration.set() == 1) {
+                taken.set(declaration.binding());
+            }
+        }
+        List<String> bound = new ArrayList<>(lines);
+        int next = 0;
+        for (int i = 0; i < bound.size(); i++) {
+            String line = bound.get(i);
+            SamplerDeclaration declaration = samplerDeclaration(line);
+            if (declaration == null || declaration.binding() >= 0) {
+                continue;
+            }
+            while (taken.get(next)) {
+                next++;
+            }
+            taken.set(next);
+            int indent = 0;
+            while (indent < line.length() && Character.isWhitespace(line.charAt(indent))) {
+                indent++;
+            }
+            bound.set(i, line.substring(0, indent) + "layout(set = 1, binding = " + next + ") "
+                    + line.substring(indent));
+            next++;
+        }
+        return bound;
+    }
+
+    /** One sampler declaration: where its qualifier ends, and the set and binding it already states, if any. */
+    private record SamplerDeclaration(int set, int binding) {}
+
+    /**
+     * The sampler declaration on this line, or null when the line declares something else.
+     *
+     * <p>Recognised by the type rather than by "a line starting with uniform", because a sampler may carry a
+     * qualifier of its own: {@code layout(binding = 3) uniform sampler2D Albedo;} is a declaration a shader pack
+     * writes.</p>
+     */
+    private static SamplerDeclaration samplerDeclaration(String line) {
+        String trimmed = line.trim();
+        int uniform = indexOfWord(trimmed, "uniform");
+        if (uniform < 0) {
+            return null;
+        }
+        String after = trimmed.substring(uniform + "uniform".length()).trim();
+        if (!after.startsWith("sampler")) {
+            return null;
+        }
+        String qualifier = trimmed.substring(0, uniform);
+        return new SamplerDeclaration(qualifierValue(qualifier, "set"), qualifierValue(qualifier, "binding"));
+    }
+
+    /** The {@code name = 12} value inside a qualifier, or -1 when the qualifier does not state it. */
+    private static int qualifierValue(String qualifier, String name) {
+        int at = indexOfWord(qualifier, name);
+        if (at < 0) {
+            return -1;
+        }
+        int i = at + name.length();
+        while (i < qualifier.length() && Character.isWhitespace(qualifier.charAt(i))) {
+            i++;
+        }
+        if (i >= qualifier.length() || qualifier.charAt(i) != '=') {
+            return -1;
+        }
+        i++;
+        StringBuilder digits = new StringBuilder(3);
+        while (i < qualifier.length()) {
+            char c = qualifier.charAt(i);
+            if (!Character.isDigit(c)) {
+                break;
+            }
+            digits.append(c);
+            i++;
+        }
+        return digits.isEmpty() ? -1 : Integer.parseInt(digits.toString());
+    }
+
+    /** Where {@code word} starts in {@code text} as a whole identifier, or -1. */
+    private static int indexOfWord(String text, String word) {
+        int from = 0;
+        while (true) {
+            int at = text.indexOf(word, from);
+            if (at < 0) {
+                return -1;
+            }
+            boolean before = at == 0 || !Character.isJavaIdentifierPart(text.charAt(at - 1));
+            int end = at + word.length();
+            boolean after = end >= text.length() || !Character.isJavaIdentifierPart(text.charAt(end));
+            if (before && after) {
+                return at;
+            }
+            from = at + 1;
+        }
     }
 
     /**
@@ -356,7 +478,7 @@ public final class GlslPreprocessor {
      * not given an explicit binding - the compiler assigns one along with everything else, which is what keeps this
      * from having to know the pipeline layout.</p>
      */
-    private static String wrapPlainUniforms(List<String> lines, int versionIndex, int effectiveVersion) {
+    private static List<String> wrapPlainUniforms(List<String> lines, int versionIndex, int effectiveVersion) {
         List<String> members = new ArrayList<>();
         List<String> names = new ArrayList<>();
         List<String> kept = new ArrayList<>(lines.size());
@@ -371,7 +493,7 @@ public final class GlslPreprocessor {
             names.add(identifierOf(member));
         }
         if (members.isEmpty()) {
-            return String.join("\n", kept);
+            return kept;
         }
 
         // Rewrite uses. Declarations are already gone, so every remaining occurrence is a read.
@@ -399,7 +521,7 @@ public final class GlslPreprocessor {
         }
         block.add("} " + UNIFORM_BLOCK + ";");
         kept.addAll(versionIndex + 1, block);
-        return String.join("\n", kept);
+        return kept;
     }
 
     /** The declaration text of a plain uniform on this line, or null when the line is not one. */

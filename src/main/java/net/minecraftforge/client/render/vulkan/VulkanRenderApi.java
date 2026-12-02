@@ -132,7 +132,12 @@ final class VulkanRenderApi implements RenderApi {
                 CapabilityGroup.SCENE_INPUTS,
                 // A compute program is compiled, its storage buffers are bound by name, and a dispatch runs outside
                 // the rendering instance. Measured before either was claimed - see the commit that added them.
-                CapabilityGroup.COMPUTE, CapabilityGroup.STORAGE_BUFFERS, CapabilityGroup.INDIRECT_DRAW);
+                CapabilityGroup.COMPUTE, CapabilityGroup.STORAGE_BUFFERS, CapabilityGroup.INDIRECT_DRAW,
+                // A colour target in RGBA16_SFLOAT holds 4.0 - measured as x/(1+x) = 0.8, which a format that clamps
+                // at 1.0 would have halved. The same run measured the other half of the colour pipeline: a shader
+                // writing 0.25 into an RGBA8_SRGB target reads 0.25 back, so the write encodes as the sample
+                // decodes. Both were measured in one pixel, (204, 64, 192) against the expected (204, 64, 191).
+                CapabilityGroup.HDR_TARGET);
         if (attachments > 1) {
             // Only because it is implemented: a pass writes several attachments, a pipeline declares all of them, and
             // each attachment takes its own clear. Measured before this line existed - see the commit that added it.
@@ -997,6 +1002,31 @@ final class VulkanRenderApi implements RenderApi {
     }
 
     /**
+     * Refuses a format this device cannot render into and sample, by the name the mod used.
+     *
+     * <p><b>Why both usages, and not just the one the description names.</b> Every API texture is created able to be
+     * an attachment <em>and</em> a sampled input, because that is what makes a two-pass effect expressible with one
+     * image. So a format that can only be sampled is not usable here, and the query asks for exactly what the image
+     * will be given.</p>
+     */
+    private void requireFormat(net.minecraftforge.client.render.api.TextureFormat named, int format) {
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            org.lwjgl.vulkan.VkFormatProperties properties = org.lwjgl.vulkan.VkFormatProperties.calloc(stack);
+            org.lwjgl.vulkan.VK10.vkGetPhysicalDeviceFormatProperties(context.physicalDevice(), format, properties);
+            int optimal = properties.optimalTilingFeatures();
+            int needed = org.lwjgl.vulkan.VK10.VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT
+                    | org.lwjgl.vulkan.VK10.VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT;
+            if ((optimal & needed) != needed) {
+                throw UnsupportedCapability.notYet(backendId,
+                        named == net.minecraftforge.client.render.api.TextureFormat.RGBA16_SFLOAT
+                                ? CapabilityGroup.HDR_TARGET : CapabilityGroup.CORE,
+                        "a " + named + " texture: this device cannot both render into and sample that format"
+                                + " (optimal-tiling features 0x" + Integer.toHexString(optimal) + ")");
+            }
+        }
+    }
+
+    /**
      * Creates a texture, and refuses the shapes this backend cannot hold.
      *
      * <p>Refused by name rather than approximated: a cube map rendered as a 2D image is not a smaller version of the
@@ -1010,11 +1040,15 @@ final class VulkanRenderApi implements RenderApi {
         int format = switch (desc.format()) {
             case RGBA8_UNORM -> org.lwjgl.vulkan.VK10.VK_FORMAT_R8G8B8A8_UNORM;
             case RGBA8_SRGB -> org.lwjgl.vulkan.VK10.VK_FORMAT_R8G8B8A8_SRGB;
+            case RGBA16_SFLOAT -> org.lwjgl.vulkan.VK10.VK_FORMAT_R16G16B16A16_SFLOAT;
+            case R8_UNORM -> org.lwjgl.vulkan.VK10.VK_FORMAT_R8_UNORM;
             case DEPTH32 -> depthFormat;
-            case RGBA16_SFLOAT, R8_UNORM ->
-                    throw UnsupportedCapability.notYet(backendId, CapabilityGroup.CORE,
-                            "a " + desc.format() + " texture (only RGBA8 and DEPTH32 are implemented)");
         };
+        // Asked of the device before anything is created from it. Every one of these formats is required to be a colour
+        // attachment and samplable by the spec, but "required" and "this driver" are two different claims, and the
+        // failure without the query is a validation message from inside a frame's replay rather than a named refusal
+        // where the mod asked.
+        requireFormat(desc.format(), format);
         // Every API texture is created able to be rendered into as well as sampled: the document's whole point about
         // targets is that the same image is one pass's attachment and the next pass's input, and a usage flag is the
         // one thing that cannot be added afterwards.
