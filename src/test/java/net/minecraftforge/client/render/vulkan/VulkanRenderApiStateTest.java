@@ -98,12 +98,12 @@ class VulkanRenderApiStateTest {
         VulkanPipeline.PipelineState back = VulkanRenderApi.state(Topology.TRIANGLES, Blend.REPLACE, Depth.READ,
                 Cull.BACK, false, 1);
         assertTrue(back.cull());
-        assertFalse(back.cullFront());
+        assertEquals(2, back.cullFaces(), "GL_BACK: the faces that go are the back ones");
 
         VulkanPipeline.PipelineState front = VulkanRenderApi.state(Topology.TRIANGLES, Blend.REPLACE, Depth.READ,
                 Cull.FRONT, false, 1);
         assertTrue(front.cull());
-        assertTrue(front.cullFront(), "FRONT has to reach the pipeline as a side, not as 'cull something'");
+        assertEquals(1, front.cullFaces(), "FRONT has to reach the pipeline as a side, not as 'cull something'");
     }
 
     @Test

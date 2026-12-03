@@ -15,6 +15,15 @@ public final class DrawState {
     private int depthFunc;
     private boolean blend;
     private boolean cull;
+    /**
+     * {@code glCullFace}: 1028 front, 1029 back (GL's default), 1032 both.
+     *
+     * <p>It is not a detail. Betweenlands' rift sphere is drawn with {@code glCullFace(GL_FRONT)} so that the inside of
+     * the far half is what reaches the screen; culling the back faces instead drew the near half, whose projected
+     * texture coordinates all land outside the sky it samples - which appeared as a fan of triangles alternating
+     * between the sky and the edge of that texture.</p>
+     */
+    private int cullFace = 1029;
     private int blendSourceRgb;
     private int blendDestinationRgb;
     private int blendSourceAlpha;
@@ -194,6 +203,7 @@ public final class DrawState {
         this.depthFunc = other.depthFunc;
         this.blend = other.blend;
         this.cull = other.cull;
+        this.cullFace = other.cullFace;
         this.blendSourceRgb = other.blendSourceRgb;
         this.blendDestinationRgb = other.blendDestinationRgb;
         this.blendSourceAlpha = other.blendSourceAlpha;
@@ -293,6 +303,7 @@ public final class DrawState {
                 && depthFunc == other.depthFunc
                 && blend == other.blend
                 && cull == other.cull
+                && cullFace == other.cullFace
                 && blendSourceRgb == other.blendSourceRgb
                 && blendDestinationRgb == other.blendDestinationRgb
                 && blendSourceAlpha == other.blendSourceAlpha
@@ -354,6 +365,7 @@ public final class DrawState {
         this.depthFunc = state.depthFunc();
         this.blend = state.isEnabled(net.minecraftforge.client.render.state.backend.Capability.BLEND);
         this.cull = state.isEnabled(net.minecraftforge.client.render.state.backend.Capability.CULL_FACE);
+        this.cullFace = state.cullFace();
 
         int[] separate = state.blendFactors();
         if (separate != null) {
@@ -540,6 +552,14 @@ public final class DrawState {
     public int depthFunc() { return depthFunc; }
     public boolean blend() { return blend; }
     public boolean cull() { return cull; }
+
+    public int cullFace() { return cullFace; }
+
+    /**
+     * For a state built by hand rather than captured from a frame: the render API names a side directly, and the test
+     * that pins {@code GL_FRONT}/{@code GL_BACK} to the faces they cull has no frame to capture from.
+     */
+    public void cullFace(int glFace) { this.cullFace = glFace; }
     public int blendSourceRgb() { return blendSourceRgb; }
     public int blendDestinationRgb() { return blendDestinationRgb; }
     public int blendSourceAlpha() { return blendSourceAlpha; }

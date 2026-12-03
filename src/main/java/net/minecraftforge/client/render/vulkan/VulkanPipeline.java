@@ -171,7 +171,7 @@ final class VulkanPipeline implements AutoCloseable {
                          boolean flippedWinding, boolean stencilTest, int stencilFunc, int stencilReference,
                          int stencilCompareMask, int stencilWriteMask, int stencilFail, int stencilDepthFail,
                          int stencilPass, int blendEquation, int logicOp, int polygonModeFace, int polygonModeMode,
-                         boolean cullFront, int colorAttachmentCount) {
+                         int cullFaces, int colorAttachmentCount) {
         /** Every colour channel, which is what a pipeline built without a mask writes. */
         static final int ALL_CHANNELS = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT
                 | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
@@ -181,7 +181,7 @@ final class VulkanPipeline implements AutoCloseable {
             return new PipelineState(VK10Topology.TRIANGLE_LIST, true, true, 515, false, true,
                     GL_ONE, GL_ZERO, GL_ONE, GL_ZERO, ALL_CHANNELS, false,
                     false, 519, 0, 0xFFFFFFFF, 0xFFFFFFFF, 7680, 7680, 7680,
-                    GL_FUNC_ADD, GL_COPY, GL_FRONT_AND_BACK, GL_FILL, false, 1);
+                    GL_FUNC_ADD, GL_COPY, GL_FRONT_AND_BACK, GL_FILL, 0, 1);
         }
 
         /**
@@ -206,7 +206,18 @@ final class VulkanPipeline implements AutoCloseable {
                     state.stencilTest(), state.stencilComparison(), state.stencilReference(),
                     state.stencilCompareMask(), state.stencilWriteMask(), state.stencilFail(),
                     state.stencilDepthFail(), state.stencilPass(), state.blendEquation(), state.logicOp(),
-                    state.polygonModeFace(), state.polygonModeMode(), false, 1);
+                    state.polygonModeFace(), state.polygonModeMode(),
+                    // Which faces glCullFace named, as bits: 1 front, 2 back. It was hard-coded to "back" before,
+                    // which is only GL's default - a mod that culls the front faces drew them instead.
+                    // GL_FRONT is 1028 and GL_BACK is 1029 - the two are one apart and were the wrong way round
+                    // here once, which culled every GUI quad (the menu draws with GL_BACK) and left Betweenlands'
+                    // rift sphere drawing the half it meant to cull. Zero when culling is off, so that this field
+                    // always means "the faces that go" rather than "the faces that would go if it were on".
+                    !state.cull() ? 0 : switch (state.cullFace()) {
+                        case 1028 -> 1;             // GL_FRONT
+                        case 1032 -> 3;             // GL_FRONT_AND_BACK
+                        default -> 2;               // GL_BACK
+                    }, 1);
         }
 
         /** The state for translucent terrain (water, stained glass): blending enabled, depth write disabled. */
@@ -214,7 +225,7 @@ final class VulkanPipeline implements AutoCloseable {
             return new PipelineState(VK10Topology.TRIANGLE_LIST, true, false, 515, true, true,
                     770, 771, 1, 0, ALL_CHANNELS, false,
                     false, 519, 0, 0xFFFFFFFF, 0xFFFFFFFF, 7680, 7680, 7680,
-                    GL_FUNC_ADD, GL_COPY, GL_FRONT_AND_BACK, GL_FILL, false, 1);
+                    GL_FUNC_ADD, GL_COPY, GL_FRONT_AND_BACK, GL_FILL, 0, 1);
         }
     }
 
@@ -466,8 +477,11 @@ final class VulkanPipeline implements AutoCloseable {
                 // without the feature fails validation, which is the same shape as the line width and wideLines.
                 .polygonMode(polygonMode(state.polygonModeMode()))
                 .cullMode(!state.cull() ? org.lwjgl.vulkan.VK10.VK_CULL_MODE_NONE
-                        : state.cullFront() ? org.lwjgl.vulkan.VK10.VK_CULL_MODE_FRONT_BIT
-                        : VK_CULL_MODE_BACK_BIT)
+                        : (state.cullFaces() & 1) != 0 && (state.cullFaces() & 2) != 0
+                                ? org.lwjgl.vulkan.VK10.VK_CULL_MODE_FRONT_AND_BACK
+                                : (state.cullFaces() & 1) != 0
+                                        ? org.lwjgl.vulkan.VK10.VK_CULL_MODE_FRONT_BIT
+                                        : VK_CULL_MODE_BACK_BIT)
                 // An offscreen target is drawn with an inverted viewport so that its image ends up in GL's bottom-up
                 // order, and inverting y inverts which side of a triangle is counter-clockwise: a quad that was front
                 // facing becomes back facing and gets culled away. The front face is part of the pipeline state for

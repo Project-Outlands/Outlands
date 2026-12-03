@@ -642,7 +642,8 @@ final class VulkanRenderApi implements RenderApi {
                 // No stencil: the API has no stencil state, and a disabled test ignores every value here.
                 false, GL_ALWAYS, 0, 0xFFFFFFFF, 0xFFFFFFFF, GL_KEEP, GL_KEEP, GL_KEEP,
                 equation, GL_COPY, GL_FRONT_AND_BACK, GL_FILL,
-                cull == Cull.FRONT, Math.max(1, colorAttachmentCount));
+                // 1 front, 2 back: the render API's Cull.FRONT means the front faces are the ones that go.
+                cull == Cull.NONE ? 0 : cull == Cull.FRONT ? 1 : 2, Math.max(1, colorAttachmentCount));
     }
 
     static VulkanPipeline.VK10Topology topology(Topology topology) {
