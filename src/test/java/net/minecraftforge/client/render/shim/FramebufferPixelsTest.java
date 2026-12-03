@@ -32,7 +32,7 @@ class FramebufferPixelsTest {
     @Test
     void bgraBecomesRgba() {
         ByteBuffer out = ByteBuffer.allocate(8);
-        assertTrue(FramebufferPixels.write(BGRA_TOP_DOWN, 2, 1, request(RGBA, out)));
+        assertTrue(FramebufferPixels.write(BGRA_TOP_DOWN, 2, 1, request(RGBA, out), true));
         assertArrayEquals(new byte[] {(byte) 255, 0, 0, (byte) 255, 0, (byte) 255, 0, (byte) 255}, bytes(out, 8),
                 "red then green, in RGBA order");
     }
@@ -40,7 +40,7 @@ class FramebufferPixelsTest {
     @Test
     void bgraStaysBgra() {
         ByteBuffer out = ByteBuffer.allocate(8);
-        assertTrue(FramebufferPixels.write(BGRA_TOP_DOWN, 2, 1, request(BGRA, out)));
+        assertTrue(FramebufferPixels.write(BGRA_TOP_DOWN, 2, 1, request(BGRA, out), true));
         assertArrayEquals(BGRA_TOP_DOWN, bytes(out, 8), "a caller that asked for BGRA gets the copy as it is");
     }
 
@@ -51,15 +51,35 @@ class FramebufferPixelsTest {
                 (byte) 0, (byte) 0, (byte) 255, (byte) 255,
                 (byte) 0, (byte) 255, (byte) 0, (byte) 255};
         ByteBuffer out = ByteBuffer.allocate(8);
-        assertTrue(FramebufferPixels.write(topDown, 1, 2, request(RGBA, out)));
+        assertTrue(FramebufferPixels.write(topDown, 1, 2, request(RGBA, out), true));
         assertArrayEquals(new byte[] {0, (byte) 255, 0, (byte) 255, (byte) 255, 0, 0, (byte) 255}, bytes(out, 8),
                 "GL's first row is the framebuffer's bottom one, which is the green texel");
+    }
+
+    /**
+     * A render target's copy is already the right way up, because its image row 0 is GL's bottom row.
+     *
+     * <p>The window's image row 0 is the top of the screen, so a copy of the window has to be turned over to
+     * reach GL's order. A render target stores its rows the other way up - the stream's matrix is mirrored and
+     * the target's viewport mirrors it again - so its copy is already in GL's order and turning it over would
+     * be the bug: a mod that read its own framebuffer got the picture upside down.</p>
+     */
+    @Test
+    void aRenderTargetsCopyIsAlreadyTheRightWayUp() {
+        // A 1x2 framebuffer, in GL's order: the bottom row is red, the top row is green.
+        byte[] bottomUp = {
+                (byte) 0, (byte) 0, (byte) 255, (byte) 255,
+                (byte) 0, (byte) 255, 0, (byte) 255};
+        ByteBuffer out = ByteBuffer.allocate(8);
+        assertTrue(FramebufferPixels.write(bottomUp, 1, 2, request(RGBA, out), false));
+        assertArrayEquals(new byte[] {(byte) 255, 0, 0, (byte) 255, 0, (byte) 255, 0, (byte) 255}, bytes(out, 8),
+                "the red row is GL's first one, which is the bottom one");
     }
 
     @Test
     void rgbDropsAlpha() {
         ByteBuffer out = ByteBuffer.allocate(6);
-        assertTrue(FramebufferPixels.write(BGRA_TOP_DOWN, 2, 1, request(RGB, out)));
+        assertTrue(FramebufferPixels.write(BGRA_TOP_DOWN, 2, 1, request(RGB, out), true));
         assertArrayEquals(new byte[] {(byte) 255, 0, 0, 0, (byte) 255, 0}, bytes(out, 6), "three bytes per texel");
     }
 
@@ -67,7 +87,7 @@ class FramebufferPixelsTest {
     void theDestinationPositionIsRespected() {
         ByteBuffer out = ByteBuffer.allocate(16);
         out.position(8);
-        assertTrue(FramebufferPixels.write(BGRA_TOP_DOWN, 2, 1, request(RGBA, out)));
+        assertTrue(FramebufferPixels.write(BGRA_TOP_DOWN, 2, 1, request(RGBA, out), true));
         assertArrayEquals(new byte[] {(byte) 255, 0, 0, (byte) 255, 0, (byte) 255, 0, (byte) 255},
                 bytes(out, 8, 8), "the pixels start where the caller's buffer points");
     }
@@ -75,16 +95,16 @@ class FramebufferPixelsTest {
     @Test
     void anUnsupportedPairIsRefused() {
         ByteBuffer out = ByteBuffer.allocate(64);
-        assertFalse(FramebufferPixels.write(BGRA_TOP_DOWN, 2, 1, request(6403, out)), "GL_RED is not converted");
+        assertFalse(FramebufferPixels.write(BGRA_TOP_DOWN, 2, 1, request(6403, out), true), "GL_RED is not converted");
         assertFalse(FramebufferPixels.write(BGRA_TOP_DOWN, 2, 1,
-                new FrameDraws.ReadPixels(0, 0, 2, 1, RGBA, 5126, out)), "GL_FLOAT is not converted");
+                new FrameDraws.ReadPixels(0, 0, 2, 1, RGBA, 5126, out), true), "GL_FLOAT is not converted");
     }
 
     @Test
     void aDestinationThatIsTooSmallIsAnError() {
         ByteBuffer out = ByteBuffer.allocate(4);
         assertThrows(IllegalArgumentException.class,
-                () -> FramebufferPixels.write(BGRA_TOP_DOWN, 2, 1, request(RGBA, out)));
+                () -> FramebufferPixels.write(BGRA_TOP_DOWN, 2, 1, request(RGBA, out), true));
     }
 
     private static FrameDraws.ReadPixels request(int format, ByteBuffer out) {

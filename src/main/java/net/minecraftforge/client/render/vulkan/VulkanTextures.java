@@ -596,7 +596,7 @@ final class VulkanTextures implements AutoCloseable {
 
     /** One recorded read-back: where the pixels go and what they were copied into. */
     private record Readback(net.minecraftforge.client.render.vertex.FrameDraws.ReadPixels request, VulkanBuffer buffer,
-                            int width, int height) {}
+                            int width, int height, boolean rowsTopDown) {}
 
     /**
      * Records {@code glReadPixels}: the current target's rectangle into a host-visible buffer.
@@ -608,8 +608,22 @@ final class VulkanTextures implements AutoCloseable {
                     FrameRenderTarget target, int slot) {
         int width = Math.max(1, Math.min(read.width(), target.width() - Math.max(0, read.x())));
         int height = Math.max(1, Math.min(read.height(), target.height() - Math.max(0, read.y())));
+        // GL's framebuffer origin is the bottom-left and Vulkan's is the top-left, but the two targets do not
+        // agree on which of them their rows are stored in. The window's image row 0 is the top of the screen:
+        // its viewport is inverted, so GL's top row lands there. A render target's image row 0 is GL's *bottom*
+        // row: the stream's matrix is mirrored and the target's viewport mirrors it again, which is also why
+        // the sampler flips a target's v when a vanilla shader reads it.
+        //
+        // So the rectangle sits at a different place in the image for each, and the rows come out the right way
+        // up for one and upside down for the other. Reading a render target used to turn its rows over a second
+        // time, so a mod that read its own framebuffer got the picture upside down.
+        boolean rowsTopDown = !target.flipsVertically();
+        int imageY = rowsTopDown
+                ? target.height() - Math.max(0, read.y()) - height
+                : Math.max(0, read.y());
+        imageY = Math.max(0, Math.min(imageY, target.height() - height));
         VulkanBuffer buffer = VulkanBuffer.createReadback(context.device(), context, width * height * 4);
-        pendingReads[slot].add(new Readback(read, buffer, width, height));
+        pendingReads[slot].add(new Readback(read, buffer, width, height, rowsTopDown));
 
         try (MemoryStack stack = MemoryStack.stackPush()) {
             org.lwjgl.vulkan.VkImageMemoryBarrier2.Buffer toTransfer =
@@ -631,15 +645,16 @@ final class VulkanTextures implements AutoCloseable {
                             .pImageMemoryBarriers(toTransfer));
 
             // GL's framebuffer origin is the bottom-left and Vulkan's is the top-left, so the rectangle is converted
-            // here and the rows are handed to the caller in GL's order - bottom row first - by the fill below.
-            int topDownY = target.height() - read.y() - height;
+            // The rectangle's place in the image, and the rows it hands to the caller, are the two halves of
+            // the same question: which way up is this target's row 0. The offset is computed above, where the
+            // two targets are told apart.
             org.lwjgl.vulkan.VkBufferImageCopy.Buffer region =
                     org.lwjgl.vulkan.VkBufferImageCopy.calloc(1, stack);
             region.get(0).bufferOffset(0L).bufferRowLength(0).bufferImageHeight(0);
             region.get(0).imageSubresource()
                     .aspectMask(org.lwjgl.vulkan.VK10.VK_IMAGE_ASPECT_COLOR_BIT)
                     .mipLevel(0).baseArrayLayer(0).layerCount(1);
-            region.get(0).imageOffset().set(Math.max(0, read.x()), Math.max(0, topDownY), 0);
+            region.get(0).imageOffset().set(Math.max(0, read.x()), imageY, 0);
             region.get(0).imageExtent().set(width, height, 1);
             org.lwjgl.vulkan.VK10.vkCmdCopyImageToBuffer(commandBuffer, target.colorImage(),
                     org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, buffer.handle(), region);
@@ -684,7 +699,7 @@ final class VulkanTextures implements AutoCloseable {
                 // The window's image is BGRA on every driver measured, and the copy above takes it as it is.
                 byte[] bgra = readback.buffer().read(readback.width() * readback.height() * 4);
                 net.minecraftforge.client.render.shim.FramebufferPixels.write(bgra, readback.width(),
-                        readback.height(), readback.request());
+                        readback.height(), readback.request(), readback.rowsTopDown());
                 // The frame dump's own read-back, if this is it: its pixels arrive here, after the frame's fence, so
                 // the dump that asked for them cannot contain them and they are written under their own heading.
                 FrameDump.onReadback(readback.request().destination(), readback.width(), readback.height());

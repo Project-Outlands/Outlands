@@ -24,13 +24,19 @@ public final class FramebufferPixels {
     private FramebufferPixels() {}
 
     /**
-     * Writes {@code bgra} (rows top-down, as copied) into the request's destination, in the request's layout and GL's
-     * row order.
+     * Writes {@code bgra} into the request's destination, in the request's layout and GL's row order.
      *
+     * @param rowsTopDown whether the copy's rows came out top-down, which is the case for the window and
+     *                     not for a render target: the window's image row 0 is the top of the screen, and a
+     *                     render target's image row 0 is GL's bottom row, because the stream's matrix is
+     *                     mirrored and the target's viewport mirrors it again. A copy of the window is
+     *                     therefore upside down on its own and has to be turned over; a copy of a target is
+     *                     already in GL's order.
      * @return whether the request is one this method converts
      */
     public static boolean write(byte[] bgra, int width, int height,
-                                net.minecraftforge.client.render.vertex.FrameDraws.ReadPixels request) {
+                                net.minecraftforge.client.render.vertex.FrameDraws.ReadPixels request,
+                                boolean rowsTopDown) {
         int format = request.format();
         if (request.type() != GL_UNSIGNED_BYTE || (format != GL_RGBA && format != GL_BGRA && format != GL_RGB)) {
             return false;
@@ -48,8 +54,9 @@ public final class FramebufferPixels {
         // GL_RGBA and GL_RGB both name the channels red-first; only GL_BGRA wants the copy's own order.
         boolean swap = format != GL_BGRA;
         for (int row = 0; row < height; row++) {
-            // GL's row 0 is the bottom of the framebuffer; the copy's row 0 is the top.
-            int source = (height - 1 - row) * width * 4;
+            // GL's row 0 is the bottom of the framebuffer. The copy's row 0 is the top of the picture when
+            // the copy came out top-down, and GL's own bottom row when it did not.
+            int source = (rowsTopDown ? height - 1 - row : row) * width * 4;
             int rowStart = at + row * width * channels;
             for (int column = 0; column < width; column++) {
                 int from = source + column * 4;
