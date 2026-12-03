@@ -112,6 +112,24 @@ final class VulkanTextures implements AutoCloseable {
     private final VulkanImage white;
     private final long whiteSampler;
     private final long whiteSet;
+
+    /**
+     * One copy of a target's colour, per frame slot, for draws that sample the image they are drawing into.
+     *
+     * <p><b>Why this exists.</b> A GL driver lets a shader sample the colour attachment it renders to - the value is
+     * whatever was last written - and Betweenlands' rift does exactly that: it renders the overworld sky into a
+     * framebuffer, then draws the rift dome into that same framebuffer while sampling it. In Vulkan that is a layout
+     * conflict rather than a slow path: the descriptor says {@code SHADER_READ_ONLY} while the image is
+     * {@code ATTACHMENT_OPTIMAL}, and the reads are undefined. Measured: ten validation errors a frame, and a rift that
+     * never appears.</p>
+     *
+     * <p>The semantics given here instead: the first draw that samples the target it draws into gets a copy of the
+     * target as it stood at that moment, and later such draws in the same frame reuse it. That is the GL behaviour,
+     * made a snapshot.</p>
+     */
+    private final VulkanImage[] snapshots = new VulkanImage[VulkanSwapchain.FRAMES_IN_FLIGHT];
+    private final long[] snapshotSets = new long[VulkanSwapchain.FRAMES_IN_FLIGHT];
+    private final int[] snapshotTarget = new int[VulkanSwapchain.FRAMES_IN_FLIGHT];
     /** Whether the white stand-in image has been filled; it cannot be written before a command buffer exists. */
     private boolean whiteUploaded;
 
@@ -536,8 +554,44 @@ final class VulkanTextures implements AutoCloseable {
      * vertex buffer. Calling it earlier would free memory a pending copy still reads.</p>
      */
     void releaseSlot(int slot) {
+        // A snapshot belongs to the frame that took it: the next frame's target contents are different.
+        snapshotTarget[slot] = 0;
         stagingPool.addAll(pendingStaging[slot]);
         pendingStaging[slot].clear();
+    }
+
+    /**
+     * A descriptor set holding this target's colour as it stands now, for a draw that would otherwise sample the image
+     * it is rendering into.
+     *
+     * <p>The caller must have ended its rendering instance: this moves the target out of the attachment layout, blits
+     * it, and puts it back.</p>
+     *
+     * @param targetTexture the target's colour handle, which is the number the draw asked to sample
+     * @return the descriptor set to bind for that sampler
+     */
+    long snapshotOf(VkCommandBuffer commandBuffer, FrameRenderTarget target, int targetTexture, int slot) {
+        boolean fresh = snapshots[slot] == null || snapshots[slot].width() != target.width()
+                || snapshots[slot].height() != target.height() || snapshots[slot].format() != target.colorFormat();
+        if (fresh) {
+            if (snapshots[slot] != null) {
+                snapshots[slot].close();
+                snapshotSets[slot] = 0L;
+            }
+            snapshots[slot] = VulkanImage.createColorAttachment(context.device(), context, target.width(),
+                    target.height(), target.colorFormat());
+            snapshotSets[slot] = descriptors.allocate(snapshots[slot].view(),
+                    sampler(new SamplerKey(9728, 9728, 33071, 33071, 0)));
+        } else if (snapshotTarget[slot] == targetTexture) {
+            return snapshotSets[slot];
+        }
+        // The rectangle rule the framebuffer copies already use: the same full-frame copy, whose vertical flip
+        // blitFromFramebuffer handles.
+        FrameDraws.FramebufferCopy whole = new FrameDraws.FramebufferCopy(targetTexture, 0, 0, 0,
+                0, 0, target.width(), target.height(), false);
+        snapshots[slot].blitFromFramebuffer(commandBuffer, whole, target);
+        snapshotTarget[slot] = targetTexture;
+        return snapshotSets[slot];
     }
 
     /** One recorded read-back: where the pixels go and what they were copied into. */

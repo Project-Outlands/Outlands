@@ -392,6 +392,14 @@ final class VulkanStream implements AutoCloseable {
             // from the vertices alone. Binding the white stand-in is that, expressed as data.
             textureSets[i] = state.samplesTexture() ? descriptorSetOf(state.texture())
                     : textures.whiteDescriptorSet();
+            if (state.samplesTexture() && renderTargets != null
+                    && renderTargets.byTextureId(state.texture()) != null) {
+                // A sampled texture that is also a render target: the two numbers that decide whether this draw reads
+                // the target or a copy of it. The dump's own `tex=` is the GL handle the draw asked for; the set is
+                // what the descriptor actually binds, and they are not the same thing once a snapshot is involved.
+                FrameDump.note("draw " + i + " samples target " + state.texture() + " via set 0x"
+                        + Long.toHexString(textureSets[i]));
+            }
         }
 
         long loopStartedAt = SPLIT ? System.nanoTime() : 0L;
@@ -653,6 +661,24 @@ final class VulkanStream implements AutoCloseable {
                 }
                 long headStartedAt = SPLIT ? System.nanoTime() : 0L;
                 FrameDraws.Draw draw = (FrameDraws.Draw) op;
+                // A draw that samples the colour attachment it is drawing into. GL allows it and returns whatever was
+                // last written; Vulkan has no such state, so the image is copied once and the copy is sampled. The
+                // instance has to close for the copy and reopen afterwards, exactly as a framebuffer copy does - and
+                // for the same reason the caches are invalidated: the new instance starts with no pipeline bound and
+                // the full-extent viewport.
+                if (current.textureId() != 0 && draw.state().samplesTexture()
+                        && draw.state().texture() == current.textureId()) {
+                    vkCmdEndRendering(commandBuffer);
+                    textureSets[indexOfOp + 1] = textures.snapshotOf(commandBuffer, current, current.textureId(),
+                            slot);
+                    current.beginRendering(commandBuffer);
+                    appliedViewport[0] = Integer.MIN_VALUE;
+                    appliedScissor[0] = Integer.MIN_VALUE;
+                    boundPipeline = 0L;
+                    boundSet = 0L;
+                    boundIndexBuffer = 0L;
+                    streamSetsStale = true;
+                }
                 indexOfOp++;
                 // The main menu's seven blur passes used to be skipped here: twelve-vertex quads that sample the copy
                 // and draw it back into the corner of the framebuffer they came from, which was measured to turn the

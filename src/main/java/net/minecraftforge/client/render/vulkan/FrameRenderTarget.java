@@ -66,6 +66,16 @@ interface FrameRenderTarget {
     default void requestFrameRetention() {}
 
     /** The colour image being drawn into, in the layout the instance leaves it in. */
+    /**
+     * The texture handle this target's colour attachment is sampled under, or {@code 0} for the window.
+     *
+     * <p>What the replay compares a draw's sampler against: sampling the image a pass is writing into is what a GL
+     * driver lets a mod do and what Vulkan forbids, so the draw that does it has to be recognised by handle.</p>
+     */
+    default int textureId() {
+        return 0;
+    }
+
     long colorImage();
 
     /**
