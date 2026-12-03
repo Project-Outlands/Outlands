@@ -1209,6 +1209,12 @@ final class FrameStateVk implements FrameState {
 
     @Override
     public void color(float red, float green, float blue, float alpha) {
+        if (vertexColor[0] != red || vertexColor[1] != green
+                || vertexColor[2] != blue || vertexColor[3] != alpha) {
+            // A display list being recorded has just been told a colour: its vertices keep it, and a replay of that
+            // list must not overwrite them with whatever is current when it is called.
+            net.minecraftforge.client.render.state.backend.DisplayLists.noteColorChanged();
+        }
         vertexColor[0] = red;
         vertexColor[1] = green;
         vertexColor[2] = blue;

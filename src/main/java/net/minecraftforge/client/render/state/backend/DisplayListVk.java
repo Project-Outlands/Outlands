@@ -33,6 +33,21 @@ final class DisplayListVk implements DisplayListBackend {
 
     private final Int2ObjectMap<List<Draw>> lists = new Int2ObjectLinkedOpenHashMap<>();
     private final Int2ObjectMap<List<Draw>> inProgress = new Int2ObjectOpenHashMap<>();
+    /**
+     * The lists that set the colour themselves, by name.
+     *
+     * <p>GL replays a list's <i>commands</i>, so a vertex inside it takes whatever colour is current when the list
+     * is called - unless the list called {@code glColor} itself, in which case the vertex keeps what the list gave
+     * it. Recording the bytes bakes the colour in either way, which is right for the second case and wrong for the
+     * first: Betweenlands sets a translucent black and calls its sky dome, and the three fog layers over the rift
+     * came out four to six times too opaque - enough to erase the rift's content, which is what the window read-back
+     * measured (bright before those layers, gone after).</p>
+     */
+    private final Int2ObjectMap<Boolean> setsOwnColor = new Int2ObjectOpenHashMap<>();
+    /** Whether the list being recorded has changed the colour since {@code glNewList}. */
+    private boolean colorSetWhileRecording;
+    /** A reusable copy of a stored draw with its colours replaced, for a replay that has to recolour. */
+    private byte[] recoloured = new byte[0];
     private final DrawState cachedCallState = new DrawState();
     private Integer recording;
     /** Whether the list being recorded also draws its commands, i.e. {@code GL_COMPILE_AND_EXECUTE}. */
@@ -71,6 +86,19 @@ final class DisplayListVk implements DisplayListBackend {
         // this did, made it a crash in the creative inventory.
         compileAndExecute = glMode == 4865;
         inProgress.put(id, new ArrayList<>());
+        colorSetWhileRecording = false;
+    }
+
+    /**
+     * Tells the list being recorded that the current colour changed.
+     *
+     * <p>Called from the frame state when {@code glColor} runs while a list is open. That is the one case where a
+     * replay must keep the recorded colours: the list chose them.</p>
+     */
+    void noteColorChanged() {
+        if (recording != null) {
+            colorSetWhileRecording = true;
+        }
     }
 
     @Override
@@ -81,6 +109,7 @@ final class DisplayListVk implements DisplayListBackend {
         int id = recording;
         List<Draw> raw = inProgress.remove(id);
         lists.put(id, consolidate(raw));
+        setsOwnColor.put(Integer.valueOf(id), Boolean.valueOf(colorSetWhileRecording));
         recording = null;
         compileAndExecute = false;
     }
@@ -153,11 +182,69 @@ final class DisplayListVk implements DisplayListBackend {
         var state = net.minecraftforge.client.render.state.backend.FrameStates.instance();
         if (state != null) {
             cachedCallState.captureFrom(state);
+            boolean recolour = !Boolean.TRUE.equals(setsOwnColor.get(id));
+            float[] color = state.currentColor();
             for (int i = 0; i < draws.size(); i++) {
                 Draw draw = draws.get(i);
+                if (recolour && color != null && color.length >= 4) {
+                    ByteBuffer data = recoloured(draw, color);
+                    if (data != null) {
+                        FrameDraws.record(draw.layout(), draw.mode(), draw.vertexCount(), data, cachedCallState);
+                        continue;
+                    }
+                }
                 FrameDraws.record(draw.layout(), draw.mode(), draw.vertexCount(), draw.vertices(), cachedCallState);
             }
         }
+    }
+
+    /**
+     * The stored bytes with every vertex's colour replaced by the current one, or {@code null} when this draw's
+     * layout carries no four-component byte colour to replace.
+     *
+     * <p>Copied rather than patched in place: the list is replayed again next frame, under another colour.</p>
+     */
+    private ByteBuffer recoloured(Draw draw, float[] color) {
+        VertexLayout layout = draw.layout();
+        int stride = layout.stride();
+        int colorAt = -1;
+        for (VertexLayout.Attribute attribute : layout.attributes()) {
+            if (attribute.usage() == net.minecraft.client.renderer.vertex.VertexFormatElement.EnumUsage.COLOR
+                    && attribute.count() >= 4
+                    && attribute.type() == net.minecraft.client.renderer.vertex.VertexFormatElement.EnumType.UBYTE) {
+                colorAt = attribute.offset();
+                break;
+            }
+        }
+        if (colorAt < 0 || colorAt + 4 > stride) {
+            return null;
+        }
+        byte[] stored = draw.vertices();
+        int bytes = draw.vertexCount() * stride;
+        if (stored.length < bytes) {
+            return null;
+        }
+        if (recoloured.length < bytes) {
+            recoloured = new byte[Math.max(bytes, recoloured.length * 2)];
+        }
+        System.arraycopy(stored, 0, recoloured, 0, bytes);
+        byte r = toByte(color[0]);
+        byte g = toByte(color[1]);
+        byte b = toByte(color[2]);
+        byte a = toByte(color[3]);
+        for (int vertex = 0; vertex < draw.vertexCount(); vertex++) {
+            int at = vertex * stride + colorAt;
+            recoloured[at] = r;
+            recoloured[at + 1] = g;
+            recoloured[at + 2] = b;
+            recoloured[at + 3] = a;
+        }
+        return ByteBuffer.wrap(recoloured, 0, bytes).order(java.nio.ByteOrder.nativeOrder());
+    }
+
+    private static byte toByte(float value) {
+        int scaled = Math.round(value * 255.0F);
+        return (byte) Math.max(0, Math.min(255, scaled));
     }
 
     @Override
@@ -165,6 +252,7 @@ final class DisplayListVk implements DisplayListBackend {
         for (int i = 0; i < range; i++) {
             lists.remove(id + i);
             inProgress.remove(id + i);
+            setsOwnColor.remove(id + i);
         }
     }
 
@@ -173,6 +261,11 @@ final class DisplayListVk implements DisplayListBackend {
         List<Draw> draws = lists.get(id);
         return draws == null ? 0 : draws.size();
     }
+
+    // The list stores vertices and nothing else: a draw whose texture coordinates are projective would lose the flag
+    // that says so, and replaying it would sample the atlas at an undivided coordinate. Nothing in the pack compiles
+    // one - the only projective user draws its sphere straight through glVertex - so this is written down rather than
+    // guarded against.
 
     /** Appends one draw to the list being recorded, if any. Returns whether it was consumed. */
     boolean capture(VertexLayout layout, int mode, int vertexCount, ByteBuffer data) {

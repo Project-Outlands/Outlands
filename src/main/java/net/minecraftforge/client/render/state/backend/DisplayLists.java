@@ -33,6 +33,18 @@ public final class DisplayLists {
         return !RenderBackendSelection.glPath() && VK.capture(layout, mode, vertexCount, data);
     }
 
+    /**
+     * Tells the list being recorded that the current colour changed, so a replay keeps what the list chose.
+     *
+     * <p>Called from the frame state when {@code glColor} runs. A list that never calls it takes the colour that is
+     * current when it is replayed, which is what GL does and what the recorded bytes cannot know.</p>
+     */
+    public static void noteColorChanged() {
+        if (!RenderBackendSelection.glPath()) {
+            VK.noteColorChanged();
+        }
+    }
+
     /** The Vulkan instance, for diagnostics and tests. */
     public static DisplayListBackend instance() {
         return VK;

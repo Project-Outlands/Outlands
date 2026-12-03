@@ -1,15 +1,19 @@
 package net.minecraftforge.client.render.state.backend;
 
 import net.minecraft.client.renderer.vertex.DefaultVertexFormats;
+import net.minecraft.client.renderer.vertex.VertexFormatElement;
+import net.minecraftforge.client.render.NonGlTestBackend;
 import net.minecraftforge.client.render.vertex.FrameDraws;
 import net.minecraftforge.client.render.vertex.VertexLayout;
 
 import org.junit.jupiter.api.Test;
 
 import java.nio.ByteBuffer;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -159,5 +163,104 @@ class DisplayListVkTest {
         lists.delete(id, 2);
         assertEquals(0, lists.drawCount(id));
         assertDoesNotThrow(() -> lists.call(id));
+    }
+
+    /** The colour attribute's offset in the canonical layout, which is what a replay rewrites. */
+    private static int colorOffset(VertexLayout layout) {
+        for (VertexLayout.Attribute attribute : layout.attributes()) {
+            if (attribute.usage() == VertexFormatElement.EnumUsage.COLOR) {
+                return attribute.offset();
+            }
+        }
+        throw new IllegalStateException("the canonical layout has no colour attribute");
+    }
+
+    private static int[] coloursOf(FrameDraws.Draw draw) {
+        VertexLayout layout = draw.layout();
+        int at = colorOffset(layout);
+        int stride = layout.stride();
+        int[] out = new int[draw.vertexCount() * 4];
+        for (int vertex = 0; vertex < draw.vertexCount(); vertex++) {
+            for (int channel = 0; channel < 4; channel++) {
+                out[vertex * 4 + channel] = draw.vertices()[vertex * stride + at + channel] & 0xFF;
+            }
+        }
+        return out;
+    }
+
+    /**
+     * A list replayed under another colour takes that colour, which is what GL does.
+     *
+     * <p>GL replays a list's commands, so a vertex inside it takes the colour that is current when the list is
+     * called. Recording the bytes bakes in the colour that was current while it was compiled, and Betweenlands' sky
+     * shows the difference: it sets a translucent black and calls its sky dome, and the three fog layers over the
+     * rift came out four to six times too opaque - enough to erase the rift's content.</p>
+     */
+    @Test
+    void aReplayTakesTheColourThatIsCurrentWhenItIsCalled() {
+        NonGlTestBackend.select();
+        FrameDraws.beginCollecting();
+        try {
+            DisplayListVk lists = (DisplayListVk) DisplayLists.instance();
+            int id = lists.generate(1);
+            lists.begin(id, GL_COMPILE);
+            lists.capture(layout(), GL_QUADS, 4, vertices(1));
+            lists.end();
+
+            FrameState state = FrameStates.forNonGl();
+            assertNotNull(state, "the test selected a non-GL backend");
+            state.color(0.0F, 0.0F, 0.0F, 0.25F);
+            lists.call(id);
+
+            List<FrameDraws.Operation> ops = FrameDraws.drain();
+            assertEquals(1, ops.size(), "expected one replayed draw, got " + ops);
+            int[] colours = coloursOf((FrameDraws.Draw) ops.get(0));
+            for (int vertex = 0; vertex < 4; vertex++) {
+                assertEquals(0, colours[vertex * 4], "red");
+                assertEquals(0, colours[vertex * 4 + 1], "green");
+                assertEquals(0, colours[vertex * 4 + 2], "blue");
+                assertEquals(64, colours[vertex * 4 + 3], "alpha, 0.25 as a byte");
+            }
+        } finally {
+            NonGlTestBackend.restore();
+        }
+    }
+
+    /** The one case that must not be recoloured: a list that called {@code glColor} itself chose those colours. */
+    @Test
+    void aListThatSetsItsOwnColourKeepsIt() {
+        NonGlTestBackend.select();
+        FrameDraws.beginCollecting();
+        try {
+            DisplayListVk lists = (DisplayListVk) DisplayLists.instance();
+            FrameState state = FrameStates.forNonGl();
+            assertNotNull(state, "the test selected a non-GL backend");
+            int id = lists.generate(1);
+            lists.begin(id, GL_COMPILE);
+            state.color(1.0F, 0.0F, 0.0F, 1.0F);
+            lists.capture(layout(), GL_QUADS, 4, vertices(1));
+            lists.end();
+
+            // The colour the list chose is now behind us; the replay must not overwrite it with this one.
+            state.color(0.0F, 0.0F, 0.0F, 0.25F);
+            lists.call(id);
+
+            List<FrameDraws.Operation> ops = FrameDraws.drain();
+            assertEquals(1, ops.size(), "expected one replayed draw, got " + ops);
+            int[] colours = coloursOf((FrameDraws.Draw) ops.get(0));
+            // The stored bytes are 0, 1, 2, ... so vertex n's colour is (12 + 28n, 13 + 28n, 14 + 28n, 15 + 28n).
+            for (int vertex = 0; vertex < 4; vertex++) {
+                assertEquals(12 + 28 * vertex, colours[vertex * 4],
+                        "the recorded red survives; colours=" + java.util.Arrays.toString(colours));
+                assertEquals(15 + 28 * vertex, colours[vertex * 4 + 3],
+                        "the recorded alpha survives; colours=" + java.util.Arrays.toString(colours));
+            }
+        } finally {
+            NonGlTestBackend.restore();
+        }
+    }
+
+    private static VertexLayout layout() {
+        return VertexLayout.of(DefaultVertexFormats.BLOCK);
     }
 }
