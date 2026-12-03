@@ -376,6 +376,9 @@ public final class FrameDraws {
 
     /** The target the recorded operations currently draw into; {@code 0} is the window's image. */
     private static int recordingTarget;
+    /** The size of {@link #recordingTarget}: a clear covers the whole target, and the viewport may not say its size. */
+    private static int recordingTargetWidth;
+    private static int recordingTargetHeight;
     private static final List<Operation> DRAINED_DRAWS = new ArrayList<>(1024);
     private static final List<Draw> DRAW_POOL = new ArrayList<>(1024);
     private static int poolCursor = 0;
@@ -401,6 +404,8 @@ public final class FrameDraws {
             ACTIVE_DRAWS.clear();
             poolCursor = 0;
             recordingTarget = 0;
+            recordingTargetWidth = 0;
+            recordingTargetHeight = 0;
             collecting = true;
         }
     }
@@ -668,6 +673,8 @@ public final class FrameDraws {
         synchronized (LOCK) {
             ACTIVE_DRAWS.add(new TargetBind(target, width, height, setViewport));
             recordingTarget = target;
+            recordingTargetWidth = width;
+            recordingTargetHeight = height;
         }
         return true;
     }
@@ -683,6 +690,20 @@ public final class FrameDraws {
     public static int recordingTarget() {
         synchronized (LOCK) {
             return recordingTarget;
+        }
+    }
+
+    /** The width of the target recorded operations are drawing into, or 0 when nothing has said. */
+    public static int recordingTargetWidth() {
+        synchronized (LOCK) {
+            return recordingTargetWidth;
+        }
+    }
+
+    /** The height of the target recorded operations are drawing into, or 0 when nothing has said. */
+    public static int recordingTargetHeight() {
+        synchronized (LOCK) {
+            return recordingTargetHeight;
         }
     }
 

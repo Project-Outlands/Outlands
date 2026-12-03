@@ -1409,12 +1409,126 @@ final class FrameStateVk implements FrameState {
         if (recording != null) {
             recording.requestClear(glMask);
         }
-        if (net.minecraftforge.client.render.vertex.FrameDraws.isCollecting()) {
+        if (!net.minecraftforge.client.render.vertex.FrameDraws.isCollecting()) {
+            return;
+        }
+        // glClear is gated by three write masks, and a backend that clears an attachment outright has no way to honour
+        // any of them: vkCmdClearAttachments writes all four channels, vkCmdClearAttachments for the depth aspect
+        // writes depth whatever glDepthMask says. Betweenlands' rift is the case that found this - it sets
+        // colorMask(false,false,false,true), clears, and expects the sky it just drew to survive, so that what it
+        // samples afterwards is "sky colour, rift alpha". Clearing the colour outright destroyed the sky, and the
+        // rift became a black hole with a transparent middle.
+        int effective = glMask;
+        if ((glMask & GL_COLOR_BUFFER_BIT) != 0) {
+            if (colorChannelsMasked()) {
+                // A partially masked colour clear is a write of the enabled channels and a leave-alone of the rest,
+                // which is exactly a full-screen quad through a pipeline whose colour write mask is the mask.
+                effective &= ~GL_COLOR_BUFFER_BIT;
+                recordMaskedColorClear();
+            } else if (!anyColorChannelEnabled()) {
+                effective &= ~GL_COLOR_BUFFER_BIT;
+            }
+        }
+        if ((glMask & GL_DEPTH_BUFFER_BIT) != 0 && !depthMask) {
+            effective &= ~GL_DEPTH_BUFFER_BIT;
+        }
+        if ((glMask & GL_STENCIL_BUFFER_BIT) != 0 && stencilWriteMask == 0) {
+            effective &= ~GL_STENCIL_BUFFER_BIT;
+        }
+        if (effective != 0) {
             net.minecraftforge.client.render.vertex.FrameDraws.recordClear(
-                    glMask, clearColor.clone(), clearDepth, clearStencil,
+                    effective, clearColor.clone(), clearDepth, clearStencil,
                     isEnabled(Capability.SCISSOR_TEST), scissor.clone(),
                     net.minecraftforge.client.render.shim.FramebufferBinds.draw());
         }
+    }
+
+    /** Whether {@code glColorMask} leaves any channel writable at all. */
+    private boolean anyColorChannelEnabled() {
+        return colorMask[0] || colorMask[1] || colorMask[2] || colorMask[3];
+    }
+
+    /** Whether {@code glColorMask} leaves any channel unwritable, which a plain attachment clear cannot express. */
+    private boolean colorChannelsMasked() {
+        return !(colorMask[0] && colorMask[1] && colorMask[2] && colorMask[3]);
+    }
+
+    /**
+     * Writes exactly the channels {@code glColorMask} allows, leaving the others as they are.
+     *
+     * <p>A full-screen quad rather than a clear, because Vulkan's clear is all-or-nothing per attachment. The pipeline
+     * carries {@code colorWriteMask}, so the channels that must survive are never written in the first place; blending
+     * is off, so what is written is the clear colour rather than a mix with what was there.</p>
+     *
+     * <p><b>Why the vertices are transformed by the identity.</b> A clear covers the target, not the viewport, so the
+     * quad is authored in clip space and the viewport is set to the whole target. Doing it the other way - a quad in
+     * window coordinates through the projection - would put a clear at the mercy of whatever matrix the game had
+     * loaded, which is the state the mod is calling this from.</p>
+     */
+    private void recordMaskedColorClear() {
+        // The target's own size, not the viewport's: a clear covers the target even when a smaller viewport is set,
+        // and Betweenlands binds its sky framebuffer without reapplying the window's viewport.
+        int targetWidth = net.minecraftforge.client.render.vertex.FrameDraws.recordingTargetWidth();
+        int targetHeight = net.minecraftforge.client.render.vertex.FrameDraws.recordingTargetHeight();
+        if (targetWidth <= 0 || targetHeight <= 0) {
+            targetWidth = Math.max(1, viewport[2]);
+            targetHeight = Math.max(1, viewport[3]);
+        }
+        float[] identity = {
+                1, 0, 0, 0,
+                0, 1, 0, 0,
+                0, 0, 1, 0,
+                0, 0, 0, 1};
+        boolean scissorOn = isEnabled(Capability.SCISSOR_TEST);
+        net.minecraftforge.client.render.vertex.DrawState state = new net.minecraftforge.client.render.vertex.DrawState(
+                identity,
+                false, false, 519,                       // depth test off, GL_ALWAYS
+                false, false,                            // blending off, culling off
+                1, 0, 1, 0,                              // GL_ONE, GL_ZERO: the factors an unblended write uses
+                0, scissorOn, scissor.clone(),           // texture 0, which the backend resolves to its white image
+                clearColor.clone(),
+                true, false, 0.0F, 519,                  // textured against white, no alpha test
+                new int[] {0, 0, targetWidth, targetHeight},
+                colorMask.clone(),
+                null, false, null, null, null);
+        // The clear colour is the vertex colour, so a texture matrix must not touch the coordinates.
+        state.textureCoordinatesFinal();
+
+        java.nio.ByteBuffer data = java.nio.ByteBuffer.allocate(4 * CLEAR_VERTEX_BYTES)
+                .order(java.nio.ByteOrder.nativeOrder());
+        putClearVertex(data, -1.0F, -1.0F);
+        putClearVertex(data, 1.0F, -1.0F);
+        putClearVertex(data, 1.0F, 1.0F);
+        putClearVertex(data, -1.0F, 1.0F);
+        data.flip();
+        net.minecraftforge.client.render.vertex.FrameDraws.record(
+                net.minecraftforge.client.render.vertex.VertexLayout.of(net.minecraft.client.renderer.vertex.DefaultVertexFormats.BLOCK),
+                7, 4, data, state);
+    }
+
+    /** The canonical BLOCK layout's stride, which is what the replay path converts from. */
+    private static final int CLEAR_VERTEX_BYTES = 28;
+
+    /** A colour component as the RGBA8 byte the vertex format stores. */
+    private static byte toByte(float value) {
+        int scaled = Math.round(value * 255.0F);
+        return (byte) Math.max(0, Math.min(255, scaled));
+    }
+
+    /** One vertex of the masked clear's quad, in the canonical BLOCK layout the replay path reads. */
+    private void putClearVertex(java.nio.ByteBuffer out, float x, float y) {
+        out.putFloat(x);
+        out.putFloat(y);
+        out.putFloat(0.0F);
+        out.put((byte) toByte(clearColor[0]));
+        out.put((byte) toByte(clearColor[1]));
+        out.put((byte) toByte(clearColor[2]));
+        out.put((byte) toByte(clearColor[3]));
+        out.putFloat(0.0F);
+        out.putFloat(0.0F);
+        // Full brightness: the quad is a clear, not something the sun lights.
+        out.putShort((short) 0xFFFF);
+        out.putShort((short) 0xFFFF);
     }
 
     private MatrixStack currentStack() {
