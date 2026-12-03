@@ -35,7 +35,8 @@ public final class VertexConverter {
 
     private static final int POSITION_OFFSET = 0;
     private static final int COLOR_OFFSET = 12;
-    private static final int UV_OFFSET = 16;
+    /** Where the canonical layout keeps the texture coordinate; the frame dump reads a converted vertex here. */
+    public static final int UV_OFFSET = 16;
     private static final int LIGHTMAP_OFFSET = 24;
 
     /** Full lightmap: both components at their maximum, which is what an unlit-input vertex should look like. */

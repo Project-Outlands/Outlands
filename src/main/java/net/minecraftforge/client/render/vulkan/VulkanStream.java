@@ -365,6 +365,24 @@ final class VulkanStream implements AutoCloseable {
                     ds.lightingEnabled(), ds.normalMatrix(), ds.lighting(),
                     ds.textureMatrix(),
                     targetVbo, currentVertexOffset);
+            if (FrameDump.active() && ds.textureMatrix() != null && draw.vertexCount() > 0) {
+                // What the conversion actually produced, for a draw whose texture matrix is not the identity. The
+                // recorded draw carries the coordinates the game handed over, so a mask that samples the wrong texel
+                // cannot be told from the operation list - only from the two numbers the matrix turned them into.
+                int stride = VertexConverter.STRIDE;
+                float[] matrix = ds.textureMatrix();
+                FrameDump.note(String.format(java.util.Locale.ROOT,
+                        "draw %d tex=%d converted uv: v0=(%.4f,%.4f) v1=(%.4f,%.4f) of %d  matrix row0=(%.4f,%.4f,%.4f)"
+                                + " row1=(%.4f,%.4f,%.4f) row3=(%.4f,%.4f,%.4f,%.4f)",
+                        i, ds.texture(),
+                        targetVbo.getFloat(currentVertexOffset + VertexConverter.UV_OFFSET),
+                        targetVbo.getFloat(currentVertexOffset + VertexConverter.UV_OFFSET + 4),
+                        targetVbo.getFloat(currentVertexOffset + stride + VertexConverter.UV_OFFSET),
+                        targetVbo.getFloat(currentVertexOffset + stride + VertexConverter.UV_OFFSET + 4),
+                        draw.vertexCount(),
+                        matrix[0], matrix[4], matrix[12], matrix[1], matrix[5], matrix[13],
+                        matrix[3], matrix[7], matrix[11], matrix[15]));
+            }
             if (ds.shadeModel() == GL_FLAT) {
                 // After the loop, because flat shading is a property of the primitive and the colours are finished by
                 // then - which is also how GL's own flat shading carries the lighting across a face.
@@ -785,6 +803,20 @@ final class VulkanStream implements AutoCloseable {
                 // the fields by hand would have gone on reusing a pipeline across a stencil change, silently.
                 long stateStartedAt = SPLIT ? System.nanoTime() : 0L;
                 VulkanPipeline.PipelineState wanted = VulkanPipeline.PipelineState.of(topo, ds, targetFlipsWinding);
+                if (FrameDump.active() && renderTargets != null
+                        && renderTargets.byTextureId(ds.texture()) != null) {
+                    // What the pipeline for a draw that samples a render target was built with. The dump's own line
+                    // carries the GL state; the winding is the renderer's own decision, and a sphere drawn inside-out
+                    // with the wrong front face is culled away entirely - which looks exactly like a texture that
+                    // sampled nothing.
+                    FrameDump.note(String.format(java.util.Locale.ROOT,
+                            "draw %d samples target %d: topology=%s flippedWinding=%b cull=%b cullFaces=%d"
+                                    + " blend=(%d,%d,%d,%d) projective=%b alphaTest=%b/%d/%.3f",
+                            indexOfOp, ds.texture(), topo, wanted.flippedWinding(), wanted.cull(), wanted.cullFaces(),
+                            wanted.srcColor(), wanted.dstColor(), wanted.srcAlpha(), wanted.dstAlpha(),
+                            ds.projectiveTextureCoordinates(),
+                            ds.alphaTest(), ds.alphaComparison(), ds.alphaReference()));
+                }
                 VulkanPipeline pipeline;
                 if (cachedPipeline != null && wanted.equals(cachedPipelineState)) {
                     pipeline = cachedPipeline;

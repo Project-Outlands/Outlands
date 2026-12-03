@@ -516,6 +516,15 @@ final class FrameStateVk implements FrameState {
 
     @Override
     public void capability(Capability capability, boolean enable) {
+        if ((capability == Capability.BLEND || capability == Capability.ALPHA_TEST
+                || capability == Capability.TEXTURE_2D)
+                && net.minecraftforge.client.render.vulkan.FrameDump.active()
+                && isEnabled(capability) != enable) {
+            // The enable bits a mod sets right before a draw, in the order it sets them. A draw whose recorded state
+            // disagrees with the mod's own sequence is a recording fault; one that agrees is the mod's intent.
+            net.minecraftforge.client.render.vulkan.FrameDump.note("state: " + capability + ' '
+                    + (enable ? "on" : "off"));
+        }
         if (capability == Capability.TEXTURE_2D) {
             net.minecraftforge.client.render.texture.TextureBackend tb =
                     net.minecraftforge.client.render.texture.TextureBackends.forNonGl();
@@ -1209,6 +1218,19 @@ final class FrameStateVk implements FrameState {
 
     @Override
     public void color(float red, float green, float blue, float alpha) {
+        if (net.minecraftforge.client.render.vulkan.FrameDump.active()
+                && (vertexColor[0] != red || vertexColor[1] != green
+                        || vertexColor[2] != blue || vertexColor[3] != alpha)) {
+            // Who changed the colour, and to what. A mod that sets a colour and then draws a display list is the case
+            // this exists for: GL applies the *current* colour to a list that contains no glColor of its own, so a
+            // recorded colour that disagrees with the last glColor4f is a recording fault rather than a mod's.
+            // The caller, because a colour the game never asked for is a colour something wrote behind its back:
+            // GlStateManager caches the current colour and skips glColor4f when the value it is asked for is the one
+            // it remembers. Anything that changes the colour without going through that cache makes the game's next
+            // restore a no-op, and the wrong colour then applies to every draw until something else changes it.
+            net.minecraftforge.client.render.vulkan.FrameDump.note(String.format(java.util.Locale.ROOT,
+                    "state: color=(%.3f,%.3f,%.3f,%.3f) from %s", red, green, blue, alpha, caller()));
+        }
         if (vertexColor[0] != red || vertexColor[1] != green
                 || vertexColor[2] != blue || vertexColor[3] != alpha) {
             // A display list being recorded has just been told a colour: its vertices keep it, and a replay of that
@@ -1359,6 +1381,14 @@ final class FrameStateVk implements FrameState {
 
     @Override
     public void viewport(int x, int y, int width, int height) {
+        if (net.minecraftforge.client.render.vulkan.FrameDump.active()
+                && (viewport[0] != x || viewport[1] != y || viewport[2] != width || viewport[3] != height)) {
+            // Rolling, not per frame: a viewport left wrong by an earlier frame has no note inside the frame it
+            // damages, and "the menu is drawn into 256x256" is exactly that shape.
+            net.minecraftforge.client.render.vulkan.FrameDump.remember("viewport " + width + 'x' + height + '@'
+                    + x + ',' + y + " (was " + viewport[2] + 'x' + viewport[3] + "@" + viewport[0] + ','
+                    + viewport[1] + ") from " + caller());
+        }
         viewport[0] = x;
         viewport[1] = y;
         viewport[2] = width;
@@ -1447,6 +1477,20 @@ final class FrameStateVk implements FrameState {
                     isEnabled(Capability.SCISSOR_TEST), scissor.clone(),
                     net.minecraftforge.client.render.shim.FramebufferBinds.draw());
         }
+    }
+
+    /** The first stack frame outside this renderer, for a diagnostic that has to name who set some state. */
+    private static String caller() {
+        for (StackTraceElement frame : new Throwable().getStackTrace()) {
+            String name = frame.getClassName();
+            if (!name.startsWith("net.minecraftforge.client.render.") && !name.startsWith("java.")
+                    && !name.startsWith("jdk.") && !name.startsWith("sun.")
+                    // GlStateManager only forwards; the interesting frame is its caller's.
+                    && !name.equals("net.minecraft.client.renderer.GlStateManager")) {
+                return name.substring(name.lastIndexOf('.') + 1) + '.' + frame.getMethodName();
+            }
+        }
+        return "?";
     }
 
     /** Whether {@code glColorMask} leaves any channel writable at all. */
@@ -1699,6 +1743,10 @@ final class FrameStateVk implements FrameState {
 
     @Override
     public void pushAttributes(int glMask) {
+        if (net.minecraftforge.client.render.vulkan.FrameDump.active()) {
+            net.minecraftforge.client.render.vulkan.FrameDump.remember(
+                    "pushAttrib mask=0x" + Integer.toHexString(glMask) + " from " + caller());
+        }
         // The state is recorded first, because it holds the stack depths to restore to - recording after the push
         // would save the post-push depth and the pop would keep whatever the block pushed.
         SavedState saved = new SavedState();
@@ -1717,6 +1765,10 @@ final class FrameStateVk implements FrameState {
 
     @Override
     public void popAttributes() {
+        if (net.minecraftforge.client.render.vulkan.FrameDump.active()) {
+            net.minecraftforge.client.render.vulkan.FrameDump.remember("popAttrib viewport now " + viewport[2] + 'x'
+                    + viewport[3] + " from " + caller());
+        }
         SavedState saved = savedAttributes.poll();
         if (saved == null) {
             throw new IllegalStateException("popAttrib without a matching pushAttrib");

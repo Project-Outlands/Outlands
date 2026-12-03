@@ -87,9 +87,232 @@ public final class FrameDump {
     }
 
     /** Adds one line to the frame being recorded, tagged with its number so it can be lined up with its operations. */
+    /**
+     * The last few state changes, kept across frames.
+     *
+     * <p>A frame is dumped after it is recorded, so a state that was already wrong when the frame began has no note
+     * inside it - the change happened in a frame nobody wrote down. This keeps the tail of those changes so the frame
+     * that inherits the damage can still say where it came from.</p>
+     */
+    private static final java.util.ArrayDeque<String> RECENT = new java.util.ArrayDeque<>();
+    private static final int RECENT_LIMIT = 32;
+
+    /** Records a line for the rolling log, whether or not a frame is armed: it is for the frame that comes next. */
+    public static void remember(String line) {
+        if (!ENABLED) {
+            return;
+        }
+        synchronized (RECENT) {
+            RECENT.addLast((frames + 1) + " " + line);
+            while (RECENT.size() > RECENT_LIMIT) {
+                RECENT.removeFirst();
+            }
+        }
+    }
+
     public static void note(String line) {
         if (active()) {
-            notes.add(frames + " " + line);
+            // The operation count at the moment the note was written. Notes are buffered and written after the frame's
+            // operations, so without this a note cannot be placed between two draws - and "the colour was green when
+            // this draw was recorded" versus "the colour was green earlier and something restored it" is exactly the
+            // difference this number settles.
+            notes.add(frames + " @" + FrameDraws.pending() + ' ' + line);
+        }
+    }
+
+    /** One read-back this diagnostic asked for, waiting for its pixels. */
+    private record PendingReadback(ByteBuffer buffer, int target, int frame, int opIndex) {}
+
+    /**
+     * The read-backs asked for in the frames being dumped, in the order they were recorded.
+     *
+     * <p>Matched by destination buffer when the pixels arrive, because they arrive after the frame's fence and in the
+     * order they were recorded - a frame's own dump cannot contain them, so each is written under its own heading.</p>
+     */
+    private static final java.util.List<PendingReadback> pendingReadbacks = new java.util.ArrayList<>();
+
+    /** How many target switches one dumped frame may read back; the rift alone switches twice. */
+    private static final int MAX_READBACKS_PER_FRAME = 4;
+
+    /** The texture ids that are render targets in the frame being written, so a draw sampling one can be recognised. */
+    private static final java.util.Set<Integer> sampledTargets = new java.util.HashSet<>();
+
+    /**
+     * Asks for the contents of a render target at the moment a dumped frame leaves it.
+     *
+     * <p><b>Why this exists.</b> Betweenlands' sky rift is a chain whose every link is state: the overworld sky is
+     * rendered into a framebuffer, a mask pass multiplies that framebuffer's alpha by {@code 1 - mask}, and a sphere
+     * then samples the result with {@code SRC_ALPHA} blending. When the rift comes out dim, the draw list cannot say
+     * which link broke - the mask's uv, the destination alpha the mask multiplied, or the texture the mask was bound
+     * to all look the same from outside. Reading the alpha the framebuffer actually holds settles it, and the shape of
+     * it says which link: a rift-shaped hole in a field of ones means the mask sampled correctly, a flat zero means
+     * the destination alpha was never set or the mask read white, and a flat one means the mask never drew.</p>
+     *
+     * <p>Every switch away from a render target, not the first: the rift's framebuffer is left twice - once after its
+     * first clear and once after the mask - and the second is the one that answers the question. Capped, because the
+     * entity-outline chain and the main menu's blur passes switch targets too and a read-back is a full-frame copy.</p>
+     */
+    private static void insertTargetReadbacks(List<FrameDraws.Operation> ops) {
+        int target = 0;
+        int width = 0;
+        int height = 0;
+        // The window's size, which a bind to it does not always carry: the game binds it with (0, 0) whenever it
+        // means "the size it already is", and a read-back sized from that would ask for nothing.
+        int windowWidth = 0;
+        int windowHeight = 0;
+        int inserted = 0;
+        // A draw that samples a render target, and whether the one before this op was one: the read-back that says
+        // what such a draw put on the window belongs at the end of that run, before whatever is drawn over it.
+        boolean samplingRun = false;
+        for (int i = 0; i < ops.size() && inserted < MAX_READBACKS_PER_FRAME
+                && pendingReadbacks.size() < 2 * MAX_READBACKS_PER_FRAME; i++) {
+            FrameDraws.Operation at = ops.get(i);
+            if (at instanceof FrameDraws.Draw draw && target == 0
+                    && sampledTargets.contains(draw.state().texture())) {
+                samplingRun = true;
+                continue;
+            }
+            if (samplingRun && !(at instanceof FrameDraws.TargetBind)) {
+                samplingRun = false;
+                if (windowWidth > 0 && windowHeight > 0) {
+                    ByteBuffer buffer = ByteBuffer.allocateDirect(windowWidth * windowHeight * 4)
+                            .order(ByteOrder.nativeOrder());
+                    pendingReadbacks.add(new PendingReadback(buffer, 0, frames, i));
+                    ops.add(i, new FrameDraws.ReadPixels(0, 0, windowWidth, windowHeight, 6408, 5121, buffer));
+                    inserted++;
+                    i++;
+                }
+                continue;
+            }
+            if (!(at instanceof FrameDraws.TargetBind bind)) {
+                continue;
+            }
+            if (target != 0 && bind.target() != target && width > 0 && height > 0) {
+                ByteBuffer buffer = ByteBuffer.allocateDirect(width * height * 4).order(ByteOrder.nativeOrder());
+                pendingReadbacks.add(new PendingReadback(buffer, target, frames, i));
+                // GL_RGBA + GL_UNSIGNED_BYTE, which FramebufferPixels writes bottom row first - GL's own order, so the
+                // map printed below is flipped back to read top-down.
+                ops.add(i, new FrameDraws.ReadPixels(0, 0, width, height, 6408, 5121, buffer));
+                inserted++;
+                i++;
+            }
+            target = bind.target();
+            width = bind.width();
+            height = bind.height();
+            if (bind.target() == 0 && bind.width() > 0 && bind.height() > 0) {
+                windowWidth = bind.width();
+                windowHeight = bind.height();
+            }
+        }
+    }
+
+    /**
+     * The pixels of a read-back this diagnostic asked for, once they have arrived.
+     *
+     * <p>Called from the texture cache when a frame's pending reads are filled, which is after that frame's fence.
+     * Anything that is not one of this diagnostic's own buffers is ignored.</p>
+     */
+    public static void onReadback(ByteBuffer destination, int width, int height) {
+        if (!ENABLED || destination == null || width <= 0 || height <= 0) {
+            return;
+        }
+        PendingReadback pending = null;
+        for (int i = 0; i < pendingReadbacks.size(); i++) {
+            if (pendingReadbacks.get(i).buffer() == destination) {
+                pending = pendingReadbacks.remove(i);
+                break;
+            }
+        }
+        if (pending == null) {
+            return;
+        }
+        StringBuilder out = new StringBuilder(4096);
+        out.append("# readback of target ").append(pending.target()).append(" after frame ").append(pending.frame())
+                .append(" (left at operation ").append(pending.opIndex()).append("): ")
+                .append(width).append('x').append(height).append('\n');
+        int pixels = width * height;
+        int alphaMin = 255;
+        int alphaMax = 0;
+        long alphaSum = 0;
+        long redSum = 0;
+        long greenSum = 0;
+        long blueSum = 0;
+        int opaque = 0;
+        for (int i = 0; i < pixels; i++) {
+            int base = i * 4;
+            int red = destination.get(base) & 0xFF;
+            int green = destination.get(base + 1) & 0xFF;
+            int blue = destination.get(base + 2) & 0xFF;
+            int alpha = destination.get(base + 3) & 0xFF;
+            alphaMin = Math.min(alphaMin, alpha);
+            alphaMax = Math.max(alphaMax, alpha);
+            alphaSum += alpha;
+            redSum += red;
+            greenSum += green;
+            blueSum += blue;
+            if (alpha > 127) {
+                opaque++;
+            }
+        }
+        out.append(String.format(Locale.ROOT,
+                "  alpha: min=%d max=%d mean=%.2f  pixels>127: %d (%.3f%%)  rgb mean=(%.1f,%.1f,%.1f)%n",
+                alphaMin, alphaMax, alphaSum / (double) pixels, opaque, 100.0 * opaque / pixels,
+                redSum / (double) pixels, greenSum / (double) pixels, blueSum / (double) pixels));
+        // A coarse map of the mean alpha per cell, top row first. A rift-shaped hole in a field of ones is the mask
+        // working; a field of zeros is the destination alpha or the texture; a field of ones is a mask that never drew.
+        int columns = 64;
+        int rows = Math.max(1, Math.min(24, (int) Math.round(columns * height / (double) width)));
+        out.append("  alpha map (top row first, ' '=0 .. '@'=255):\n");
+        for (int row = 0; row < rows; row++) {
+            out.append("   |");
+            int y0 = height - 1 - (int) ((row + 1) * height / (double) rows);
+            int y1 = height - 1 - (int) (row * height / (double) rows);
+            for (int column = 0; column < columns; column++) {
+                int x0 = (int) (column * width / (double) columns);
+                int x1 = Math.max(x0 + 1, (int) ((column + 1) * width / (double) columns));
+                long sum = 0;
+                int count = 0;
+                for (int y = Math.max(0, y0); y <= Math.min(height - 1, y1); y++) {
+                    for (int x = x0; x < Math.min(width, x1); x++) {
+                        sum += destination.get((y * width + x) * 4 + 3) & 0xFF;
+                        count++;
+                    }
+                }
+                double mean = count == 0 ? 0.0 : sum / (double) count;
+                out.append(" .:-=+*#%@".charAt(Math.min(9, (int) (mean / 25.6))));
+            }
+            out.append("|\n");
+        }
+        int brightColumns = 64;
+        int brightRows = Math.max(1, Math.min(24, (int) Math.round(brightColumns * height / (double) width)));
+        out.append("  brightness map (top row first, ' '=0 .. '@'=255):\n");
+        for (int row = 0; row < brightRows; row++) {
+            out.append("   |");
+            int y0 = height - 1 - (int) ((row + 1) * height / (double) brightRows);
+            int y1 = height - 1 - (int) (row * height / (double) brightRows);
+            for (int column = 0; column < brightColumns; column++) {
+                int x0 = (int) (column * width / (double) brightColumns);
+                int x1 = Math.max(x0 + 1, (int) ((column + 1) * width / (double) brightColumns));
+                long sum = 0;
+                int count = 0;
+                for (int y = Math.max(0, y0); y <= Math.min(height - 1, y1); y++) {
+                    for (int x = x0; x < Math.min(width, x1); x++) {
+                        int base = (y * width + x) * 4;
+                        sum += (destination.get(base) & 0xFF) + (destination.get(base + 1) & 0xFF)
+                                + (destination.get(base + 2) & 0xFF);
+                        count += 3;
+                    }
+                }
+                double mean = count == 0 ? 0.0 : sum / (double) count;
+                out.append(" .:-=+*#%@".charAt(Math.min(9, (int) (mean / 25.6))));
+            }
+            out.append("|\n");
+        }
+        try {
+            Files.writeString(Path.of("logs/outlands-frame-dump.txt"), out,
+                    StandardOpenOption.CREATE, StandardOpenOption.APPEND);
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
         }
     }
 
@@ -115,9 +338,38 @@ public final class FrameDump {
         if (!requested) {
             dumps++;
         }
+        sampledTargets.clear();
+        for (FrameDraws.Operation op : ops) {
+            if (op instanceof FrameDraws.TargetBind bind && bind.target() != 0) {
+                sampledTargets.add(bind.target());
+            }
+        }
+        insertTargetReadbacks(ops);
         StringBuilder out = new StringBuilder(1 << 16);
         out.append("# frame ").append(frames).append(", ").append(ops.size()).append(" operations")
                 .append(requested ? " (requested)" : "").append('\n');
+        // Before the operations: the state changes from the frames that led here, so a frame that begins with a
+        // viewport of 256x256 says which call left it that way.
+        synchronized (RECENT) {
+            for (String earlier : RECENT) {
+                out.append("  earlier: ").append(earlier).append('\n');
+            }
+        }
+        // What the game was told about the backend. A mod that branches on a capability takes the branch for the
+        // backend it thinks it is on, and a picture that differs between backends is often this and not a draw.
+        try {
+            out.append("  caps: framebufferSupported=")
+                    .append(net.minecraft.client.renderer.OpenGlHelper.framebufferSupported)
+                    .append(" fboEnabled=")
+                    .append(net.minecraft.client.Minecraft.getMinecraft().gameSettings.fboEnable)
+                    .append(" shadersSupported=")
+                    .append(net.minecraft.client.renderer.OpenGlHelper.areShadersSupported())
+                    .append(" gameSettings.fboEnable=")
+                    .append(net.minecraft.client.Minecraft.getMinecraft().gameSettings.fboEnable)
+                    .append('\n');
+        } catch (RuntimeException e) {
+            out.append("  caps: unavailable (").append(e).append(")\n");
+        }
         int index = 0;
         // Which image a draw lands in is the difference between an outline that never reached its target and one
         // that got lost inside the chain, and it is not visible from the draw itself.
@@ -212,12 +464,42 @@ public final class FrameDump {
                     .append(" tex=").append(state.texture())
                     .append(" tgt=").append(target)
                     .append(" overlay=").append(state.overlayMode())
+                    // Fog is per draw and mixes toward its own colour, so a draw that comes out a flat wrong tint with
+                    // no gradient is usually this: a distance that is wrong, or fog that should be off.
+                    .append(state.fogEnabled()
+                            ? String.format(Locale.ROOT, " fog=mode%d %.1f..%.1f col=(%.2f,%.2f,%.2f)",
+                                    state.fogMode(), state.fogStart(), state.fogEnd(),
+                                    state.fogColor()[0], state.fogColor()[1], state.fogColor()[2])
+                            : " fog=off")
                     .append(" proj=").append(projection(state.programBlock()))
+                    // The viewport, because a viewport left at a render target's size is invisible in the geometry:
+                    // every draw still covers the same ndc box and only the picture comes out in one corner.
+                    .append(" vp=").append(state.viewport()[2]).append('x').append(state.viewport()[3])
+                    .append('@').append(state.viewport()[0]).append(',').append(state.viewport()[1])
                     .append(" depth=").append(state.depthTest() ? "on" : "off")
                     .append('/').append(state.depthWrite() ? "w" : "-")
                     .append('/').append(state.depthFunc())
-                    .append(" blend=").append(state.blend() ? "on" : "off")
-                    .append(" cull=").append(state.cull() ? "on" : "off")
+                    .append(" blend=").append(state.blend()
+                            ? String.format(Locale.ROOT, "(%d,%d,%d,%d)", state.blendSourceRgb(),
+                                    state.blendDestinationRgb(), state.blendSourceAlpha(),
+                                    state.blendDestinationAlpha())
+                            : "off")
+                    .append(" cull=").append(state.cull()
+                            ? (state.cullFace() == 1028 ? "front" : state.cullFace() == 1032 ? "both" : "back")
+                            : "off")
+                    // The state a chain of dependent draws cannot be read from the picture: whether the draw sampled
+                    // at all, which channels it may write, what rectangle limits it, and - for a coordinate that
+                    // arrives undivided - whether the fragment stage is told to divide it. For draws into a render
+                    // target and for draws that sample one, which are the two places these questions arise.
+                    .append(target == 0 && !sampledTargets.contains(state.texture()) ? "" : String.format(Locale.ROOT,
+                            " samples=%b writeMask=%s scissor=%s projective=%b alphaTest=%b/%d/%.3f texMatrix=%s",
+                            state.samplesTexture(),
+                            java.util.Arrays.toString(state.colorMask()),
+                            state.scissorEnabled() ? java.util.Arrays.toString(state.scissor()) : "off",
+                            state.projectiveTextureCoordinates(),
+                            state.alphaTest(), state.alphaComparison(), state.alphaReference(),
+                            state.textureMatrix() == null ? "none"
+                                    : java.util.Arrays.toString(state.textureMatrix())))
                     .append(" v0=").append(firstVertex(draw))
                     .append(String.format(Locale.ROOT, " mvpT=(%.3f,%.3f,%.3f)", mvp[12], mvp[13], mvp[14]))
                     .append('\n');
