@@ -41,6 +41,20 @@ public final class FramebufferBinds {
     }
 
     /**
+     * Tells this what a binding that was recorded elsewhere has just done.
+     *
+     * <p><b>Why this must be called.</b> A mod's own {@code Framebuffer} binds through the patched
+     * {@code Framebuffer.bindFramebuffer}, which records the switch itself and never comes through {@link #bind}. This
+     * class then still believed the window was bound, so the restore that Betweenlands' {@code FramebufferStack.pop}
+     * issued looked like a bind to the framebuffer already bound and was dropped as a no-op - and the rift's own
+     * framebuffer stayed the target of every draw that followed, including the ones that sample it.</p>
+     */
+    public static void recorded(int framebuffer) {
+        read = framebuffer;
+        draw = framebuffer;
+    }
+
+    /**
      * Records one {@code glBindFramebuffer}.
      *
      * <p>Called on the render thread, from either entry point. A change to the draw side is an operation in the frame:
@@ -60,12 +74,15 @@ public final class FramebufferBinds {
             read = framebuffer;
         }
         if (target == GL_DRAW_FRAMEBUFFER || target == GL_FRAMEBUFFER) {
+            int previous = draw;
             if (draw == framebuffer) {
                 // GL would accept this and change nothing; recording it would end and reopen an instance over the same
                 // attachments, which is a full load for nothing.
                 return;
             }
             draw = framebuffer;
+            net.minecraftforge.client.render.vulkan.FrameDump.note("bind framebuffer " + framebuffer
+                    + " (was " + previous + ", target 0x" + Integer.toHexString(target) + ")");
             // No viewport: binding a framebuffer does not move it, and the size a TargetBind carries is only for that.
             if (!FrameDraws.recordTargetBind(framebuffer, 0, 0, false)) {
                 FrameStates.reportSkippedOnce("glBindFramebuffer",

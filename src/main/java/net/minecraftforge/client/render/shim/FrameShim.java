@@ -47,6 +47,8 @@ public final class FrameShim implements ShimGl.Impl {
 
     /** {@code GL_CULL_FACE_MODE}: which face culling removes. */
     private static final int GL_CULL_FACE_MODE = 2885;
+    /** {@code GL_FRAMEBUFFER_BINDING}: what a caller saves in order to restore the binding later. */
+    private static final int GL_FRAMEBUFFER_BINDING = 36006;
     /** {@code GL_TEXTURE_BINDING_2D}: the texture bound to the active unit. */
     private static final int GL_TEXTURE_BINDING_2D = 32873;
     /** {@code GL_DEPTH_WRITEMASK}: whether depth writes are on, which glIsEnabled does not answer. */
@@ -1264,6 +1266,15 @@ public final class FrameShim implements ShimGl.Impl {
         }
         return switch (parameterName) {
             case 2979 -> state.matrixStackDepth();     // GL_MODELVIEW_STACK_DEPTH
+            case GL_FRAMEBUFFER_BINDING -> {
+                // The number a caller saved here is what it will bind to restore, so answering 0 is not a harmless
+                // default: it says "the window", and a mod that rendered into its own framebuffer and then restored
+                // keeps rendering into that framebuffer. Betweenlands' rift does exactly this - it saves the binding,
+                // renders the overworld sky into a framebuffer, restores, and then draws the rift sampling that
+                // framebuffer - and with 0 for an answer the restore bound the window while the draw went back into
+                // the framebuffer it was sampling.
+                yield net.minecraftforge.client.render.shim.FramebufferBinds.draw();
+            }
             case GL_CULL_FACE_MODE -> state.cullFace();
             case GL_TEXTURE_BINDING_2D -> {
                 // Answered from the texture backend rather than from the frame state, which is where the binding

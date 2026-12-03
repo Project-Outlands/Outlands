@@ -105,6 +105,7 @@ final class FramebufferVk implements FramebufferBackend {
             if (!FrameDraws.recordTargetBind(target.textureId(), width, height, setViewport)) {
                 reportNoFrame("bind " + width + "x" + height);
             }
+            net.minecraftforge.client.render.shim.FramebufferBinds.recorded(target.textureId());
             return;
         }
         FrameRecording recording = FrameRecordings.current();
@@ -123,6 +124,7 @@ final class FramebufferVk implements FramebufferBackend {
             if (!FrameDraws.recordTargetBind(0, width, height, false)) {
                 reportNoFrame("unbind " + width + "x" + height);
             }
+            net.minecraftforge.client.render.shim.FramebufferBinds.recorded(0);
             return;
         }
         FrameRecording recording = FrameRecordings.current();
