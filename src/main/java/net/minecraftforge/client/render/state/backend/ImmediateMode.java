@@ -47,6 +47,8 @@ public final class ImmediateMode {
      * not happen, or the matrix lands twice.</p>
      */
     private boolean texCoordsFinal;
+    /** Whether the vertex uv is an undivided projective coordinate, to be divided by clip w in the fragment stage. */
+    private boolean projectiveTexCoords;
 
     /** Whether a {@code glBegin} is open. */
     public boolean isActive() {
@@ -113,7 +115,23 @@ public final class ImmediateMode {
                         + matrix[9] * generated[2] + matrix[13] * generated[3];
                 float sw = matrix[3] * generated[0] + matrix[7] * generated[1]
                         + matrix[11] * generated[2] + matrix[15] * generated[3];
-                if (Math.abs(sw) > 1.0e-6F) {
+                // A projective matrix does not get its divide here. GL divides by q per fragment, and a per-vertex
+                // divide is only close when q barely varies across a triangle - which is not the case for the shape
+                // that uses this: a sphere of radius 55 drawn around the camera has triangles whose w spans the whole
+                // of it. Pre-dividing put the seams between those triangles on screen as hard edges, which is what
+                // the rift's "regularly arranged triangles" were.
+                //
+                // The undivided value goes to the vertex, and the fragment stage divides by its own interpolated clip
+                // w. That is exact whenever the texture matrix's q is the draw's own w - true for every matrix built
+                // from the draw's projection and modelview, which is how the one measured user builds it (the w row
+                // of T*S*P*M is -(M's second row) for a GL projection, whatever M is).
+                boolean projective = matrix[3] != 0.0F || matrix[7] != 0.0F
+                        || matrix[11] != 0.0F || matrix[15] != 1.0F;
+                if (projective) {
+                    generated[0] = sx;
+                    generated[1] = sy;
+                    projectiveTexCoords = true;
+                } else if (Math.abs(sw) > 1.0e-6F) {
                     generated[0] = sx / sw;
                     generated[1] = sy / sw;
                 }
@@ -171,7 +189,9 @@ public final class ImmediateMode {
         int submitted = vertexCount;
         int submittedMode = mode;
         boolean finalCoords = texCoordsFinal;
+        boolean projectiveCoords = projectiveTexCoords;
         texCoordsFinal = false;
+        projectiveTexCoords = false;
         mode = -1;
         vertexCount = 0;
         if (submitted == 0) {
@@ -193,6 +213,10 @@ public final class ImmediateMode {
         if (finalCoords) {
             // The texture matrix was applied per vertex, so the conversion must not apply its 2D part again.
             state.textureCoordinatesFinal();
+        }
+        if (projectiveCoords) {
+            // ... and this one is still waiting for its divide, which only the fragment stage can do.
+            state.markProjectiveTextureCoordinates();
         }
         if (!FrameDraws.record(VertexLayout.of(DefaultVertexFormats.BLOCK), submittedMode, submitted, data, state)) {
             throw new IllegalStateException("immediate-mode draw of " + submitted + " vertices arrived while no frame"

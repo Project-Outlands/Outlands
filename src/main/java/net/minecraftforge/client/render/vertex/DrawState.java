@@ -73,6 +73,8 @@ public final class DrawState {
     private boolean hasTextureMatrix;
     /** Whether the vertices' texture coordinates already had the texture matrix applied to them. */
     private boolean textureCoordinatesFinal;
+    /** Whether those coordinates are projective and still need dividing by the fragment's own clip w. */
+    private boolean projectiveTextureCoordinates;
     private boolean fogEnabled;
     private int fogMode;
     private float fogStart;
@@ -241,6 +243,7 @@ public final class DrawState {
         }
         this.lighting = other.lighting;
         this.textureCoordinatesFinal = other.textureCoordinatesFinal;
+        this.projectiveTextureCoordinates = other.projectiveTextureCoordinates;
         this.hasTextureMatrix = other.hasTextureMatrix;
         if (this.hasTextureMatrix) {
             System.arraycopy(other.textureMatrix, 0, this.textureMatrix, 0, 16);
@@ -324,6 +327,7 @@ public final class DrawState {
                 && hasNormalMatrix == other.hasNormalMatrix
                 && lighting == other.lighting
                 && hasTextureMatrix == other.hasTextureMatrix
+                && projectiveTextureCoordinates == other.projectiveTextureCoordinates
                 && fogEnabled == other.fogEnabled
                 && fogMode == other.fogMode
                 && Float.compare(fogStart, other.fogStart) == 0
@@ -359,6 +363,12 @@ public final class DrawState {
     }
 
     public void captureFrom(net.minecraftforge.client.render.state.backend.FrameState state) {
+        // Cleared first: the two flags below are set by the caller that carries them (glVertex in ImmediateMode), not
+        // by the frame state, and this instance is the shared scratch that every draw is captured through. Leaving
+        // them alone made the first projective draw mark every draw after it in the frame, and everything textured
+        // downstream - the held item, the main menu, every glyph - was divided by a clip w it never asked for.
+        this.textureCoordinatesFinal = false;
+        this.projectiveTextureCoordinates = false;
         state.computeMvp(this.mvp);
         this.depthTest = state.isEnabled(net.minecraftforge.client.render.state.backend.Capability.DEPTH_TEST);
         this.depthWrite = state.depthWriteEnabled();
@@ -603,6 +613,10 @@ public final class DrawState {
      * other draw, and both must not happen to the same vertex.</p>
      */
     public void textureCoordinatesFinal() { this.textureCoordinatesFinal = true; }
+
+    public void markProjectiveTextureCoordinates() { this.projectiveTextureCoordinates = true; }
+
+    public boolean projectiveTextureCoordinates() { return projectiveTextureCoordinates; }
     public boolean fogEnabled() { return fogEnabled; }
     public int fogMode() { return fogMode; }
     public float fogStart() { return fogStart; }

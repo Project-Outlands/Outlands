@@ -51,7 +51,11 @@ layout(set = 1, binding = 1) readonly buffer DrawDataBuffer {
 layout(location = 0) out vec4 outColor;
 layout(location = 1) out vec2 outUv;
 layout(location = 2) out vec2 outLightmap;
-layout(location = 3) out float outEyeDist;
+// The clip position, for the fragment stage to turn into a fog distance. It cannot be done here: a
+// vertex behind the eye has a negative w, and the reconstruction x/w is only meaningful in front of
+// it - a sphere drawn around the camera put half its vertices there and every fragment near the
+// horizon came out millions of units away, which is fog over the whole sky.
+layout(location = 3) out vec4 outClip;
 // Flat, because the fragment shader reads the same entry rather than interpolating between two draws' blocks.
 layout(location = 4) flat out int outDraw;
 
@@ -62,12 +66,7 @@ void main() {
     outColor = inColor;
     outUv = inUv;
     outLightmap = inLightmap;
-    // The fog coordinate. With both tangents zero this is exactly |gl_Position.w|, which is GL's default
-    // absolute eye-space z - no branch and no extra state for the common case. With GL_NV_fog_distance's
-    // GL_EYE_RADIAL_NV the CPU supplies the projection's tangents, and this becomes the eye-to-fragment distance:
-    // viewPos = (clip.x * tanX, clip.y * tanY, -clip.w), so its length is what is written here.
-    outEyeDist = length(vec3(gl_Position.x * d.fogTanX,
-                             gl_Position.y * d.fogTanY,
-                             gl_Position.w));
+    // Handed to the fragment stage rather than turned into a distance here: see the declaration above.
+    outClip = gl_Position;
     outDraw = gl_InstanceIndex;
 }

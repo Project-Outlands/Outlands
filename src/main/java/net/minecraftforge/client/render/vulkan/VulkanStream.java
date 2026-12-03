@@ -1080,8 +1080,11 @@ final class VulkanStream implements AutoCloseable {
         // the radial case needs no bit because a zero tangent already means GL's planar distance.
         // Bits 6-8 carry the alpha test's comparison function, so a mod that sets GL_ALWAYS or GL_LEQUAL gets the
         // test it asked for instead of a failed frame.
+        // Bit 9: the uv is a projective texture coordinate that the fragment stage still has to divide by its own
+        // clip w. Bit 8 is the top of the alpha comparison, so this starts at 9.
         int comparison = alphaComparisonIndex(state.alphaComparison());
-        constants.putInt(base + 88, (state.alphaTest() ? 1 : 0) | ((state.overlayMode() & 3) << 3) | (comparison << 6));
+        constants.putInt(base + 88, (state.alphaTest() ? 1 : 0) | ((state.overlayMode() & 3) << 3)
+                | (comparison << 6) | (state.projectiveTextureCoordinates() ? 1 << 9 : 0));
         constants.putInt(base + 92, state.fogMode());
         constants.putFloat(base + 96, state.fogStart());
         constants.putFloat(base + 100, state.fogEnd());

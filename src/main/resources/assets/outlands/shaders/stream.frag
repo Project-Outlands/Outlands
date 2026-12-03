@@ -5,7 +5,7 @@
 layout(location = 0) in vec4 inColor;
 layout(location = 1) in vec2 inUv;
 layout(location = 2) in vec2 inLightmap;
-layout(location = 3) in float inEyeDist;
+layout(location = 3) in vec4 inClip;
 // The draw's own index, from the vertex stage: a fragment shader has no instance index of its own, and this block is
 // per draw.
 layout(location = 4) flat in int inDraw;
@@ -45,6 +45,23 @@ vec4 overlayColor(DrawData d) {
 
 layout(location = 0) out vec4 outColor;
 
+/**
+ * The fog coordinate of this fragment, from its own clip position.
+ *
+ * <p>GL measures fog per fragment: the planar distance is |eye z| and GL_EYE_RADIAL_NV is the length of the eye-space
+ * position. Interpolating a distance from the vertices instead goes wrong exactly where a mesh straddles the eye - the
+ * vertices behind it have a negative w and reconstruct to huge coordinates - and the sky dome Betweenlands draws
+ * around the camera straddles it by construction.</p>
+ */
+float fogDistance(DrawData d, vec4 clip) {
+    if (d.fogTanX == 0.0 && d.fogTanY == 0.0) {
+        // Planar: GL's default distance is the absolute eye-space z, which is w for a perspective projection.
+        return abs(clip.w);
+    }
+    // viewPos = (clip.x * tanX, clip.y * tanY, -clip.w), the inverse of the projection's x and y scales.
+    return length(vec3(clip.x * d.fogTanX, clip.y * d.fogTanY, -clip.w));
+}
+
 float computeFogFactor(DrawData d, float dist) {
     if (d.fogMode == 9729) { // GL_LINEAR
         float range = d.fogEnd - d.fogStart;
@@ -71,6 +88,13 @@ void main() {
         uv = vec2(1.0 - inUv.x, inUv.y);
     } else {
         uv = inUv;
+    }
+    // A projective coordinate arrives undivided (see ImmediateMode), because GL divides by q per fragment: dividing
+    // at the vertex makes the result exact only at the vertices and leaves a seam along every triangle edge. For
+    // every matrix built from the draw's own projection and modelview, q is that draw's clip w, so the fragment's
+    // interpolated w is the divisor it needs - exactly, not approximately.
+    if ((d.flags & 512) != 0) {
+        uv /= inClip.w;
     }
     vec4 sample4 = texture(atlas, uv);
 
@@ -138,7 +162,7 @@ void main() {
 
     vec4 baseColor = vec4(sample4.rgb * inColor.rgb * light, sample4.a * inColor.a);
     if (d.fogMode > 0) {
-        float f = computeFogFactor(d, inEyeDist);
+        float f = computeFogFactor(d, fogDistance(d, inClip));
         outColor = vec4(mix(d.fogColor.rgb, baseColor.rgb, f), baseColor.a);
     } else {
         outColor = baseColor;
