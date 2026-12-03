@@ -193,9 +193,24 @@ final class VulkanSwapchain {
 
     private long[] images = new long[0];
     private long[] imageViews = new long[0];
-    private long depthImage;
-    private long depthImageMemory;
-    private long depthImageView;
+    /**
+     * One depth attachment per frame in flight, and this is not decoration.
+     *
+     * <p><b>Why it cannot be shared.</b> A frame's depth is written by the frame and, since the depth capture exists,
+     * read by it too - the Betweenlands rift copies the world's depth into a texture every frame. A single image shared
+     * by the frames in flight means frame N's copy can still be executing when frame N+1 transitions the image and
+     * clears it: there is no semaphore between two submissions on the queue, and the frame-start barrier only orders
+     * against the previous frame's depth <em>writes</em>. The copy is then free to read frame N+1's depth, and worse,
+     * the layout changes under an in-flight reader. Measured as terrain that flickers between two states on alternating
+     * frames, with the rift's own image wrong in the same frames.</p>
+     *
+     * <p>1.6 MB per slot on a 854x480 window, which is the whole cost.</p>
+     */
+    private final long[] depthImages = new long[FRAMES_IN_FLIGHT];
+    private final long[] depthImageMemories = new long[FRAMES_IN_FLIGHT];
+    private final long[] depthImageViews = new long[FRAMES_IN_FLIGHT];
+    /** The slot being recorded, so the window's target answers with the depth its own frame draws into. */
+    private int recordingSlot;
 
     /**
      * The last finished frame's colour, kept for a copy issued at the top of a frame.
@@ -253,7 +268,7 @@ final class VulkanSwapchain {
 
         @Override
         public long depthImage() {
-            return depthImage;
+            return depthImages[recordingSlot];
         }
 
         @Override
@@ -524,6 +539,10 @@ final class VulkanSwapchain {
     }
 
     private void beginRenderingInstance(VkCommandBuffer commandBuffer, int imageIndex, int colorLoadOp) {
+        beginRenderingInstance(commandBuffer, imageIndex, recordingSlot, colorLoadOp);
+    }
+
+    private void beginRenderingInstance(VkCommandBuffer commandBuffer, int imageIndex, int slot, int colorLoadOp) {
         // The colour comes from what the game asked for, not from a constant: GlStateManager.clear(16640) and
         // Framebuffer.setFramebufferColor both happen before Display.update() hands the frame over. A resumed instance
         // ignores it, because a load op of LOAD does not consult the clear value.
@@ -543,7 +562,7 @@ final class VulkanSwapchain {
         float depth = (float) (recording != null ? recording.pendingClearDepth() : 1.0);
         // Depth is LOADed on resume as well: the blur reads colour, but a depth clear mid-frame would discard the
         // occlusion the earlier draws established for anything drawn afterwards.
-        RenderInstance.begin(commandBuffer, imageViews[imageIndex], depthImageView, extentWidth, extentHeight,
+        RenderInstance.begin(commandBuffer, imageViews[imageIndex], depthImageViews[slot], extentWidth, extentHeight,
                 colorLoadOp, requested, true, colorLoadOp, depth);
     }
 
@@ -601,6 +620,9 @@ final class VulkanSwapchain {
     }
 
     private void record(VkCommandBuffer commandBuffer, int imageIndex, int slot, MemoryStack stack) {
+        // Everything recorded for this frame - the barrier, the instance, the capture - has to name the same slot's
+        // depth, and this is where that slot becomes the one the window target answers with.
+        recordingSlot = slot;
         // Whatever the game asked for while building this frame belongs to it: the frame in flight is the picture the
         // player was looking at when they pressed the key.
         pendingScreenshot = net.minecraftforge.client.render.screenshot.Screenshots.take();
@@ -658,7 +680,7 @@ final class VulkanSwapchain {
                 .dstAccessMask(VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT)
                 .oldLayout(VK_IMAGE_LAYOUT_UNDEFINED)
                 .newLayout(VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL)
-                .image(depthImage)
+                .image(depthImages[slot])
                 .subresourceRange(depthBarrierRange(stack));
 
         VkDependencyInfo dependencyInfo = VkDependencyInfo.calloc(stack)
@@ -666,7 +688,7 @@ final class VulkanSwapchain {
                 .pImageMemoryBarriers(barriers);
         vkCmdPipelineBarrier2(commandBuffer, dependencyInfo);
 
-        beginRenderingInstance(commandBuffer, imageIndex,
+        beginRenderingInstance(commandBuffer, imageIndex, slot,
                 org.lwjgl.vulkan.VK10.VK_ATTACHMENT_LOAD_OP_CLEAR);
 
         // Everything below runs inside the rendering instance because it draws into these attachments. The frame is
@@ -1024,31 +1046,37 @@ final class VulkanSwapchain {
                 .arrayLayers(1)
                 .samples(VK_SAMPLE_COUNT_1_BIT)
                 .tiling(VK_IMAGE_TILING_OPTIMAL)
-                .usage(VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT)
+                // TRANSFER_SRC because the frame's depth is read, not only written: a mod's glCopyTexImage2D of
+                // GL_DEPTH_COMPONENT is a vkCmdCopyImageToBuffer out of this image, and copying from an image whose
+                // usage does not include TRANSFER_SRC is undefined - it happened to work on this driver, which is the
+                // kind of thing that works until it does not.
+                .usage(VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT)
                 .sharingMode(VK_SHARING_MODE_EXCLUSIVE)
                 .initialLayout(VK_IMAGE_LAYOUT_UNDEFINED);
 
-        LongBuffer imageOut = stack.mallocLong(1);
-        VkCheck.check(vkCreateImage(device, imageCreateInfo, null, imageOut), "vkCreateImage");
-        depthImage = imageOut.get(0);
+        for (int slot = 0; slot < FRAMES_IN_FLIGHT; slot++) {
+            LongBuffer imageOut = stack.mallocLong(1);
+            VkCheck.check(vkCreateImage(device, imageCreateInfo, null, imageOut), "vkCreateImage");
+            depthImages[slot] = imageOut.get(0);
 
-        // Depth is device-local and never read by the CPU. A real allocator (VMA) comes later; M1 has exactly one
-        // image and nothing to suballocate, so it allocates one block and says so.
-        VkMemoryRequirements requirements = VkMemoryRequirements.malloc(stack);
-        vkGetImageMemoryRequirements(device, depthImage, requirements);
-        VkMemoryAllocateInfo allocateInfo = VkMemoryAllocateInfo.calloc(stack)
-                .sType$Default()
-                .allocationSize(requirements.size())
-                .memoryTypeIndex(memoryType(requirements.memoryTypeBits(), VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, stack));
-        LongBuffer memoryOut = stack.mallocLong(1);
-        VkCheck.check(vkAllocateMemory(device, allocateInfo, null, memoryOut), "vkAllocateMemory");
-        depthImageMemory = memoryOut.get(0);
-        VkCheck.check(vkBindImageMemory(device, depthImage, depthImageMemory, 0L), "vkBindImageMemory");
+            VkMemoryRequirements requirements = VkMemoryRequirements.malloc(stack);
+            vkGetImageMemoryRequirements(device, depthImages[slot], requirements);
+            VkMemoryAllocateInfo allocateInfo = VkMemoryAllocateInfo.calloc(stack)
+                    .sType$Default()
+                    .allocationSize(requirements.size())
+                    .memoryTypeIndex(memoryType(requirements.memoryTypeBits(),
+                            VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, stack));
+            LongBuffer memoryOut = stack.mallocLong(1);
+            VkCheck.check(vkAllocateMemory(device, allocateInfo, null, memoryOut), "vkAllocateMemory");
+            depthImageMemories[slot] = memoryOut.get(0);
+            VkCheck.check(vkBindImageMemory(device, depthImages[slot], depthImageMemories[slot], 0L),
+                    "vkBindImageMemory");
 
-        // Both aspects: the stencil half of the format is what a mod's glStencilFunc writes to, and a depth-only
-        // view cannot be attached as a stencil target.
-        depthImageView = createImageView(depthImage, depthFormat,
-                VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT, stack);
+            // Both aspects: the stencil half of the format is what a mod's glStencilFunc writes to, and a depth-only
+            // view cannot be attached as a stencil target.
+            depthImageViews[slot] = createImageView(depthImages[slot], depthFormat,
+                    VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT, stack);
+        }
     }
 
     /**
@@ -1275,17 +1303,19 @@ final class VulkanSwapchain {
         // The retained frame is the window's size too, so it goes with the swapchain rather than staying at a stale
         // extent - and it is released here at shutdown for the same reason.
         destroyRetainedResources();
-        if (depthImageView != 0L) {
-            vkDestroyImageView(device, depthImageView, null);
-            depthImageView = 0L;
-        }
-        if (depthImage != 0L) {
-            vkDestroyImage(device, depthImage, null);
-            depthImage = 0L;
-        }
-        if (depthImageMemory != 0L) {
-            vkFreeMemory(device, depthImageMemory, null);
-            depthImageMemory = 0L;
+        for (int slot = 0; slot < FRAMES_IN_FLIGHT; slot++) {
+            if (depthImageViews[slot] != 0L) {
+                vkDestroyImageView(device, depthImageViews[slot], null);
+                depthImageViews[slot] = 0L;
+            }
+            if (depthImages[slot] != 0L) {
+                vkDestroyImage(device, depthImages[slot], null);
+                depthImages[slot] = 0L;
+            }
+            if (depthImageMemories[slot] != 0L) {
+                vkFreeMemory(device, depthImageMemories[slot], null);
+                depthImageMemories[slot] = 0L;
+            }
         }
         for (long view : imageViews) {
             if (view != 0L) {
