@@ -77,6 +77,10 @@ public final class Screenshots {
         File file = name != null ? new File(directory, name) : timestampedFile(directory);
         ITextComponent message = successMessage(file);
         pending = new Request(width, height, file, message);
+        // A screenshot is the moment a player says "it looks like this": if the frame dump is enabled, take that frame
+        // and the next few with it. One call, no shared state that outlives the request, and nothing happens when the
+        // diagnostic is off.
+        net.minecraftforge.client.render.vulkan.FrameDump.arm();
         return message;
     }
 

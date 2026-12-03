@@ -27,6 +27,9 @@ import java.util.Arrays;
  */
 public final class ImmediateMode {
 
+    /** Notes written this frame about the texture-coordinate generation, bounded. */
+    public static int TEXGEN_NOTES;
+
     /** The canonical layout: what {@code VertexConverter} produces and the terrain shader consumes. */
     private static final int STRIDE = 28;
 
@@ -113,6 +116,24 @@ public final class ImmediateMode {
                 if (Math.abs(sw) > 1.0e-6F) {
                     generated[0] = sx / sw;
                     generated[1] = sy / sw;
+                }
+                if (net.minecraftforge.client.render.vulkan.FrameDump.active() && TEXGEN_NOTES++ == 0) {
+                    // The matrix itself, once: whether it is T*S*P*M as the mod builds it or something else is
+                    // arithmetic on these sixteen numbers, not something to infer from the resulting coordinates.
+                    net.minecraftforge.client.render.vulkan.FrameDump.note(String.format(java.util.Locale.ROOT,
+                            "texgen texture matrix = [%s]", java.util.Arrays.toString(matrix)));
+                }
+                if (net.minecraftforge.client.render.vulkan.FrameDump.active() && TEXGEN_NOTES++ < 6) {
+                    // The projection divide is the whole content of the rift's mapping: a w near zero leaves the
+                    // coordinate hundreds of units wide, which samples the clamp edge - black - everywhere the
+                    // sphere covers, and that is what the picture looked like.
+                    net.minecraftforge.client.render.vulkan.FrameDump.note(String.format(
+                            java.util.Locale.ROOT,
+                            "texgen obj=(%.1f,%.1f,%.1f) stqr=(%.2f,%.2f,%.2f,%.2f) s/w=%s t/w=%s -> uv=(%.3f,%.3f)",
+                            x, y, z, generated[0], generated[1], generated[2], generated[3],
+                            Math.abs(sw) > 1.0e-6F ? String.format(java.util.Locale.ROOT, "%.2f", sx / sw) : "skipped",
+                            Math.abs(sw) > 1.0e-6F ? String.format(java.util.Locale.ROOT, "%.2f", sy / sw) : "skipped",
+                            texU, texV));
                 }
                 texCoordsFinal = true;
             }

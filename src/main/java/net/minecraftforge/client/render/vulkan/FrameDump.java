@@ -25,7 +25,7 @@ import java.util.Locale;
  * <p><b>Off unless asked for</b> ({@code -Doutlands.debug.frameDump=true}), because a picture that is wrong is rare and
  * a dump every hundred frames is not free. Bounded when it is on: a handful of frames, then it stops.</p>
  */
-final class FrameDump {
+public final class FrameDump {
 
     private static final boolean ENABLED = Boolean.getBoolean("outlands.debug.frameDump");
     private static final int EVERY_FRAMES = 120;
@@ -43,9 +43,55 @@ final class FrameDump {
      * moment ("shoot the mob, then look") needs the opposite, and waiting for frame 120 to come round again is how a
      * dump ends up showing the wrong second.</p>
      */
-    private static final Path FORCE_FILE = Path.of("logs", "dump-now");
-    private static final int MAX_FORCED = 8;
-    private static int forced;
+    /**
+     * Set by the screenshot the player takes, consumed by the next frame the render thread records.
+     *
+     * <p><b>Why the screenshot and not a watched file.</b> A dump is worth taking at the moment the player notices
+     * something, and pressing F2 is that moment: it is the one action a player takes <em>because</em> the picture is
+     * wrong, it needs no file juggling, and it costs the renderer nothing when nobody presses it. The version this
+     * replaces polled for a file in {@code logs/} on every frame, which is a {@code stat} in the production render
+     * loop for a diagnostic nobody may ever arm.</p>
+     */
+    private static final java.util.concurrent.atomic.AtomicBoolean ARMED =
+            new java.util.concurrent.atomic.AtomicBoolean();
+    private static final int MAX_ARMED = 8;
+    private static int armed;
+    /**
+     * Frames still to dump back to back, once one is asked for.
+     *
+     * <p>A fault that alternates between frames cannot be explained by one frame: the question is what differs between
+     * two neighbours, and the only way to answer it is to have both. Asking for a dump therefore takes the next few
+     * frames rather than the next one.</p>
+     */
+    private static final int BURST = 4;
+    private static int burst;
+    /** Lines other parts of the replay add to the frame being written, in the order they ran. */
+    private static final java.util.List<String> notes = new java.util.ArrayList<>();
+
+    /** Whether a frame is being written, so a caller can add a line to it. */
+    public static boolean active() {
+        return ENABLED && burst > 0 && notes.size() < 4096;
+    }
+
+    /**
+     * Asks for the frame the render thread records next, and a few after it.
+     *
+     * <p>Called from the screenshot path, which runs on the client thread while the render thread is between frames: a
+     * flag is all the hand-over that needs, and it is read at the one place that already knows the frame's number.
+     * Does nothing at all unless the diagnostic is enabled.</p>
+     */
+    public static void arm() {
+        if (ENABLED && armed < MAX_ARMED) {
+            ARMED.set(true);
+        }
+    }
+
+    /** Adds one line to the frame being recorded, tagged with its number so it can be lined up with its operations. */
+    public static void note(String line) {
+        if (active()) {
+            notes.add(frames + " " + line);
+        }
+    }
 
     static void maybeDump(List<FrameDraws.Operation> ops) {
         if (!ENABLED) {
@@ -53,14 +99,13 @@ final class FrameDump {
         }
         frames++;
         boolean requested = false;
-        if (Files.exists(FORCE_FILE) && forced < MAX_FORCED) {
+        if (ARMED.getAndSet(false) && armed < MAX_ARMED) {
             requested = true;
-            forced++;
-            try {
-                Files.deleteIfExists(FORCE_FILE);
-            } catch (IOException e) {
-                throw new UncheckedIOException(e);
-            }
+            armed++;
+            burst = BURST;
+        } else if (burst > 0) {
+            requested = true;
+            burst--;
         } else if (dumps >= MAX_DUMPS || frames % EVERY_FRAMES != 0) {
             return;
         }
@@ -82,6 +127,24 @@ final class FrameDump {
                 target = bind.target();
             }
             index = append(out, index, op, target);
+        }
+        // Whatever the replay noted about the frame that just finished, under that frame's own heading: the cache
+        // decision a layer took and the draws it issued are not in the operation list at all. This runs before the
+        // replay of the frame being dumped, which is why the notes are the previous frame's - the prefix says so.
+        List<String> finished = List.copyOf(notes);
+        notes.clear();
+        net.minecraftforge.client.render.state.backend.ImmediateMode.TEXGEN_NOTES = 0;
+        if (!finished.isEmpty()) {
+            try {
+                StringBuilder tail = new StringBuilder(256);
+                for (String note : finished) {
+                    tail.append("  note: ").append(note).append('\n');
+                }
+                Files.writeString(Path.of("logs/outlands-frame-dump.txt"), tail,
+                        StandardOpenOption.CREATE, StandardOpenOption.APPEND);
+            } catch (IOException e) {
+                throw new UncheckedIOException(e);
+            }
         }
         try {
             Files.writeString(Path.of("logs/outlands-frame-dump.txt"), out,
@@ -172,6 +235,12 @@ final class FrameDump {
                     .append(String.format(Locale.ROOT, " color=(%.2f,%.2f,%.2f,%.2f) depth=%.3f stencil=%d",
                             clear.color()[0], clear.color()[1], clear.color()[2], clear.color()[3],
                             clear.depth(), clear.stencil()));
+            case FrameDraws.Blit blit -> out.append("blit ").append(blit.source()).append(" -> ")
+                    .append(blit.destination())
+                    .append(" from (").append(blit.sourceX0()).append(',').append(blit.sourceY0()).append(")-(")
+                    .append(blit.sourceX1()).append(',').append(blit.sourceY1()).append(") to (")
+                    .append(blit.destinationX0()).append(',').append(blit.destinationY0()).append(")-(")
+                    .append(blit.destinationX1()).append(',').append(blit.destinationY1()).append(')');
             case FrameDraws.FramebufferCopy copy -> out.append("copy tex=").append(copy.texture())
                     .append(" src=(").append(copy.x()).append(',').append(copy.y()).append(')')
                     .append(' ').append(copy.width()).append('x').append(copy.height())
@@ -186,9 +255,24 @@ final class FrameDump {
                     .append(" cull=").append(api.call().cull())
                     .append(" instances=").append(api.call().instances())
                     .append(api.call().scissor() ? " scissor=" + api.call().scissorBox() : "");
-            case FrameDraws.TerrainLayer layer -> out.append(net.minecraftforge.client.render.stage.RenderStages.name(layer.stage()))
-                    .append(" layer=").append(layer.layer())
-                    .append(" chunks=").append(layer.visibleChunks() == null ? 0 : layer.visibleChunks().size());
+            case FrameDraws.TerrainLayer layer -> {
+                float[] m = layer.mvp();
+                out.append(net.minecraftforge.client.render.stage.RenderStages.name(layer.stage()))
+                        .append(" layer=").append(layer.layer())
+                        .append(" chunks=").append(layer.visibleChunks() == null ? 0 : layer.visibleChunks().size())
+                        .append(" program=").append(layer.programState() == null
+                                || layer.programState().program() == null
+                                ? "stream" : layer.programState().program().id())
+                        .append(String.format(Locale.ROOT, " view=(%.2f,%.2f,%.2f)", layer.viewX(), layer.viewY(),
+                                layer.viewZ()))
+                        .append(String.format(Locale.ROOT, " mvpT=(%.3f,%.3f,%.3f)", m[12], m[13], m[14]))
+                        .append(" first=");
+                if (layer.visibleChunks() != null) {
+                    for (int i = 0; i < Math.min(4, layer.visibleChunks().size()); i++) {
+                        out.append(i == 0 ? "" : ",").append(layer.visibleChunks().getLong(i));
+                    }
+                }
+            }
             default -> out.append(op.getClass().getSimpleName());
         }
         out.append('\n');
@@ -253,16 +337,7 @@ final class FrameDump {
                     continue;
                 }
                 int at = base + attribute.offset();
-                switch (attribute.usage()) {
-                    case POSITION -> out.append(String.format(Locale.ROOT, " p(%.3f,%.3f,%.3f)",
-                            view.getFloat(at), view.getFloat(at + 4), view.getFloat(at + 8)));
-                    case COLOR -> out.append(String.format(Locale.ROOT, " c(%d,%d,%d,%d)",
-                            view.get(at) & 0xFF, view.get(at + 1) & 0xFF, view.get(at + 2) & 0xFF,
-                            view.get(at + 3) & 0xFF));
-                    case UV -> out.append(String.format(Locale.ROOT, " uv(%.3f,%.3f)",
-                            view.getFloat(at), view.getFloat(at + 4)));
-                    default -> { }
-                }
+                appendAttribute(out, view, at, attribute);
             }
             out.append('\n');
         }
@@ -284,11 +359,23 @@ final class FrameDump {
             switch (attribute.usage()) {
                 case POSITION -> out.append(String.format(Locale.ROOT, " p(%.2f,%.2f,%.2f)",
                         view.getFloat(at), view.getFloat(at + 4), view.getFloat(at + 8)));
-                case UV -> out.append(String.format(Locale.ROOT, " uv(%.3f,%.3f)",
-                        attribute.type() == net.minecraft.client.renderer.vertex.VertexFormatElement.EnumType.USHORT
-                                ? (view.getShort(at) & 0xFFFF) / 65535.0F : view.getFloat(at),
-                        attribute.type() == net.minecraft.client.renderer.vertex.VertexFormatElement.EnumType.USHORT
-                                ? (view.getShort(at + 2) & 0xFFFF) / 65535.0F : view.getFloat(at + 4)));
+                case UV -> {
+                    // The second UV set is vanilla's lightmap (TEX_2S): two shorts, not two floats. Reading it as a
+                    // float prints the two packed shorts as one nonsense number and runs into the next attribute -
+                    // which showed up as NaN coordinates on every sky draw and cost an afternoon of chasing a fault
+                    // in the game that was a fault in this line.
+                    var type = attribute.type();
+                    if (type == net.minecraft.client.renderer.vertex.VertexFormatElement.EnumType.SHORT
+                            || type == net.minecraft.client.renderer.vertex.VertexFormatElement.EnumType.USHORT) {
+                        int mask = type == net.minecraft.client.renderer.vertex.VertexFormatElement.EnumType.SHORT
+                                ? 0xFFFF : 0xFFFF;
+                        out.append(String.format(Locale.ROOT, " lm(block %d, sky %d)",
+                                view.getShort(at) & mask, view.getShort(at + 2) & mask));
+                    } else {
+                        out.append(String.format(Locale.ROOT, " uv(%.3f,%.3f)",
+                                view.getFloat(at), view.getFloat(at + 4)));
+                    }
+                }
                 case COLOR -> out.append(String.format(Locale.ROOT, " c(%d,%d,%d,%d)",
                         view.get(at) & 0xFF, view.get(at + 1) & 0xFF, view.get(at + 2) & 0xFF, view.get(at + 3) & 0xFF));
                 default -> {
@@ -301,6 +388,54 @@ final class FrameDump {
             }
         }
         return out.isEmpty() ? "-" : out.toString().trim();
+    }
+
+    /**
+     * Prints one attribute of one vertex, or a marker when the recorded bytes stop short of it.
+     *
+     * <p><b>Why the check.</b> This reads a byte array the draw recorded, and the attribute layout says how far into
+     * it to look; when the two disagree the read throws out of the middle of the replay and takes the frame down. A
+     * diagnostic that can stop the renderer is worse than no diagnostic, so the guard comes before every read.</p>
+     */
+    private static void appendAttribute(StringBuilder out, ByteBuffer view, int at,
+                                        VertexLayout.Attribute attribute) {
+        var type = attribute.type();
+        boolean shortType = type == net.minecraft.client.renderer.vertex.VertexFormatElement.EnumType.SHORT
+                || type == net.minecraft.client.renderer.vertex.VertexFormatElement.EnumType.USHORT;
+        int needed = switch (attribute.usage()) {
+            case POSITION -> 12;
+            case COLOR -> 4;
+            case UV -> shortType ? 4 : 8;
+            default -> 4;
+        };
+        if (at < 0 || at + needed > view.limit()) {
+            out.append(" ").append(attribute.usage().name().toLowerCase(Locale.ROOT)).append("(short)");
+            return;
+        }
+        switch (attribute.usage()) {
+            case POSITION -> out.append(String.format(Locale.ROOT, " p(%.2f,%.2f,%.2f)",
+                    view.getFloat(at), view.getFloat(at + 4), view.getFloat(at + 8)));
+            case COLOR -> out.append(String.format(Locale.ROOT, " c(%d,%d,%d,%d)",
+                    view.get(at) & 0xFF, view.get(at + 1) & 0xFF, view.get(at + 2) & 0xFF,
+                    view.get(at + 3) & 0xFF));
+            case UV -> {
+                // The second UV set is vanilla's lightmap (TEX_2S): two shorts, not two floats. Reading it as a float
+                // printed the two packed shorts as one nonsense number and ran into the next attribute, which showed
+                // up as NaN coordinates on every sky draw.
+                if (shortType) {
+                    out.append(String.format(Locale.ROOT, " lm(%d,%d)",
+                            view.getShort(at) & 0xFFFF, view.getShort(at + 2) & 0xFFFF));
+                } else {
+                    out.append(String.format(Locale.ROOT, " uv(%.3f,%.3f)", view.getFloat(at), view.getFloat(at + 4)));
+                }
+            }
+            default -> {
+                if (attribute.count() == 2 && shortType) {
+                    out.append(String.format(Locale.ROOT, " l(%d,%d)",
+                            view.getShort(at) & 0xFFFF, view.getShort(at + 2) & 0xFFFF));
+                }
+            }
+        }
     }
 
     /** The NDC rectangle the draw's positions cover: {minX, maxX, minY, maxY}, or null when it has no positions. */

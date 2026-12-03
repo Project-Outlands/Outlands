@@ -578,9 +578,19 @@ final class VulkanTerrainLayer implements AutoCloseable {
                     : hashFrustum(frustumPlanes, viewX, viewY, viewZ);
 
             MeshBatches.Cache answer = batches.begin(slot, layer, geometryVersion[layer], visHash, cacheable);
+            if (FrameDump.active()) {
+                FrameDump.note("layer " + layer + " slot " + slot + " cache=" + answer + " cacheable=" + cacheable
+                        + " version=" + geometryVersion[layer] + " visHash=" + Long.toHexString(visHash)
+                        + " slices=" + (visibleChunks == null ? -1 : visibleChunks.size())
+                        + " held=" + layerSlices[layer].size());
+            }
             if (answer == MeshBatches.Cache.SLOT) {
                 // Tier 1: this slot's GPU buffer already holds the layer. Bind slabs, draw, done - no host work.
-                drawCount += batches.emit(commandBuffer, slot, layer, slabSource);
+                int emitted = batches.emit(commandBuffer, slot, layer, slabSource);
+                if (FrameDump.active()) {
+                    FrameDump.note("layer " + layer + " emitted " + emitted + " commands from the slot cache");
+                }
+                drawCount += emitted;
                 return;
             }
             if (answer == MeshBatches.Cache.STAGING) {
@@ -751,7 +761,11 @@ final class VulkanTerrainLayer implements AutoCloseable {
             // Both cache tiers are recorded here, and the slot's buffers are filled from the one writer: a rebuild
             // that filled staging but not the slot would draw this frame from stale commands.
             batches.finish(slot, layer, writer, geometryVersion[layer], visHash, cacheable);
-            drawCount += batches.emit(commandBuffer, slot, layer, slabSource);
+            int emitted = batches.emit(commandBuffer, slot, layer, slabSource);
+            if (FrameDump.active()) {
+                FrameDump.note("layer " + layer + " emitted " + emitted + " commands after a rebuild");
+            }
+            drawCount += emitted;
         }
         // A layer that has geometry and drew none of it is the picture the player notices: the world is gone and only
         // the sky and the particles remain. The three ways it can happen are told apart here, because each one is a
