@@ -552,7 +552,18 @@ public interface FrameState {
     void scale(double x, double y, double z);
 
     /** Attributes have no per-call state to save in a pipeline model; recording the depth keeps mismatches loud. */
-    void pushAttributes();
+    /**
+     * Saves the groups {@code glPushAttrib} named, for {@link #popAttributes()} to restore and the rest to leave alone.
+     */
+    void pushAttributes(int glMask);
+
+    /**
+     * The no-mask form, for {@code GlStateManager.pushAttrib()}, which is a fixed pair of groups rather than a mask a
+     * caller chose: vanilla passes 8256, {@code GL_ENABLE_BIT | GL_LIGHTING_BIT}, and has always done so.
+     */
+    default void pushAttributes() {
+        pushAttributes(8256);
+    }
 
     void popAttributes();
 }

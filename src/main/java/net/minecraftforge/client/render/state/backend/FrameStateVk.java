@@ -152,6 +152,8 @@ final class FrameStateVk implements FrameState {
      * comes back.</p>
      */
     private static final class SavedState {
+        /** The groups the push named: the pop restores these and leaves the rest alone. */
+        private int mask = 0xFFFFF;
         private int modelViewTop;
         private int projectionTop;
         private final int[] textureTops = new int[8];
@@ -300,72 +302,128 @@ final class FrameStateVk implements FrameState {
             System.arraycopy(state.texOperand2Rgb, 0, texOperand2Rgb, 0, texOperand2Rgb.length);
         }
 
-        void restore(FrameStateVk state) {
-            state.enabled.clear();
-            state.enabled.addAll(enabled);
-            state.depthComparison = depthComparison;
-            state.alphaComparison = alphaComparison;
-            state.alphaReference = alphaReference;
-            state.shadeModel = shadeModel;
-            state.cullFace = cullFace;
-            System.arraycopy(colorMask, 0, state.colorMask, 0, 4);
-            state.depthMask = depthMask;
-            System.arraycopy(vertexColor, 0, state.vertexColor, 0, 4);
-            state.blendSource = blendSource;
-            state.blendDestination = blendDestination;
-            System.arraycopy(blendColor, 0, state.blendColor, 0, 4);
-            System.arraycopy(blendSeparate, 0, state.blendSeparate, 0, 4);
-            state.hasBlendSeparate = hasBlendSeparate;
-            state.blendEquation = blendEquation;
-            state.logicOp = logicOp;
-            state.lineWidth = lineWidth;
-            state.polygonModeFace = polygonModeFace;
-            state.polygonModeMode = polygonModeMode;
-            state.polygonOffsetFactor = polygonOffsetFactor;
-            state.polygonOffsetUnits = polygonOffsetUnits;
-            System.arraycopy(viewport, 0, state.viewport, 0, 4);
-            System.arraycopy(scissor, 0, state.scissor, 0, 4);
-            System.arraycopy(clearColor, 0, state.clearColor, 0, 4);
-            state.clearDepth = clearDepth;
-            state.clearStencil = clearStencil;
-            state.clearMask = clearMask;
-            state.matrixMode = matrixMode;
-            state.activeTextureUnit = activeTextureUnit;
-            state.fogMode = fogMode;
-            state.radialFog = radialFog;
-            state.pointSize = pointSize;
-            state.stencilComparison = stencilComparison;
-            state.stencilReference = stencilReference;
-            state.stencilCompareMask = stencilCompareMask;
-            state.stencilWriteMask = stencilWriteMask;
-            state.stencilFail = stencilFail;
-            state.stencilDepthFail = stencilDepthFail;
-            state.stencilPass = stencilPass;
-            System.arraycopy(fogColor, 0, state.fogColor, 0, 4);
-            state.fogDensity = fogDensity;
-            state.fogStart = fogStart;
-            state.fogEnd = fogEnd;
-            System.arraycopy(lightmap, 0, state.lightmap, 0, 2);
-            state.hasLightmap = hasLightmap;
-            state.lightmapTexture = lightmapTexture;
-            System.arraycopy(lightModelAmbient, 0, state.lightModelAmbient, 0, 3);
-            System.arraycopy(lightAmbient, 0, state.lightAmbient, 0, lightAmbient.length);
-            System.arraycopy(lightDiffuse, 0, state.lightDiffuse, 0, lightDiffuse.length);
-            System.arraycopy(lightDirection, 0, state.lightDirection, 0, lightDirection.length);
-            state.colorMaterialFace = colorMaterialFace;
-            state.colorMaterialMode = colorMaterialMode;
-            System.arraycopy(overlayColor, 0, state.overlayColor, 0, 4);
-            for (int unit = 0; unit < FrameStateVk.TEXTURE_UNITS; unit++) {
-                System.arraycopy(texEnvColor[unit], 0, state.texEnvColor[unit], 0, 4);
+        /**
+         * Restores the groups the push named, and nothing else.
+         *
+         * <p><b>The mask is not advisory.</b> {@code glPushAttrib} takes a set of groups and
+         * {@code glPopAttrib} restores those; a backend that restores everything turns every narrow push into a
+         * clobber. Betweenlands pushes {@code GL_VIEWPORT_BIT} around its sky pass and pops it right before drawing
+         * the rift, so restoring colour and blending with it undid the {@code tryBlendFuncSeparate} and
+         * {@code color(1,1,1,1)} that follow the pop - which GlStateManager then skipped, because its own caches
+         * still held those values. The rift sphere came out tinted with the sky dome's colour and with blending
+         * off, which is one fault and not two.</p>
+         */
+        void restore(FrameStateVk state, int glMask) {
+            if ((glMask & GL_CURRENT_BIT) != 0) {
+                System.arraycopy(vertexColor, 0, state.vertexColor, 0, 4);
             }
-            System.arraycopy(texEnvMode, 0, state.texEnvMode, 0, texEnvMode.length);
-            System.arraycopy(texCombineRgb, 0, state.texCombineRgb, 0, texCombineRgb.length);
-            System.arraycopy(texSource0Rgb, 0, state.texSource0Rgb, 0, texSource0Rgb.length);
-            System.arraycopy(texSource1Rgb, 0, state.texSource1Rgb, 0, texSource1Rgb.length);
-            System.arraycopy(texSource2Rgb, 0, state.texSource2Rgb, 0, texSource2Rgb.length);
-            System.arraycopy(texOperand2Rgb, 0, state.texOperand2Rgb, 0, texOperand2Rgb.length);
+            if ((glMask & GL_ENABLE_BIT) != 0) {
+                state.enabled.clear();
+                state.enabled.addAll(enabled);
+            }
+            if ((glMask & GL_DEPTH_BUFFER_BIT) != 0) {
+                state.depthComparison = depthComparison;
+                state.depthMask = depthMask;
+                state.clearDepth = clearDepth;
+            }
+            if ((glMask & GL_STENCIL_BUFFER_BIT) != 0) {
+                state.clearStencil = clearStencil;
+                state.stencilComparison = stencilComparison;
+                state.stencilReference = stencilReference;
+                state.stencilCompareMask = stencilCompareMask;
+                state.stencilWriteMask = stencilWriteMask;
+                state.stencilFail = stencilFail;
+                state.stencilDepthFail = stencilDepthFail;
+                state.stencilPass = stencilPass;
+            }
+            if ((glMask & GL_COLOR_BUFFER_BIT) != 0) {
+                state.alphaComparison = alphaComparison;
+                state.alphaReference = alphaReference;
+                System.arraycopy(colorMask, 0, state.colorMask, 0, 4);
+                state.blendSource = blendSource;
+                state.blendDestination = blendDestination;
+                System.arraycopy(blendColor, 0, state.blendColor, 0, 4);
+                System.arraycopy(blendSeparate, 0, state.blendSeparate, 0, 4);
+                state.hasBlendSeparate = hasBlendSeparate;
+                state.blendEquation = blendEquation;
+                state.logicOp = logicOp;
+                System.arraycopy(clearColor, 0, state.clearColor, 0, 4);
+                state.clearMask = clearMask;
+                System.arraycopy(overlayColor, 0, state.overlayColor, 0, 4);
+            }
+            if ((glMask & GL_FOG_BIT) != 0) {
+                state.fogMode = fogMode;
+                state.radialFog = radialFog;
+                System.arraycopy(fogColor, 0, state.fogColor, 0, 4);
+                state.fogDensity = fogDensity;
+                state.fogStart = fogStart;
+                state.fogEnd = fogEnd;
+            }
+            if ((glMask & GL_LIGHTING_BIT) != 0) {
+                state.shadeModel = shadeModel;
+                System.arraycopy(lightModelAmbient, 0, state.lightModelAmbient, 0, 3);
+                System.arraycopy(lightAmbient, 0, state.lightAmbient, 0, lightAmbient.length);
+                System.arraycopy(lightDiffuse, 0, state.lightDiffuse, 0, lightDiffuse.length);
+                System.arraycopy(lightDirection, 0, state.lightDirection, 0, lightDirection.length);
+                state.colorMaterialFace = colorMaterialFace;
+                state.colorMaterialMode = colorMaterialMode;
+            }
+            if ((glMask & GL_TEXTURE_BIT) != 0) {
+                state.activeTextureUnit = activeTextureUnit;
+                System.arraycopy(lightmap, 0, state.lightmap, 0, 2);
+                state.hasLightmap = hasLightmap;
+                state.lightmapTexture = lightmapTexture;
+                for (int unit = 0; unit < FrameStateVk.TEXTURE_UNITS; unit++) {
+                    System.arraycopy(texEnvColor[unit], 0, state.texEnvColor[unit], 0, 4);
+                }
+                System.arraycopy(texEnvMode, 0, state.texEnvMode, 0, texEnvMode.length);
+                System.arraycopy(texCombineRgb, 0, state.texCombineRgb, 0, texCombineRgb.length);
+                System.arraycopy(texSource0Rgb, 0, state.texSource0Rgb, 0, texSource0Rgb.length);
+                System.arraycopy(texSource1Rgb, 0, state.texSource1Rgb, 0, texSource1Rgb.length);
+                System.arraycopy(texSource2Rgb, 0, state.texSource2Rgb, 0, texSource2Rgb.length);
+                System.arraycopy(texOperand2Rgb, 0, state.texOperand2Rgb, 0, texOperand2Rgb.length);
+            }
+            if ((glMask & GL_POLYGON_BIT) != 0) {
+                state.cullFace = cullFace;
+                state.polygonModeFace = polygonModeFace;
+                state.polygonModeMode = polygonModeMode;
+                state.polygonOffsetFactor = polygonOffsetFactor;
+                state.polygonOffsetUnits = polygonOffsetUnits;
+            }
+            if ((glMask & GL_VIEWPORT_BIT) != 0) {
+                System.arraycopy(viewport, 0, state.viewport, 0, 4);
+            }
+            if ((glMask & GL_SCISSOR_BIT) != 0) {
+                System.arraycopy(scissor, 0, state.scissor, 0, 4);
+            }
+            if ((glMask & GL_TRANSFORM_BIT) != 0) {
+                state.matrixMode = matrixMode;
+            }
+            if ((glMask & GL_POINT_BIT) != 0) {
+                state.pointSize = pointSize;
+            }
+            if ((glMask & GL_LINE_BIT) != 0) {
+                state.lineWidth = lineWidth;
+            }
         }
     }
+
+    // glPushAttrib's groups. The pop restores exactly the groups the push named, so each saved field belongs to one
+    // of these; GL_ALL_ATTRIB_BITS is their union and is what every measured caller but Betweenlands passes.
+    private static final int GL_CURRENT_BIT = 0x00000001;
+    private static final int GL_POINT_BIT = 0x00000002;
+    private static final int GL_LINE_BIT = 0x00000004;
+    private static final int GL_POLYGON_BIT = 0x00000008;
+    private static final int GL_LIGHTING_BIT = 0x00000040;
+    private static final int GL_FOG_BIT = 0x00000080;
+    private static final int GL_DEPTH_BUFFER_BIT = 0x00000100;
+    private static final int GL_STENCIL_BUFFER_BIT = 0x00000400;
+    private static final int GL_VIEWPORT_BIT = 0x00000800;
+    private static final int GL_TRANSFORM_BIT = 0x00001000;
+    private static final int GL_ENABLE_BIT = 0x00002000;
+    private static final int GL_COLOR_BUFFER_BIT = 0x00004000;
+    private static final int GL_TEXTURE_BIT = 0x00040000;
+    private static final int GL_SCISSOR_BIT = 0x00080000;
 
     /** Fog state, at the defaults GL documents: GL_EXP at density 1, no colour, the linear range 0..1. */
     private int fogMode = 2048;
@@ -1267,7 +1325,7 @@ final class FrameStateVk implements FrameState {
         // one more place to forget a field, and the constructor is already the definition of GL's initial values.
         SavedState defaults = new SavedState();
         defaults.save(new FrameStateVk());
-        defaults.restore(this);
+        defaults.restore(this, 0xFFFFF);
         normalMatrixDirty = true;
         lightingDirty = true;
     }
@@ -1520,10 +1578,11 @@ final class FrameStateVk implements FrameState {
     }
 
     @Override
-    public void pushAttributes() {
+    public void pushAttributes(int glMask) {
         // The state is recorded first, because it holds the stack depths to restore to - recording after the push
         // would save the post-push depth and the pop would keep whatever the block pushed.
         SavedState saved = new SavedState();
+        saved.mask = glMask;
         saved.save(this);
         // The matrices go on their own stacks rather than into the snapshot: a MatrixStack already knows how to save
         // itself, and copying three stacks of 64 matrices per pushAttrib would allocate on a path a mod calls per
@@ -1550,7 +1609,7 @@ final class FrameStateVk implements FrameState {
         for (int unit = 0; unit < textureStacks.length; unit++) {
             textureStacks[unit].restoreTop(saved.textureTops[unit]);
         }
-        saved.restore(this);
+        saved.restore(this, saved.mask);
         normalMatrixDirty = true;
         lightingDirty = true;
     }

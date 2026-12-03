@@ -1577,16 +1577,11 @@ public final class FrameShim implements ShimGl.Impl {
             ShimGl.REAL_GL.glPushAttrib(mask);
             return;
         }
-        if (mask != GL_ALL_ATTRIB_BITS) {
-            // The backend saves the whole set and restores the whole set, which is what every caller in the pack
-            // asks for. A narrower mask would have GL restore less; restoring more is the safe direction (state ends
-            // up as the mod left it, never as a half-restored mixture), but it is not what GL would do, so it is
-            // reported rather than assumed.
-            FrameStates.reportSkippedOnce("glPushAttrib(" + mask + ")",
-                    "the attribute mask is ignored: the whole state is saved and restored, which is what"
-                            + " GL_ALL_ATTRIB_BITS asks for and what every measured caller passes");
-        }
-        state.pushAttributes();
+        // The mask decides what the pop restores, and honouring it is not a detail: Betweenlands pushes
+        // GL_VIEWPORT_BIT only, and a pop that restored colour and blending as well silently undid the
+        // tryBlendFuncSeparate/color it issues right afterwards - which GlStateManager then skipped, because its own
+        // caches still held those values. The rift sphere came out tinted with the sky dome's colour and unblended.
+        state.pushAttributes(mask);
     }
 
     @Override
