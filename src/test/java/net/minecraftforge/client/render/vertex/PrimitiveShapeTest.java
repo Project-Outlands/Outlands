@@ -78,9 +78,11 @@ class PrimitiveShapeTest {
     void quadStripSharesTheEdgeBetweenQuads() {
         PrimitiveShape shape = PrimitiveShape.ofGlMode(8);
 
-        // Six vertices are two quads, not one and a half.
+        // Six vertices are two quads, not one and a half - and GL winds each quad (n, n+1, n+3, n+2), so the strip
+        // closes over the far edge before the near one. The ascending order this used to assert is the same two
+        // triangles with the opposite winding, which is a different picture once anything culls a face.
         assertEquals(12, shape.indexCount(6));
-        assertArrayEquals(new int[] {0, 1, 2, 0, 2, 3, 2, 3, 4, 2, 4, 5}, indices(shape, 6));
+        assertArrayEquals(new int[] {0, 1, 3, 0, 3, 2, 2, 3, 5, 2, 5, 4}, indices(shape, 6));
     }
 
     @Test
@@ -145,6 +147,43 @@ class PrimitiveShapeTest {
             int written = shape.writeIndices(vertexCount, buffer);
             assertEquals(expected.length, written);
             assertArrayEquals(expected, buffer.array());
+        }
+    }
+
+    @Test
+    void aQuadStripWindsEachQuadTheWayGlSpecifies() {
+        // GL_QUAD_STRIP defines its quad as (n, n+1, n+3, n+2), not (n, n+1, n+2, n+3). The strip advances two
+        // vertices per quad and the second edge closes the quad the other way round. Taking the four in ascending
+        // order reverses the winding of both triangles, and winding is exactly what back-face culling tests - so a
+        // strip drawn with GL_BACK culling showed the side GL would have hidden. Betweenlands' rift sky is one long
+        // strip: the near half of a sphere, where the projected texture coordinates all land outside the sky it
+        // samples. That is what made the rift a fan of triangles.
+        PrimitiveShape strip = PrimitiveShape.ofGlMode(8);
+        assertArrayEquals(new int[] {0, 1, 3, 0, 3, 2}, indices(strip, 4),
+                "one quad of a strip: the second triangle closes over n+3 before n+2");
+        assertArrayEquals(new int[] {0, 1, 3, 0, 3, 2, 2, 3, 5, 2, 5, 4}, indices(strip, 6),
+                "and each further pair continues from the previous quad's last two vertices");
+    }
+
+    @Test
+    void everyFormOfTheIndicesAgrees() {
+        // The same split is written three times - into an IntBuffer, into an int[], and narrowed to 16-bit bytes - and
+        // a winding fixed in two of them is still wrong. This pins them together, so the next change to one is a
+        // failure in the other two rather than a picture that is wrong only on some draws.
+        for (int mode : new int[] {6, 7, 8, 9}) {
+            PrimitiveShape shape = PrimitiveShape.ofGlMode(mode);
+            int vertices = mode == 7 ? 8 : mode == 8 ? 6 : 5;
+            int[] array = shape.indexArray(vertices);
+
+            int[] fromInts = new int[shape.indexCount(vertices)];
+            java.nio.IntBuffer ints = java.nio.IntBuffer.allocate(fromInts.length);
+            shape.writeIndices(vertices, ints);
+            ints.rewind();
+            ints.get(fromInts);
+            assertArrayEquals(array, fromInts, "int[] and IntBuffer disagree for mode " + mode);
+
+            assertArrayEquals(array, indices(shape, vertices),
+                    "int[] and the 16-bit byte form disagree for mode " + mode);
         }
     }
 }

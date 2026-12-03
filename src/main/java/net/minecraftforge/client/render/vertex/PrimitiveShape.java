@@ -169,12 +169,17 @@ public final class PrimitiveShape {
             case GL_QUAD_STRIP -> {
                 for (int quad = 0; quad < (vertexCount - 2) / 2; quad++) {
                     int base = quad * 2;
+                    // GL's quad for a strip is (n, n+1, n+3, n+2), not (n, n+1, n+2, n+3): the strip advances two
+                    // vertices at a time and the second edge is wound the other way round its own quad. Taking the
+                    // four in ascending order reverses both triangles' winding, and a winding is what back-face
+                    // culling tests - so a strip drawn with GL_BACK culling showed the side GL would have hidden.
+                    // Measured on Betweenlands' rift sphere, whose body is one long strip.
                     dest.put(base);
                     dest.put(base + 1);
-                    dest.put(base + 2);
-                    dest.put(base);
-                    dest.put(base + 2);
                     dest.put(base + 3);
+                    dest.put(base);
+                    dest.put(base + 3);
+                    dest.put(base + 2);
                 }
             }
             case GL_TRIANGLE_FAN, GL_POLYGON -> {
@@ -223,12 +228,13 @@ public final class PrimitiveShape {
             case GL_QUAD_STRIP -> {
                 for (int quad = 0; quad < (vertexCount - 2) / 2; quad++) {
                     int base = quad * 2;
+                    // (n, n+1, n+3, n+2): see writeIndices, which is the same split and the same reason.
                     out[at++] = base;
                     out[at++] = base + 1;
-                    out[at++] = base + 2;
-                    out[at++] = base;
-                    out[at++] = base + 2;
                     out[at++] = base + 3;
+                    out[at++] = base;
+                    out[at++] = base + 3;
+                    out[at++] = base + 2;
                 }
             }
             case GL_TRIANGLE_FAN, GL_POLYGON -> {
@@ -275,12 +281,13 @@ public final class PrimitiveShape {
             case GL_QUAD_STRIP -> {
                 for (int quad = 0; quad < (vertexCount - 2) / 2; quad++) {
                     int base = quad * 2;
+                    // (n, n+1, n+3, n+2): see writeIndices, which is the same split and the same reason.
                     put(out, base, index32);
                     put(out, base + 1, index32);
-                    put(out, base + 2, index32);
-                    put(out, base, index32);
-                    put(out, base + 2, index32);
                     put(out, base + 3, index32);
+                    put(out, base, index32);
+                    put(out, base + 3, index32);
+                    put(out, base + 2, index32);
                 }
             }
             case GL_TRIANGLE_FAN, GL_POLYGON -> {
