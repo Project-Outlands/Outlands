@@ -1411,10 +1411,11 @@ final class FrameStateVk implements FrameState {
         // not a JDK-version effect and not something a JOML upgrade is expected to fix; heap buffers reach here
         // because FloatBuffer.wrap is what vanilla and mods use.
         //
-        // The copy also leaves the caller's buffer position alone, which matters because vanilla reuses these
-        // buffers across draws.
+        // Read from the caller's position, not from the start: glMultMatrixf is defined that way, and a caller that
+        // wrapped a slice of a larger array - or that hands over a buffer it has already positioned - means the
+        // matrix that begins there. The position is left where it was, which is the other half of the same rule and
+        // what lets vanilla reuse one buffer across draws.
         FloatBuffer view = columnMajor16.duplicate();
-        view.rewind();
         if (view.remaining() < 16) {
             throw new IllegalArgumentException("a 4x4 matrix needs 16 floats, the buffer has " + view.remaining());
         }
@@ -1426,10 +1427,9 @@ final class FrameStateVk implements FrameState {
     @Override
     public void loadMatrix(FloatBuffer columnMajor16) {
         // Same copy-through-a-float[] reason as multiply(): Matrix4f.set(FloatBuffer) dereferences the buffer's
-        // native address field on a heap buffer and dies at address 0. The position is left alone for the same
-        // reason too - mods reuse these buffers.
+        // native address field on a heap buffer and dies at address 0. And the same rule about the position:
+        // glLoadMatrixf reads sixteen floats from where the buffer is, and leaves it there.
         FloatBuffer view = columnMajor16.duplicate();
-        view.rewind();
         if (view.remaining() < 16) {
             throw new IllegalArgumentException("a 4x4 matrix needs 16 floats, the buffer has " + view.remaining());
         }
@@ -1465,6 +1465,27 @@ final class FrameStateVk implements FrameState {
         // into a float matrix too. Matching that here keeps the result identical to the GL path rather than
         // accidentally more precise.
         current().scale((float) x, (float) y, (float) z);
+    }
+
+    /**
+     * The same sixteeen floats {@link #readMatrix} writes, in the order it writes them.
+     *
+     * <p>For the one caller that wants to look at a matrix rather than hand it to a shader: a diagnostic that says
+     * "the projection's third row is this" is worth more than one that says "the coordinates came out wrong".</p>
+     */
+    @Override
+    public float[] readMatrixValues(int glMatrixTarget) {
+        Matrix4fc source = matrix(switch (glMatrixTarget) {
+            case MODELVIEW_MATRIX -> MODELVIEW;
+            case PROJECTION_MATRIX -> PROJECTION;
+            case TEXTURE_MATRIX -> TEXTURE;
+            default -> throw new IllegalArgumentException("not a matrix readback target: " + glMatrixTarget);
+        });
+        return new float[] {
+                source.get(0, 0), source.get(0, 1), source.get(0, 2), source.get(0, 3),
+                source.get(1, 0), source.get(1, 1), source.get(1, 2), source.get(1, 3),
+                source.get(2, 0), source.get(2, 1), source.get(2, 2), source.get(2, 3),
+                source.get(3, 0), source.get(3, 1), source.get(3, 2), source.get(3, 3)};
     }
 
     @Override

@@ -72,6 +72,9 @@ public interface FrameState {
      */
     void readMatrix(int glMatrixTarget, java.nio.FloatBuffer out);
 
+    /** The same sixteen floats, column-major, for a caller that wants to look at a matrix rather than store it. */
+    float[] readMatrixValues(int glMatrixTarget);
+
     void depthFunc(int glComparison);
 
     /** The depth comparison function currently in effect (e.g. GL_LEQUAL 515, GL_EQUAL 514). */
