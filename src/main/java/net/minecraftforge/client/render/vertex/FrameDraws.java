@@ -352,7 +352,7 @@ public final class FrameDraws {
      * @param stencil the value {@code glClearStencil} set, which the stencil aspect is cleared to
      */
     public record Clear(int mask, float[] color, double depth, int stencil, boolean scissorEnabled, int[] scissorBox,
-                        int colorAttachment) implements Operation {
+                        int colorAttachment, int target) implements Operation {
         public Clear {
             if (color == null || color.length != 4) {
                 throw new IllegalArgumentException("clear color must have 4 components");
@@ -367,7 +367,7 @@ public final class FrameDraws {
 
         /** A clear of the first colour attachment, which is what every caller but a multi-target pass wants. */
         public Clear(int mask, float[] color, double depth, int stencil, boolean scissorEnabled, int[] scissorBox) {
-            this(mask, color, depth, stencil, scissorEnabled, scissorBox, 0);
+            this(mask, color, depth, stencil, scissorEnabled, scissorBox, 0, 0);
         }
     }
 
@@ -638,13 +638,19 @@ public final class FrameDraws {
      *
      * @return {@code false} when nothing is collecting, which means there is no frame to clear inside
      */
+    /** A clear of the window's image, which is what a caller that does not name a target means. */
     public static boolean recordClear(int mask, float[] color, double depth, int stencil, boolean scissorEnabled,
                                       int[] scissorBox) {
+        return recordClear(mask, color, depth, stencil, scissorEnabled, scissorBox, 0);
+    }
+
+    public static boolean recordClear(int mask, float[] color, double depth, int stencil, boolean scissorEnabled,
+                                      int[] scissorBox, int target) {
         if (!collecting) {
             return false;
         }
         synchronized (LOCK) {
-            ACTIVE_DRAWS.add(new Clear(mask, color, depth, stencil, scissorEnabled, scissorBox));
+            ACTIVE_DRAWS.add(new Clear(mask, color, depth, stencil, scissorEnabled, scissorBox, 0, target));
         }
         return true;
     }

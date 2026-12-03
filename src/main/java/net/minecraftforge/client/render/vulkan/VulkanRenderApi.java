@@ -198,7 +198,7 @@ final class VulkanRenderApi implements RenderApi {
             int mask = depth ? GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT : GL_COLOR_BUFFER_BIT;
             float[] color = depth ? new float[] {0.0F, 0.0F, 0.0F, 0.0F} : value;
             FrameDraws.record(new FrameDraws.Clear(mask, color, depth ? value[0] : 0.0,
-                    0, false, new int[] {0, 0, 0, 0}, Math.max(0, index)));
+                    0, false, new int[] {0, 0, 0, 0}, Math.max(0, index), target.textureId));
         }
         return new ApiPass(desc, target, previous);
     }

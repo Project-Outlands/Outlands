@@ -231,10 +231,17 @@ public final class FrameDump {
             case FrameDraws.TargetBind bind -> out.append("bind target=").append(bind.target())
                     .append(' ').append(bind.width()).append('x').append(bind.height())
                     .append(bind.setViewport() ? " +viewport" : "");
-            case FrameDraws.Clear clear -> out.append("clear mask=0x").append(Integer.toHexString(clear.mask()))
+            case FrameDraws.Clear clear -> out.append("clear target=").append(clear.target())
+                    .append(" mask=0x").append(Integer.toHexString(clear.mask()))
                     .append(String.format(Locale.ROOT, " color=(%.2f,%.2f,%.2f,%.2f) depth=%.3f stencil=%d",
                             clear.color()[0], clear.color()[1], clear.color()[2], clear.color()[3],
-                            clear.depth(), clear.stencil()));
+                            clear.depth(), clear.stencil()))
+                    // A scissored clear only touches part of the target, which is the difference between "the sky was
+                    // wiped" and "one corner of it was".
+                    .append(clear.scissorEnabled()
+                            ? " scissor=(" + clear.scissorBox()[0] + ',' + clear.scissorBox()[1] + ")-("
+                                    + clear.scissorBox()[2] + ',' + clear.scissorBox()[3] + ")"
+                            : " scissor=off");
             case FrameDraws.Blit blit -> out.append("blit ").append(blit.source()).append(" -> ")
                     .append(blit.destination())
                     .append(" from (").append(blit.sourceX0()).append(',').append(blit.sourceY0()).append(")-(")

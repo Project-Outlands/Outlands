@@ -122,6 +122,16 @@ public final class ImmediateMode {
                     // arithmetic on these sixteen numbers, not something to infer from the resulting coordinates.
                     net.minecraftforge.client.render.vulkan.FrameDump.note(String.format(java.util.Locale.ROOT,
                             "texgen texture matrix = [%s]", java.util.Arrays.toString(matrix)));
+                    // The two matrices the mod composed it from. A perspective divides by -z in GL's convention, so a
+                    // modelview whose third row has a positive z leaves the sphere behind the eye: w comes out
+                    // negative and the divide mirrors every coordinate out of the texture.
+                    float[] modelview = frame.readMatrixValues(2982);
+                    float[] projection = frame.readMatrixValues(2983);
+                    net.minecraftforge.client.render.vulkan.FrameDump.note("texgen modelview row2 = ("
+                            + modelview[2] + ", " + modelview[6] + ", " + modelview[10] + ", " + modelview[14] + ")");
+                    net.minecraftforge.client.render.vulkan.FrameDump.note("texgen projection row3 = ("
+                            + projection[3] + ", " + projection[7] + ", " + projection[11] + ", "
+                            + projection[15] + ")");
                 }
                 if (net.minecraftforge.client.render.vulkan.FrameDump.active() && TEXGEN_NOTES++ < 6) {
                     // The projection divide is the whole content of the rift's mapping: a w near zero leaves the

@@ -1354,7 +1354,8 @@ final class FrameStateVk implements FrameState {
         if (net.minecraftforge.client.render.vertex.FrameDraws.isCollecting()) {
             net.minecraftforge.client.render.vertex.FrameDraws.recordClear(
                     glMask, clearColor.clone(), clearDepth, clearStencil,
-                    isEnabled(Capability.SCISSOR_TEST), scissor.clone());
+                    isEnabled(Capability.SCISSOR_TEST), scissor.clone(),
+                    net.minecraftforge.client.render.shim.FramebufferBinds.draw());
         }
     }
 
