@@ -244,16 +244,41 @@ public final class MeshBatches implements AutoCloseable {
      * <p>Tier 2's whole point: a layer another slot already built costs one {@code memcpy} per contiguous run instead
      * of a rebuild loop.</p>
      */
+    /**
+     * Copies a run of commands and their origins from the host staging image into a slot's GPU buffers.
+     *
+     * <p><b>One function on purpose.</b> The two paths that fill a slot - a rebuild ({@link #finish}) and the second
+     * cache tier ({@link #copyStaged}) - used to compute their source offsets separately, and they disagreed: the
+     * writer stores a layer's commands at their absolute ring position ({@code layer * LAYER_CAPACITY + n}), the tier-2
+     * copy read them from there, and the rebuild path read them from the layer's own base - so a rebuild of any layer
+     * above zero copied the commands of layer zero into it. Two callers, one layout, and the layout written down
+     * once.</p>
+     *
+     * @param firstCommand the absolute ring position of the first command, which is also how the writer stored it
+     * @param count        how many consecutive commands to copy
+     */
+    /**
+     * Where command {@code index} of {@code layer} sits in the ring.
+     *
+     * <p>The single statement of the layout the writer and both copies follow, so a test can ask without a device.</p>
+     */
+    static int ringPosition(int layer, int index) {
+        return layer * LAYER_CAPACITY + index;
+    }
+
+    private void copyRun(int slot, int firstCommand, int count) {
+        MemoryUtil.memCopy(hostOriginsAddress + (long) firstCommand * ORIGIN_BYTES,
+                origins[slot].mappedAddress() + (long) firstCommand * ORIGIN_BYTES,
+                (long) count * ORIGIN_BYTES);
+        MemoryUtil.memCopy(hostCommandsAddress + (long) firstCommand * COMMAND_BYTES,
+                indirect[slot].mappedAddress() + (long) firstCommand * COMMAND_BYTES,
+                (long) count * COMMAND_BYTES);
+    }
+
     public void copyStaged(int slot, int layer, long geometryVersion, long visibilityHash, boolean cacheable) {
         int total = stagingDrawn[layer];
-        int layerFirstCommand = layer * LAYER_CAPACITY;
-        int layerFirstOrigin = layer * LAYER_CAPACITY;
         if (total > 0) {
-            MemoryUtil.memCopy(hostOriginsAddress + ((long) layerFirstOrigin << 4),
-                    origins[slot].mappedAddress() + ((long) layerFirstOrigin << 4), (long) total * ORIGIN_BYTES);
-            MemoryUtil.memCopy(hostCommandsAddress + (long) layerFirstCommand * COMMAND_BYTES,
-                    indirect[slot].mappedAddress() + (long) layerFirstCommand * COMMAND_BYTES,
-                    (long) total * COMMAND_BYTES);
+            copyRun(slot, layer * LAYER_CAPACITY, total);
         }
         slotBatches[slot][layer].copyFrom(stagingBatches[layer]);
         markSlot(slot, layer, total, geometryVersion, visibilityHash, cacheable);
@@ -283,22 +308,12 @@ public final class MeshBatches implements AutoCloseable {
         stagingVisibility[layer] = visibilityHash;
         stagingValid[layer] = cacheable;
 
-        int layerFirstCommand = layer * LAYER_CAPACITY;
-        int layerFirstOrigin = layer * LAYER_CAPACITY;
         for (int batch = 0; batch < writer.batches.size(); batch++) {
             int firstCommand = writer.batches.firstCommand(batch);
             int count = writer.batches.commandCount(batch);
-            if (count <= 0) {
-                continue;
+            if (count > 0) {
+                copyRun(slot, firstCommand, count);
             }
-            long sourceCommand = hostCommandsAddress
-                    + (long) (firstCommand - layerFirstCommand) * COMMAND_BYTES;
-            long targetCommand = indirect[slot].mappedAddress() + (long) firstCommand * COMMAND_BYTES;
-            MemoryUtil.memCopy(sourceCommand, targetCommand, (long) count * COMMAND_BYTES);
-            long sourceOrigin = hostOriginsAddress
-                    + (long) (firstCommand - layerFirstOrigin) * ORIGIN_BYTES;
-            long targetOrigin = origins[slot].mappedAddress() + (long) firstCommand * ORIGIN_BYTES;
-            MemoryUtil.memCopy(sourceOrigin, targetOrigin, (long) count * ORIGIN_BYTES);
         }
         slotBatches[slot][layer].copyFrom(writer.batches);
         markSlot(slot, layer, writer.drawn, geometryVersion, visibilityHash, cacheable);
@@ -428,7 +443,7 @@ public final class MeshBatches implements AutoCloseable {
             MemoryUtil.memPutFloat(originAddress + 8, originZ);
             MemoryUtil.memPutFloat(originAddress + 12, 0.0F);
 
-            long commandAddress = hostCommandsAddress + (long) (firstCommand + drawn) * COMMAND_BYTES;
+            long commandAddress = hostCommandsAddress + (long) ringPosition(layer, drawn) * COMMAND_BYTES;
             MemoryUtil.memPutInt(commandAddress, indexCount);
             MemoryUtil.memPutInt(commandAddress + 4, 1);
             MemoryUtil.memPutInt(commandAddress + 8, 0);
