@@ -42,7 +42,7 @@ class FrameShimRulesTest {
     void entriesAreTheMeasuredSurface() {
         List<RetargetEntry> entries = FrameShimRules.INSTANCE.entries();
 
-        assertEquals(217, entries.size(), "the measured surface: the pack, Immersive Engineering's queries and"
+        assertEquals(219, entries.size(), "the measured surface: the pack, Immersive Engineering's queries and"
                 + " raster/stencil entries, one boolean query, the ARB shader block, the state setters the whole"
                 + " instance was scanned for, the display-list calls, the client arrays with their buffers, the"
                 + " attribute stack, stencil clear, readback family and the blend colour, the read-back family's"
@@ -58,9 +58,11 @@ class FrameShimRulesTest {
                 + " that audit then found: GL 3.x vertex input, instancing, base-vertex draws, attribute locations,"
                 + " the ARB spellings of the same, the EXT blit and the debug callback, all of which OpenBlocks and"
                 + " ThaumcraftFix reference - plus the three ARB vertex-shader spellings the audit found last"
-                + " (glDisableVertexAttribArrayARB, glVertexAttribPointerARB, glBindAttribLocationARB), and the 217th:"
-                + " the double-precision buffer upload Betweenlands' Mesh uses for its vertex positions, which the"
-                + " surface scan found once the mod was in the pack");
+                + " (glDisableVertexAttribArrayARB, glVertexAttribPointerARB, glBindAttribLocationARB), and the"
+                + " 217th: the double-precision buffer upload Betweenlands' Mesh uses for its vertex positions, which"
+                + " the surface scan found once the mod was in the pack. The 218th and 219th are SlashBlade's: the"
+                + " double-precision glLoadMatrix and the glGetDouble it reads a matrix back with - both of which"
+                + " reached real GL, where a Vulkan window has no context behind it");
         Set<String> owners = Set.of(FrameShimRules.GL11, FrameShimRules.ARB_SHADER_OBJECTS,
                 FrameShimRules.ARB_BUFFER_OBJECT, FrameShimRules.GL13, FrameShimRules.GL14,
                 FrameShimRules.GL15, FrameShimRules.GL20, FrameShimRules.GL30,

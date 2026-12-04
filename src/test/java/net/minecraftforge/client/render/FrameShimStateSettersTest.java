@@ -111,6 +111,32 @@ class FrameShimStateSettersTest {
     }
 
     @Test
+    void theDoubleFormOfLoadDoesTheSameThing() {
+        state().loadIdentity();
+        state().translate(9.0F, 9.0F, 9.0F);
+
+        ShimGl.glLoadMatrix(translationDouble(1.0, 2.0, 3.0));
+
+        assertEquals(1.0F, state().modelView().m30(), 1e-6F, "the loaded matrix, not a sum with the 9s");
+        assertEquals(2.0F, state().modelView().m31(), 1e-6F);
+        assertEquals(3.0F, state().modelView().m32(), 1e-6F);
+    }
+
+    @Test
+    void theMatrixComesBackAsDoublesToo() {
+        state().loadIdentity();
+        state().translate(4.0F, 5.0F, 6.0F);
+
+        DoubleBuffer out = DoubleBuffer.allocate(16);
+        ShimGl.glGetDouble(0xBA6, out);          // GL_MODELVIEW_MATRIX
+
+        assertEquals(1.0, out.get(0), 1e-6F, "the matrix is column-major, as glGetDoublev writes it");
+        assertEquals(4.0, out.get(12), 1e-6F, "the translation is in the last column");
+        assertEquals(5.0, out.get(13), 1e-6F);
+        assertEquals(6.0, out.get(14), 1e-6F);
+    }
+
+    @Test
     void theLineStippleIsAcceptedAndIgnored() {
         // It reaches the facade rather than real GL, where it would be a call into a context that does not exist.
         // What it must not do is throw, or leave a mark on state the backend does use.

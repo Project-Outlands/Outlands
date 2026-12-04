@@ -1348,6 +1348,49 @@ public final class FrameShim implements ShimGl.Impl {
     }
 
     @Override
+    public void glGetDouble(int parameterName, java.nio.DoubleBuffer out) {
+        FrameState state = state();
+        if (state == null) {
+            ShimGl.REAL_GL.glGetDouble(parameterName, out);
+            return;
+        }
+        // The same query set as the float form, each value widened: the three matrices, the viewport and the
+        // scissor box. SlashBlade reads the modelview matrix back this way, and the call used to reach real GL,
+        // where a Vulkan window has no context behind it.
+        if (parameterName == GL_MODELVIEW_MATRIX || parameterName == GL_PROJECTION_MATRIX
+                || parameterName == GL_TEXTURE_MATRIX) {
+            float[] matrix = state.readMatrixValues(parameterName);
+            int at = out.position();
+            if (out.limit() - at < 16) {
+                throw new IllegalArgumentException("a 4x4 matrix needs 16 doubles from position " + at
+                        + ", the buffer has " + (out.limit() - at));
+            }
+            for (int i = 0; i < 16; i++) {
+                out.put(at + i, matrix[i]);
+            }
+            return;
+        }
+        if (parameterName == 0x0BA2) {               // GL_VIEWPORT
+            int[] box = state.viewport();
+            int at = out.position();
+            for (int i = 0; i < 4; i++) {
+                out.put(at + i, box[i]);
+            }
+            return;
+        }
+        if (parameterName == 0x0C10) {               // GL_SCISSOR_BOX
+            int[] box = state.scissorBox();
+            int at = out.position();
+            for (int i = 0; i < 4; i++) {
+                out.put(at + i, box[i]);
+            }
+            return;
+        }
+        FrameStates.reportSkippedOnce("glGetDouble(" + parameterName + ", buffer)",
+                "that piece of state is not kept in a form this backend can report");
+    }
+
+    @Override
     public void glLight(int light, int parameterName, java.nio.FloatBuffer params) {
         if (state() == null) {
             ShimGl.REAL_GL.glLight(light, parameterName, params);
@@ -1517,6 +1560,26 @@ public final class FrameShim implements ShimGl.Impl {
             return;
         }
         state.loadMatrix(matrix);
+    }
+    @Override
+    public void glLoadMatrix(java.nio.DoubleBuffer matrix) {
+        FrameState state = state();
+        if (state == null) {
+            ShimGl.REAL_GL.glLoadMatrix(matrix);
+            return;
+        }
+        // Converted into the reusable float buffer rather than allocating one per call: the stack is float32, and the
+        // caller's buffer is left alone (position included), which is what glLoadMatrixd promises. SlashBlade loads
+        // its matrices this way, and the call used to reach real GL, where a Vulkan window has no context behind it.
+        java.nio.DoubleBuffer view = matrix.duplicate();
+        view.rewind();
+        if (view.remaining() < 16) {
+            throw new IllegalArgumentException("a 4x4 matrix needs 16 doubles, the buffer has " + view.remaining());
+        }
+        for (int i = 0; i < 16; i++) {
+            MATRIX_SCRATCH.put(i, (float) view.get(i));
+        }
+        state.loadMatrix(MATRIX_SCRATCH);
     }
     @Override
     public void glLoadMatrixf(java.nio.FloatBuffer matrix) {

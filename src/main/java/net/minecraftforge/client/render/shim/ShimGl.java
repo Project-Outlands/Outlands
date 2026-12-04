@@ -368,6 +368,14 @@ public final class ShimGl {
         /** {@code glGetFloatv}: a float vector of state, written at the buffer's position without consuming it. */
         default void glGetFloat(int parameterName, java.nio.FloatBuffer out) {}
 
+        /**
+         * {@code glGetDoublev}: a double vector of state, written at the buffer's position without consuming it.
+         *
+         * <p>SlashBlade reads a matrix back this way. GL's query set is the same as the float one - the three
+         * matrices, the viewport and the scissor box - with each value widened.</p>
+         */
+        default void glGetDouble(int parameterName, java.nio.DoubleBuffer out) {}
+
         /** {@code glLight}: one parameter of one fixed-function light. */
         default void glLight(int light, int parameterName, java.nio.FloatBuffer params) {}
 
@@ -411,6 +419,14 @@ public final class ShimGl {
         default void glTexEnv(int target, int parameterName, java.nio.FloatBuffer parameters) {}
         /** {@code glLoadMatrix}. */
         default void glLoadMatrix(java.nio.FloatBuffer matrix) {}
+        /**
+         * {@code glLoadMatrix} with a double buffer.
+         *
+         * <p>Its own entry point rather than an overload of the float form, because a retarget may not change a
+         * descriptor: the call site passes a {@code DoubleBuffer} and the facade has to accept one. SlashBlade loads
+         * its matrices this way.</p>
+         */
+        default void glLoadMatrix(java.nio.DoubleBuffer matrix) {}
         /** {@code glLoadMatrixf}. */
         default void glLoadMatrixf(java.nio.FloatBuffer matrix) {}
         /** {@code glMultMatrix}. */
@@ -1291,6 +1307,12 @@ public final class ShimGl {
         }
 
         @Override
+        public void glGetDouble(int parameterName, java.nio.DoubleBuffer out) {
+            // LWJGL 3 names the vector form with a v suffix; the query itself is the same call.
+            GL11.glGetDoublev(parameterName, out);
+        }
+
+        @Override
         public void glLight(int light, int parameterName, java.nio.FloatBuffer params) {
             // LWJGL 3 dropped the non-v form; the vector one is the same call.
             GL11.glLightfv(light, parameterName, params);
@@ -1368,6 +1390,11 @@ public final class ShimGl {
         @Override
         public void glLoadMatrix(java.nio.FloatBuffer matrix) {
             GL11.glLoadMatrixf(matrix);
+        }
+        @Override
+        public void glLoadMatrix(java.nio.DoubleBuffer matrix) {
+            // LWJGL 3 names the double-precision form with a d suffix; the call is the same one.
+            GL11.glLoadMatrixd(matrix);
         }
         @Override
         public void glLoadMatrixf(java.nio.FloatBuffer matrix) {
@@ -2283,6 +2310,10 @@ public final class ShimGl {
         impl.glGetFloat(parameterName, out);
     }
 
+    public static void glGetDouble(int parameterName, java.nio.DoubleBuffer out) {
+        impl.glGetDouble(parameterName, out);
+    }
+
     public static void glLight(int light, int parameterName, java.nio.FloatBuffer params) {
         impl.glLight(light, parameterName, params);
     }
@@ -2345,6 +2376,9 @@ public final class ShimGl {
         impl.glTexEnv(target, parameterName, parameters);
     }
     public static void glLoadMatrix(java.nio.FloatBuffer matrix) {
+        impl.glLoadMatrix(matrix);
+    }
+    public static void glLoadMatrix(java.nio.DoubleBuffer matrix) {
         impl.glLoadMatrix(matrix);
     }
     public static void glLoadMatrixf(java.nio.FloatBuffer matrix) {

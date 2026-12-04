@@ -183,6 +183,9 @@ public final class FrameShimRules implements ShimRewriteRules {
             // Matrices loaded rather than composed: modularui and Immersive Intelligence's mine renderers.
             entry("glLoadMatrix", "(Ljava/nio/FloatBuffer;)V"),
             entry("glLoadMatrixf", "(Ljava/nio/FloatBuffer;)V"),
+            // The double-precision spelling of the same load. SlashBlade loads its matrices this way, and the call
+            // site names a descriptor the float entry cannot answer, so it needs an entry of its own.
+            entry("glLoadMatrix", "(Ljava/nio/DoubleBuffer;)V"),
             entry("glMultMatrix", "(Ljava/nio/FloatBuffer;)V"),
             entry("glMultMatrixf", "(Ljava/nio/FloatBuffer;)V"),
             entry("glMultMatrix", "(Ljava/nio/DoubleBuffer;)V"),
@@ -343,6 +346,9 @@ public final class FrameShimRules implements ShimRewriteRules {
             // The remaining state queries. modularui's projection reads four values at once, SmoothFont asks whether
             // its shader compiled, and Cleanroom's own hook helper prints the GL strings.
             entry("glGetInteger", "(ILjava/nio/IntBuffer;)V"),
+            // The double-precision query. SlashBlade reads the modelview matrix back with it; GL's query set is the
+            // same as the float one, with each value widened.
+            entry("glGetDouble", "(ILjava/nio/DoubleBuffer;)V"),
             entry("glGetError", "()I"),
             entry("glGetString", "(I)Ljava/lang/String;"),
             // IvToolkit's depth buffer selects a draw buffer before rendering into its own target.
