@@ -132,12 +132,14 @@
 -            ARBShaderObjects.glShaderSourceARB(shaderIn, string);
 -        }
 -        else
-+        if (GlShaders.active())
-         {
+-        {
 -            GL20.glShaderSource(shaderIn, string);
+-        }
++        if (GlShaders.active())
++        {
 +            GlShaders.shaderSource(shaderIn, StandardCharsets.UTF_8.decode(string.duplicate()).toString());
 +            return;
-         }
++        }
 +        GL20.glShaderSource(shaderIn, StandardCharsets.UTF_8.decode(string.duplicate()));
      }
  
@@ -454,37 +456,42 @@
          if (framebufferSupported)
          {
              switch (framebufferType)
-@@ -702,6 +747,16 @@
+@@ -702,6 +747,20 @@
  
      public static int glGenFramebuffers()
      {
 +        if (net.minecraftforge.client.render.state.backend.FrameStates.forNonGl() != null)
 +        {
-+            // Zero, and said out loud: the backend has no render target for a framebuffer a mod creates itself, so the
-+            // mod's own post-processing step is a no-op rather than a segfault. Reported once, because the feature it
-+            // wanted is missing from the picture and nothing else would say so.
++            // Said out loud: the backend has no render target for a framebuffer a mod creates itself, so the draws
++            // into it are discarded. Reported once, because the feature it wanted is missing from the picture and
++            // nothing else would say so.
 +            net.minecraftforge.client.render.state.backend.FrameStates.reportSkippedOnce(
 +                    "glGenFramebuffers",
-+                    "a framebuffer created by the mod has no render target here, so it cannot be rendered into");
-+            return 0;
++                    "a framebuffer created by the mod has no render target here, so the draws into it are discarded");
++            // A name that is not the window's. Zero would have been the window: a mod that bound its own framebuffer
++            // would have drawn into the screen, and the picture it got back was the game's, not its own. A negative
++            // name is not one GL hands out, so it cannot be confused with a target that exists - and the backend
++            // treats a binding of one as the incomplete framebuffer GL would call it.
++            return net.minecraftforge.client.render.shim.FramebufferBinds.voidFramebuffer();
 +        }
          if (!framebufferSupported)
          {
              return -1;
-@@ -782,6 +837,12 @@
+@@ -782,6 +841,13 @@
  
      public static int glCheckFramebufferStatus(int target)
      {
 +        if (net.minecraftforge.client.render.state.backend.FrameStates.forNonGl() != null)
 +        {
-+            // Not GL_FRAMEBUFFER_COMPLETE: the answer is the one that makes the caller skip the path it was about to
-+            // take, and every other value means "not usable".
-+            return 0;
++            // Not GL_FRAMEBUFFER_COMPLETE, which is 0 - the answer that made the caller take the path it was about to
++            // take. GL_FRAMEBUFFER_INCOMPLETE_MISSING_ATTACHMENT is what a framebuffer with no attachment really is,
++            // and every caller skips the path on anything that is not COMPLETE.
++            return 0x8CD6;
 +        }
          if (!framebufferSupported)
          {
              return -1;
-@@ -804,6 +865,11 @@
+@@ -804,6 +870,11 @@
  
      public static void glFramebufferTexture2D(int target, int attachment, int textarget, int texture, int level)
      {
@@ -496,7 +503,7 @@
          if (framebufferSupported)
          {
              switch (framebufferType)
-@@ -822,6 +888,14 @@
+@@ -822,6 +893,14 @@
  
      public static void setActiveTexture(int texture)
      {
@@ -511,7 +518,7 @@
          if (arbMultitexture)
          {
              ARBMultitexture.glActiveTextureARB(texture);
-@@ -834,6 +908,9 @@
+@@ -834,6 +913,9 @@
  
      public static void setClientActiveTexture(int texture)
      {
@@ -521,7 +528,7 @@
          if (arbMultitexture)
          {
              ARBMultitexture.glClientActiveTextureARB(texture);
-@@ -846,6 +923,12 @@
+@@ -846,6 +928,12 @@
  
      public static void setLightmapTextureCoords(int target, float x, float y)
      {
@@ -534,7 +541,7 @@
          if (arbMultitexture)
          {
              ARBMultitexture.glMultiTexCoord2fARB(target, x, y);
-@@ -854,10 +937,17 @@
+@@ -854,10 +942,17 @@
          {
              GL13.glMultiTexCoord2f(target, x, y);
          }
@@ -552,7 +559,7 @@
          if (openGL14)
          {
              if (extBlendFuncSeparate)
-@@ -877,6 +967,19 @@
+@@ -877,6 +972,19 @@
  
      public static boolean isFramebufferEnabled()
      {
@@ -572,7 +579,7 @@
          return framebufferSupported && Minecraft.getMinecraft().gameSettings.fboEnable;
      }
  
-@@ -891,7 +994,9 @@
+@@ -891,7 +999,9 @@
          GlStateManager.depthMask(false);
          Tessellator tessellator = Tessellator.getInstance();
          BufferBuilder bufferbuilder = tessellator.getBuffer();
@@ -583,7 +590,7 @@
          bufferbuilder.begin(1, DefaultVertexFormats.POSITION_COLOR);
          bufferbuilder.pos(0.0, 0.0, 0.0).color(0, 0, 0, 255).endVertex();
          bufferbuilder.pos(p_188785_0_, 0.0, 0.0).color(0, 0, 0, 255).endVertex();
-@@ -900,7 +1005,7 @@
+@@ -900,7 +1010,7 @@
          bufferbuilder.pos(0.0, 0.0, 0.0).color(0, 0, 0, 255).endVertex();
          bufferbuilder.pos(0.0, 0.0, p_188785_0_).color(0, 0, 0, 255).endVertex();
          tessellator.draw();
@@ -592,7 +599,7 @@
          bufferbuilder.begin(1, DefaultVertexFormats.POSITION_COLOR);
          bufferbuilder.pos(0.0, 0.0, 0.0).color(255, 0, 0, 255).endVertex();
          bufferbuilder.pos(p_188785_0_, 0.0, 0.0).color(255, 0, 0, 255).endVertex();
-@@ -909,66 +1014,35 @@
+@@ -909,66 +1019,35 @@
          bufferbuilder.pos(0.0, 0.0, 0.0).color(127, 127, 255, 255).endVertex();
          bufferbuilder.pos(0.0, 0.0, p_188785_0_).color(127, 127, 255, 255).endVertex();
          tessellator.draw();
@@ -607,20 +614,15 @@
 -        String s = fileIn.getAbsolutePath();
 -
 -        if (Util.getOSType() == Util.EnumOS.OSX)
-+        try
-         {
+-        {
 -            try
-+            if (!java.awt.Desktop.isDesktopSupported())
-             {
+-            {
 -                LOGGER.info(s);
 -                Runtime.getRuntime().exec(new String[] {"/usr/bin/open", s});
-+                LOGGER.warn("Desktop API is not supported");
-                 return;
-             }
+-                return;
+-            }
 -            catch (IOException ioexception1)
-+            java.awt.Desktop desktop = java.awt.Desktop.getDesktop();
-+            if (!desktop.isSupported(java.awt.Desktop.Action.OPEN))
-             {
+-            {
 -                LOGGER.error("Couldn't open file", ioexception1);
 -            }
 -        }
@@ -631,9 +633,8 @@
 -            try
 -            {
 -                Runtime.getRuntime().exec(s1);
-+                LOGGER.warn("Opening files is not supported.");
-                 return;
-             }
+-                return;
+-            }
 -            catch (IOException ioexception)
 -            {
 -                LOGGER.error("Couldn't open file", ioexception);
@@ -642,8 +643,8 @@
 -
 -        boolean flag = false;
 -
--        try
--        {
+         try
+         {
 -            Class<?> oclass = Class.forName("java.awt.Desktop");
 -            Object object = oclass.getMethod("getDesktop").invoke(null);
 -            oclass.getMethod("browse", URI.class).invoke(object, fileIn.toURI());
@@ -655,11 +656,23 @@
 -        }
 -
 -        if (flag)
-+            desktop.open(fileIn);
-+        } catch (IOException e)
-         {
+-        {
 -            LOGGER.info("Opening via system class!");
 -            Sys.openURL("file://" + s);
++            if (!java.awt.Desktop.isDesktopSupported())
++            {
++                LOGGER.warn("Desktop API is not supported");
++                return;
++            }
++            java.awt.Desktop desktop = java.awt.Desktop.getDesktop();
++            if (!desktop.isSupported(java.awt.Desktop.Action.OPEN))
++            {
++                LOGGER.warn("Opening files is not supported.");
++                return;
++            }
++            desktop.open(fileIn);
++        } catch (IOException e)
++        {
 +            LOGGER.error("Could not open: " + fileIn.getAbsolutePath(), e);
          }
      }

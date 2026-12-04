@@ -460,10 +460,20 @@ final class VulkanStream implements AutoCloseable {
             // Whether anything has been drawn into this frame yet. A copy of the window before this is true is a copy
             // of the previous frame, which the swapchain image no longer holds.
             boolean frameDrew = false;
+            // Whether the frame is drawing into a framebuffer that has no render target, in which case the draws are
+            // discarded until the next binding.
+            boolean voidTarget = false;
             // What the instance is currently open over. A frame starts on the window's image and every switch moves it.
             FrameRenderTarget current = windowTarget;
             FrameDump.maybeDump(ops);
             for (FrameDraws.Operation op : ops) {
+                // A framebuffer with no render target: GL calls it incomplete, and a draw into an incomplete
+                // framebuffer is discarded. The name is negative, which is not one GL hands out, so nothing else can
+                // resolve to it - and the draws that follow are dropped rather than landing on whatever target
+                // happened to be bound, which is what a mod's own framebuffer used to do.
+                if (voidTarget && !(op instanceof FrameDraws.TargetBind)) {
+                    continue;
+                }
                 // Anything that paints has touched this frame's image by the time the next operation runs. Binding a
                 // target does not paint, and the game binds the window at the top of every world pass - counting that
                 // as paint is what kept the sky block's top-of-frame copy reading a cleared image.
@@ -475,6 +485,13 @@ final class VulkanStream implements AutoCloseable {
                     // anyway because the game cannot know what the recorder is doing. Ending the instance and opening
                     // it again with LOAD would cost a full attachment load for nothing.
                     FrameRenderTarget next = bind.target() == 0 ? windowTarget : resolveTarget(bind);
+                    if (next == null) {
+                        // A framebuffer with no render target: the draws into it are discarded until the next
+                        // binding, and the instance stays where it is.
+                        voidTarget = true;
+                        continue;
+                    }
+                    voidTarget = false;
                     if (next == current) {
                         continue;
                     }
@@ -1252,6 +1269,11 @@ final class VulkanStream implements AutoCloseable {
     }
 
     private FrameRenderTarget resolveTarget(FrameDraws.TargetBind bind) {
+        if (bind.target() < 0) {
+            // A framebuffer with no render target: the shim's name for one a mod created itself. GL's answer to a
+            // framebuffer with no attachment is that it is incomplete, and the draws into it are discarded.
+            return null;
+        }
         FrameRenderTarget target = renderTargets == null ? null : renderTargets.byTextureId(bind.target());
         if (target == null) {
             throw new IllegalStateException("the frame asked to draw into render target " + bind.target() + " ("

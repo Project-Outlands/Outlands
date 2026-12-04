@@ -1159,8 +1159,12 @@ public final class FrameShim implements ShimGl.Impl {
             return org.lwjgl.opengl.GL30.glGenFramebuffers();
         }
         FrameStates.reportSkippedOnce("glGenFramebuffers",
-                "a framebuffer created by the mod has no render target here, so it cannot be rendered into");
-        return 0;
+                "a framebuffer created by the mod has no render target here, so the draws into it are discarded");
+        // A name that is not the window's. Zero would have been the window: a mod that bound its own framebuffer
+        // would have drawn into the screen, and the picture it got back was the game's, not its own. A negative name
+        // is not one GL hands out, so it cannot be confused with a target that exists - and the backend treats a
+        // binding of one as the incomplete framebuffer GL would call it, whose draws are discarded.
+        return net.minecraftforge.client.render.shim.FramebufferBinds.voidFramebuffer();
     }
 
     @Override

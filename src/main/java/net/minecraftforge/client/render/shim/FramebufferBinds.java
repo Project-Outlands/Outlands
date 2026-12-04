@@ -28,7 +28,30 @@ public final class FramebufferBinds {
     private static int read;
     private static int draw;
 
+    /**
+     * The next name for a framebuffer that has no render target.
+     *
+     * <p>GL's names are unsigned, so a negative one is not a name GL would ever hand out - which is the point: a
+     * framebuffer a mod creates itself has no attachments here, and the name it gets must not be the one that means
+     * "the window". Returning 0 for it meant that a mod which bound its own framebuffer drew into the window, and
+     * the picture it got was the game's, not its own.</p>
+     *
+     * <p>GL's own answer to a framebuffer with no attachment is that it is incomplete, and a draw into an incomplete
+     * framebuffer is discarded. The backend does the same with these names: the draws are dropped until the next
+     * binding, so the mod's render pass leaves nothing behind - on the window or anywhere else.</p>
+     */
+    private static int nextVoidFramebuffer = -2;
+
     private FramebufferBinds() {}
+
+    /**
+     * A name for a framebuffer that has no render target, and whose draws are discarded.
+     *
+     * <p>Shared with vanilla's {@code OpenGlHelper}, which creates framebuffers the same way a mod does.</p>
+     */
+    public static int voidFramebuffer() {
+        return nextVoidFramebuffer--;
+    }
 
     /** The framebuffer a blit reads from, as last bound. */
     public static int read() {
@@ -62,9 +85,11 @@ public final class FramebufferBinds {
      * sequence.</p>
      */
     public static void bind(int target, int framebuffer) {
-        if (framebuffer < 0) {
-            // Not a name GL has. -1 is what a Framebuffer carries before anything created it, and a mod that binds an
-            // object it never created would otherwise record a target that cannot resolve and take the frame down.
+        if (framebuffer == -1) {
+            // The one negative name GL has a meaning for: -1 is what a Framebuffer carries before anything created
+            // it, and a mod that binds an object it never created would otherwise record a target that cannot resolve
+            // and take the frame down. The names handed out by voidFramebuffer() are below this one, so they are not
+            // caught here - a binding of one is recorded, and the backend discards the draws into it.
             FrameStates.reportSkippedOnce("glBindFramebuffer(-1)",
                     "a framebuffer name of -1 is not one GL assigns; the binding is ignored rather than recorded as a"
                             + " target that cannot exist");
