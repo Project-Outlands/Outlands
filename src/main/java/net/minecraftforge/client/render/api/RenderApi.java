@@ -71,6 +71,17 @@ public interface RenderApi {
      */
     void captureScene(SceneSource source, Texture into);
 
+    /**
+     * The same copy, as part of a pass: it happens where the pass runs.
+     *
+     * <p>For a pass anchored to a position in the frame ({@link PassDesc#at(String)}), that position is later than the
+     * call - possibly much later, and possibly before the next thing the mod draws. A capture that happened at the
+     * call would be a picture of the wrong moment, so a capture that belongs to an anchored pass has to say which
+     * pass it belongs to. The pass-less form keeps meaning exactly what it says: the frame as it stands when it is
+     * called.</p>
+     */
+    void captureScene(Pass pass, SceneSource source, Texture into);
+
     /** Records one draw into the current frame, at this moment. */
     void draw(Pass pass, DrawCall call);
 

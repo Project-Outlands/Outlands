@@ -200,6 +200,11 @@ class RenderApisTest {
         }
 
         @Override
+        public void captureScene(Pass pass, SceneSource source, Texture into) {
+            throw new AssertionError("not used");
+        }
+
+        @Override
         public void draw(Pass pass, DrawCall call) {
             throw new AssertionError("not used");
         }

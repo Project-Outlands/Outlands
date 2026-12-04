@@ -13,6 +13,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -89,6 +90,60 @@ class RenderApiTypesTest {
         assertNull(PassDesc.current().target(), "no target is the ordinary case: draw where I am called");
         assertNull(pass.anchor(), "no anchor means 'where I was called from', which is the normal case");
         assertEquals("after:terrain.layer", pass.at("after:terrain.layer").anchor());
+    }
+
+    @Test
+    void aDrawCanBeKeptWithDifferentValues() {
+        // A pass anchored to a position in the frame runs later than the call that issued the draw, and the caller
+        // is free to keep writing to the values it handed over. So a backend has to be able to keep the draw with a
+        // copy - and nothing else about the draw may change, or the picture the mod asked for is not the picture
+        // that runs.
+        Uniforms first = RenderApi.get().uniforms();
+        Uniforms second = RenderApi.get().uniforms();
+        DrawCall call = new DrawCall(program(), first, mesh(), Blend.ALPHA, Depth.READ, Cull.FRONT, 3, true,
+                new Rect(1, 2, 3, 4));
+
+        DrawCall kept = call.withUniforms(second);
+
+        assertSame(second, kept.uniforms(), "the values are the ones the backend was handed");
+        assertSame(call.program(), kept.program());
+        assertSame(call.mesh(), kept.mesh());
+        assertEquals(call.blend(), kept.blend());
+        assertEquals(call.depth(), kept.depth());
+        assertEquals(call.cull(), kept.cull());
+        assertEquals(call.instances(), kept.instances());
+        assertEquals(call.scissorBox(), kept.scissorBox());
+        assertSame(first, call.uniforms(), "and the call the mod made is untouched");
+    }
+
+    private static Program program() {
+        return new Program() {
+            @Override
+            public ProgramDesc desc() {
+                throw new UnsupportedOperationException("a test program has no descriptor");
+            }
+
+            @Override
+            public void close() {
+            }
+        };
+    }
+
+    private static Mesh mesh() {
+        return new Mesh() {
+            @Override
+            public MeshDesc desc() {
+                throw new UnsupportedOperationException("a test mesh has no descriptor");
+            }
+
+            @Override
+            public void upload(java.nio.ByteBuffer vertices, java.nio.ByteBuffer indices) {
+            }
+
+            @Override
+            public void close() {
+            }
+        };
     }
 
     @Test

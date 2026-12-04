@@ -200,7 +200,14 @@ public final class VulkanBackend implements RenderBackend {
             }
             // Whatever the game drew while building this frame is replayed inside it, then the next frame starts
             // collecting from empty.
-            swapchain.setPendingDraws(net.minecraftforge.client.render.vertex.FrameDraws.drain());
+            java.util.List<net.minecraftforge.client.render.vertex.FrameDraws.Operation> pending =
+                    net.minecraftforge.client.render.vertex.FrameDraws.drain();
+            if (api != null) {
+                // After the drain and before the replay: the passes a mod anchored to a position in the frame go in
+                // where they asked to run, and the replay still sees one list in one order.
+                api.spliceAnchored(pending);
+            }
+            swapchain.setPendingDraws(pending);
             try {
                 swapchain.drawFrame(window);
             } finally {

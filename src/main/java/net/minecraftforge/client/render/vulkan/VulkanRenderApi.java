@@ -32,7 +32,10 @@ import net.minecraftforge.client.render.api.Topology;
 import net.minecraftforge.client.render.api.Uniforms;
 import net.minecraftforge.client.render.api.UnsupportedCapability;
 import net.minecraftforge.client.render.shader.GlShaders;
+import net.minecraftforge.client.render.stage.FrameBoundaries;
 import net.minecraftforge.client.render.stage.RenderStages;
+import net.minecraftforge.client.render.vertex.AnchoredPasses;
+import net.minecraftforge.client.render.vertex.AnchoredPasses.Bundle;
 import net.minecraftforge.client.render.vertex.FrameDraws;
 import net.minecraftforge.client.render.vertex.FullscreenTriangle;
 import net.minecraftforge.client.render.vertex.VertexLayout;
@@ -105,6 +108,8 @@ final class VulkanRenderApi implements RenderApi {
     private final List<ApiMesh> meshes = new java.util.concurrent.CopyOnWriteArrayList<>();
     /** Resources that stopped being used, waiting for the frame slot that last read them to fence. */
     private final Map<Integer, List<Runnable>> retired = new HashMap<>();
+    /** The passes a mod anchored to a position in the frame, spliced in when the frame is replayed. */
+    private final AnchoredPasses anchored = new AnchoredPasses();
 
     /** The slot being recorded, or -1 before the first frame. Guarded by this: written by the render thread only. */
     private int slot = -1;
@@ -187,15 +192,31 @@ final class VulkanRenderApi implements RenderApi {
 
     @Override
     public Pass pass(PassDesc desc) {
-        if (desc.target() == null) {
-            // Drawing where the frame already is: nothing to bind, nothing to restore, nothing to clear.
-            return new ApiPass(desc, null);
+        // An anchored pass is resolved here, in the mod's own stack frame: an anchor that names nothing is a
+        // mistake the mod can see, and one that resolved at the end of the frame would be a frame that draws nothing
+        // and says nothing.
+        int gap = desc.anchor() == null ? -1 : FrameBoundaries.gapOf(desc.anchor());
+        if (gap >= 0 && !FrameDraws.isCollecting()) {
+            throw new IllegalStateException("an anchored pass was created outside a frame: the frame it would run in"
+                    + " is not being recorded, so it would never run");
         }
-        if (!(desc.target() instanceof ApiTarget target)) {
-            throw new IllegalArgumentException("this target was not created by this renderer's API: " + desc.target());
+        ApiTarget target = null;
+        if (desc.target() != null) {
+            if (!(desc.target() instanceof ApiTarget apiTarget)) {
+                throw new IllegalArgumentException("this target was not created by this renderer's API: "
+                        + desc.target());
+            }
+            target = apiTarget;
+        }
+        Bundle bundle = gap < 0 ? null
+                : anchored.open(gap, target == null ? 0 : target.textureId,
+                        target == null ? 0 : target.width, target == null ? 0 : target.height);
+        if (target == null) {
+            // Drawing where the frame already is: nothing to bind, nothing to restore, nothing to clear.
+            return new ApiPass(desc, null, 0, bundle);
         }
         int previous = FrameDraws.recordingTarget();
-        if (!FrameDraws.recordTargetBind(target.textureId, target.width, target.height, false)) {
+        if (bundle == null && !FrameDraws.recordTargetBind(target.textureId, target.width, target.height, false)) {
             throw new IllegalStateException("a pass was created outside a frame: the target switch would never be"
                     + " replayed, so the draws after it would land wherever the frame happened to be");
         }
@@ -214,10 +235,15 @@ final class VulkanRenderApi implements RenderApi {
             float[] value = op.clearValue();
             int mask = depth ? GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT : GL_COLOR_BUFFER_BIT;
             float[] color = depth ? new float[] {0.0F, 0.0F, 0.0F, 0.0F} : value;
-            FrameDraws.record(new FrameDraws.Clear(mask, color, depth ? value[0] : 0.0,
-                    0, false, new int[] {0, 0, 0, 0}, Math.max(0, index), target.textureId));
+            FrameDraws.Clear clear = new FrameDraws.Clear(mask, color, depth ? value[0] : 0.0,
+                    0, false, new int[] {0, 0, 0, 0}, Math.max(0, index), target.textureId);
+            if (bundle == null) {
+                FrameDraws.record(clear);
+            } else {
+                bundle.head().add(clear);
+            }
         }
-        return new ApiPass(desc, target, previous);
+        return new ApiPass(desc, target, previous, bundle);
     }
 
     @Override
@@ -267,10 +293,47 @@ final class VulkanRenderApi implements RenderApi {
             // an ordinary state on the frame before its first upload lands.
             return;
         }
-        if (!FrameDraws.record(new FrameDraws.ApiDraw(call, RenderStages.current()))) {
-            throw new IllegalStateException("a draw was recorded outside a frame: the backend is not collecting, which"
-                    + " means nothing would ever replay it and the draw would vanish without a trace");
+        record(apiPass, new FrameDraws.ApiDraw(issued(apiPass, call), RenderStages.current()),
+                "a draw was recorded outside a frame: the backend is not collecting, which means nothing would ever"
+                        + " replay it and the draw would vanish without a trace");
+    }
+
+    /**
+     * Records one operation a pass issued, where the pass runs.
+     *
+     * <p>An anchored pass does not run here, so its operations go into its bundle and are spliced into the frame at
+     * the position the pass asked for. Everything else goes into the frame's list at this moment, which is what
+     * "a draw lands where it was called" has always meant.</p>
+     */
+    private void record(ApiPass pass, FrameDraws.Operation op, String outsideFrame) {
+        Bundle bundle = pass.bundle;
+        if (bundle == null) {
+            if (!FrameDraws.record(op)) {
+                throw new IllegalStateException(outsideFrame);
+            }
+            return;
         }
+        if (bundle.frame() != anchored.frame()) {
+            throw new IllegalStateException("this pass is anchored to a position in a frame that has already been"
+                    + " replayed: an anchored pass belongs to the frame it was created in, and a pass held across"
+                    + " frames would be drawn one frame late");
+        }
+        bundle.ops().add(op);
+    }
+
+    /**
+     * The call as it is kept: with its values frozen when the pass does not run here.
+     *
+     * <p>An anchored pass reads its uniforms when it runs, which is later than this call - and a mod is free to keep
+     * writing to the {@link Uniforms} it handed over, because reusing one set of values for several draws is the
+     * ordinary way to use it. So the values are copied at the moment the draw is issued; the copy is what the pass
+     * draws with.</p>
+     */
+    private DrawCall issued(ApiPass pass, DrawCall call) {
+        if (pass.bundle == null || !(call.uniforms() instanceof ApiUniforms values)) {
+            return call;
+        }
+        return call.withUniforms(values.frozen());
     }
 
     /**
@@ -297,9 +360,15 @@ final class VulkanRenderApi implements RenderApi {
 
     @Override
     public void captureScene(net.minecraftforge.client.render.api.SceneSource source, Texture into) {
+        captureScene(null, source, into);
+    }
+
+    @Override
+    public void captureScene(Pass pass, net.minecraftforge.client.render.api.SceneSource source, Texture into) {
         if (!caps().supports(CapabilityGroup.SCENE_INPUTS)) {
             throw UnsupportedCapability.of(CapabilityGroup.SCENE_INPUTS, backendId);
         }
+        ApiPass apiPass = pass == null ? null : apiPass(pass);
         if (!(into instanceof ApiTexture texture)) {
             throw new IllegalArgumentException("this texture was not created by this renderer's API: " + into);
         }
@@ -312,10 +381,24 @@ final class VulkanRenderApi implements RenderApi {
         }
         // The rectangle is the texture's own size, clipped to the frame at replay: a capture is sized by what
         // receives it, and the API cannot know the target's extent at the moment the mod records this.
-        if (!FrameDraws.record(new FrameDraws.FramebufferCopy(texture.handle(), 0, 0, 0, 0, 0,
-                texture.desc.width(), texture.desc.height(), depth))) {
-            throw new IllegalStateException("a scene capture was recorded outside a frame: nothing would replay it");
+        FrameDraws.FramebufferCopy copy = new FrameDraws.FramebufferCopy(texture.handle(), 0, 0, 0, 0, 0,
+                texture.desc.width(), texture.desc.height(), depth);
+        if (apiPass == null) {
+            if (!FrameDraws.record(copy)) {
+                throw new IllegalStateException("a scene capture was recorded outside a frame: nothing would replay it");
+            }
+            return;
         }
+        // A capture that belongs to an anchored pass happens where the pass runs, which is what the pass-less form
+        // cannot promise: it would be a picture of the moment the mod called it, not of the position it asked for.
+        record(apiPass, copy, "a scene capture was recorded outside a frame: nothing would replay it");
+    }
+
+    private ApiPass apiPass(Pass pass) {
+        if (!(pass instanceof ApiPass apiPass)) {
+            throw new IllegalArgumentException("this pass was not created by this renderer's API: " + pass);
+        }
+        return apiPass;
     }
 
     @Override
@@ -340,22 +423,21 @@ final class VulkanRenderApi implements RenderApi {
         if (!program.desc.layout().equals(mesh.desc.layout())) {
             throw new IllegalArgumentException("the mesh's layout is not the program's");
         }
-        if (!FrameDraws.record(new FrameDraws.ApiDrawIndirect(call, storage.buffer.handle(), commands.offset(),
-                commands.count(), commands.stride(), RenderStages.current()))) {
-            throw new IllegalStateException("an indirect draw was recorded outside a frame");
-        }
+        record(apiPass, new FrameDraws.ApiDrawIndirect(issued(apiPass, call), storage.buffer.handle(),
+                        commands.offset(), commands.count(), commands.stride(), RenderStages.current()),
+                "an indirect draw was recorded outside a frame");
     }
 
     @Override
     public void dispatch(Pass pass, Compute compute, DispatchSize groups) {
+        ApiPass apiPass = apiPass(pass);
         if (!(compute instanceof ApiCompute apiCompute)) {
             throw new IllegalArgumentException("this compute program was not created by this renderer's API: "
                     + compute);
         }
-        if (!FrameDraws.record(new FrameDraws.ApiDispatch(apiCompute, groups.groupsX(), groups.groupsY(),
-                groups.groupsZ(), RenderStages.current()))) {
-            throw new IllegalStateException("a dispatch was recorded outside a frame");
-        }
+        record(apiPass, new FrameDraws.ApiDispatch(apiCompute, groups.groupsX(), groups.groupsY(),
+                        groups.groupsZ(), RenderStages.current()),
+                "a dispatch was recorded outside a frame");
     }
 
     @Override
@@ -376,11 +458,9 @@ final class VulkanRenderApi implements RenderApi {
         // The call's mesh is not read: the geometry is the backend's. The same rule as any other draw - a pass
         // cannot sample the attachment it is writing.
         checkTargetNotRead(apiPass, call);
-        if (!FrameDraws.record(new FrameDraws.ApiFullscreen(call, RenderStages.current()))) {
-            throw new IllegalStateException("a full-screen pass was recorded outside a frame: the backend is not"
-                    + " collecting, which means nothing would ever replay it and the pass would vanish without a"
-                    + " trace");
-        }
+        record(apiPass, new FrameDraws.ApiFullscreen(issued(apiPass, call), RenderStages.current()),
+                "a full-screen pass was recorded outside a frame: the backend is not collecting, which means nothing"
+                        + " would ever replay it and the pass would vanish without a trace");
     }
 
     // ---- not implemented, each refused by the capability it would need -------------------------------------------
@@ -440,6 +520,17 @@ final class VulkanRenderApi implements RenderApi {
     }
 
     // ---- the frame -----------------------------------------------------------------------------------------------
+
+    /**
+     * Puts the passes a mod anchored to a position into the frame's list, where they asked to run.
+     *
+     * <p>Called by the backend after the frame's operations are drained and before they are replayed: the positions
+     * come from the stages the finished list carries, and splicing here leaves the replay itself - the order this
+     * renderer was measured in - untouched.</p>
+     */
+    public void spliceAnchored(List<FrameDraws.Operation> ops) {
+        anchored.splice(ops);
+    }
 
     /**
      * Starts a frame slot: applies the uploads queued since the last one and frees buffers whose slot has fenced.
@@ -1370,16 +1461,16 @@ final class VulkanRenderApi implements RenderApi {
         private final @Nullable ApiTarget target;
         /** The handle that was current before this pass, restored when it closes. */
         private final int previous;
+        /** Where this pass's operations go when it is anchored; null when it runs where it is called. */
+        private final @Nullable Bundle bundle;
         private boolean closed;
 
-        private ApiPass(PassDesc desc, @Nullable ApiTarget target) {
-            this(desc, target, 0);
-        }
-
-        private ApiPass(PassDesc desc, @Nullable ApiTarget target, int previous) {
+        private ApiPass(PassDesc desc, @Nullable ApiTarget target, int previous,
+                        @Nullable Bundle bundle) {
             this.desc = desc;
             this.target = target;
             this.previous = previous;
+            this.bundle = bundle;
         }
 
         @Override
@@ -1389,12 +1480,19 @@ final class VulkanRenderApi implements RenderApi {
 
         @Override
         public void close() {
-            if (closed || target == null) {
-                closed = true;
+            if (closed) {
                 return;
             }
             closed = true;
-            FrameDraws.recordTargetBind(previous, 0, 0, false);
+            if (bundle != null) {
+                // The switch back is emitted where the bundle is spliced, because what it switches back to is the
+                // target the frame is in at that position, which is not known here.
+                bundle.close();
+                return;
+            }
+            if (target != null) {
+                FrameDraws.recordTargetBind(previous, 0, 0, false);
+            }
         }
     }
 
@@ -1448,6 +1546,20 @@ final class VulkanRenderApi implements RenderApi {
 
         private List<Bound> bound() {
             return bound;
+        }
+
+        /**
+         * A copy of these values, for a draw that is kept past this moment.
+         *
+         * <p>Shallow on purpose: a {@link Write} already owns its array - every setter copies what it is given - so
+         * copying the two lists is a copy of the values, and a mod that keeps writing to the original cannot reach
+         * the pass that runs later.</p>
+         */
+        private ApiUniforms frozen() {
+            ApiUniforms copy = new ApiUniforms();
+            copy.writes.addAll(writes);
+            copy.bound.addAll(bound);
+            return copy;
         }
 
         @Override

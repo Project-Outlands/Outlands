@@ -48,4 +48,16 @@ public record DrawCall(Program program, Uniforms uniforms, Mesh mesh, Blend blen
     public DrawCall noDepth() {
         return new DrawCall(program, uniforms, mesh, blend, Depth.OFF, cull, instances, scissor, scissorBox);
     }
+
+    /**
+     * The same draw with a different set of values.
+     *
+     * <p>For a backend that has to keep a draw past the moment it was issued - a pass anchored to a position in the
+     * frame runs there, not here - and therefore cannot keep reading the caller's {@link Uniforms}, which the caller
+     * is free to keep writing to. What a backend does with this is take a copy of the values at issue time and hand
+     * the copy over; the call itself is unchanged.</p>
+     */
+    public DrawCall withUniforms(@org.jspecify.annotations.Nullable Uniforms values) {
+        return new DrawCall(program, values, mesh, blend, depth, cull, instances, scissor, scissorBox);
+    }
 }
