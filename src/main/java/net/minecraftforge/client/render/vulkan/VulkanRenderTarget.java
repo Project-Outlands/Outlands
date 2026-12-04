@@ -426,7 +426,7 @@ final class VulkanRenderTarget implements RenderTarget, FrameRenderTarget {
         for (int i = 0; i < extras.length; i++) {
             views[i + 1] = extras[i].view();
         }
-        RenderInstance.begin(commandBuffer, views, depth.view(), width, height,
+        RenderInstance.begin(commandBuffer, views, depth.attachmentView(), width, height,
                 org.lwjgl.vulkan.VK10.VK_ATTACHMENT_LOAD_OP_LOAD, null, false,
                 org.lwjgl.vulkan.VK10.VK_ATTACHMENT_LOAD_OP_LOAD, 1.0F);
     }

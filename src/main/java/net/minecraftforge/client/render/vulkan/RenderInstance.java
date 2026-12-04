@@ -110,6 +110,10 @@ final class RenderInstance {
                         // nobody wrote leaves the contents up to the driver. The main menu's background flickered
                         // between a sharp panorama and a flat colour from identical code before this was STORE.
                         .storeOp(org.lwjgl.vulkan.VK10.VK_ATTACHMENT_STORE_OP_STORE)
+                        // The stencil's own load and store operations are left at the zero a calloc'd struct
+                        // carries, which is LOAD and STORE: an instance keeps whatever stencil the last one left, and
+                        // the frame's first instance is where it is cleared - by an explicit clear, because LWJGL's
+                        // VkRenderingAttachmentInfo has no accessor for the stencil load op at all.
                         .clearValue(clearDepthValue);
                 renderingInfo.pDepthAttachment(depthAttachment);
             }

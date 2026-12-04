@@ -60,6 +60,12 @@ final class VulkanImage implements AutoCloseable {
     private final long image;
     private final long memory;
     private final long view;
+    /**
+     * A second view over the same image, for one that is both attached and sampled: {@code 0} when the image has only
+     * the one. A sampled depth view may not claim the stencil aspect and a stencil attachment may not leave it out,
+     * so an image that is both needs two views - see {@link #createSampleableDepth}.
+     */
+    private final long attachmentView;
     private final int width;
     private final int height;
     private final int format;
@@ -107,12 +113,13 @@ final class VulkanImage implements AutoCloseable {
         return copies;
     }
 
-    private VulkanImage(VkDevice device, long image, long memory, long view, int width, int height, int format,
-                        int mipLevels, long memorySize) {
+    private VulkanImage(VkDevice device, long image, long memory, long view, long attachmentView, int width,
+                        int height, int format, int mipLevels, long memorySize) {
         this.device = device;
         this.image = image;
         this.memory = memory;
         this.view = view;
+        this.attachmentView = attachmentView;
         this.width = width;
         this.height = height;
         this.format = format;
@@ -141,6 +148,16 @@ final class VulkanImage implements AutoCloseable {
 
     long view() {
         return view;
+    }
+
+    /**
+     * The view to attach to a rendering instance: the image's second view when it has one, its only view otherwise.
+     *
+     * <p>Sampling goes through {@link #view()}, which for a depth image this backend both attaches and samples is the
+     * one that leaves the stencil half out.</p>
+     */
+    long attachmentView() {
+        return attachmentView != 0L ? attachmentView : view;
     }
 
     int width() {
@@ -193,9 +210,10 @@ final class VulkanImage implements AutoCloseable {
     /**
      * A depth image that is both rendered into and sampled, as the render API's depth attachment.
      *
-     * <p>The difference from {@link #createDepth} is the view's aspect: DEPTH alone, because a view that also claims
-     * the stencil half cannot be sampled at all. A depth attachment may have a DEPTH-only view - what it may not do is
-     * be a <i>stencil</i> attachment, which nothing in the API lane is.</p>
+     * <p>It is the one image here with two views, because the two uses want opposite aspects: the sampled view is
+     * DEPTH alone, since a view that also claims the stencil half cannot be sampled at all, and the view attached to
+     * a rendering instance is DEPTH|STENCIL, since a depth attachment whose view leaves the stencil out cannot be a
+     * stencil attachment - which is what a mod's mask effect needs.</p>
      */
     static VulkanImage createSampleableDepth(VkDevice device, VulkanContext context, int width, int height,
                                              int format) {
@@ -205,7 +223,9 @@ final class VulkanImage implements AutoCloseable {
                         // TRANSFER_DST as well: a scene capture copies the frame's depth into an image like this one,
                         // and a copy into an image without that usage bit is rejected at record time.
                         | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
-                org.lwjgl.vulkan.VK10.VK_IMAGE_ASPECT_DEPTH_BIT, "sampled depth attachment");
+                org.lwjgl.vulkan.VK10.VK_IMAGE_ASPECT_DEPTH_BIT, "sampled depth attachment", 1,
+                org.lwjgl.vulkan.VK10.VK_IMAGE_ASPECT_DEPTH_BIT
+                        | org.lwjgl.vulkan.VK10.VK_IMAGE_ASPECT_STENCIL_BIT);
     }
 
     /**
@@ -257,6 +277,11 @@ final class VulkanImage implements AutoCloseable {
 
     private static VulkanImage create(VkDevice device, VulkanContext context, int width, int height, int format,
                                       int usage, int aspect, String what, int mipLevels) {
+        return create(device, context, width, height, format, usage, aspect, what, mipLevels, 0);
+    }
+
+    private static VulkanImage create(VkDevice device, VulkanContext context, int width, int height, int format,
+                                      int usage, int aspect, String what, int mipLevels, int attachmentAspect) {
         if (width <= 0 || height <= 0) {
             throw new IllegalArgumentException("an " + what + " needs a positive size, got " + width + "x" + height);
         }
@@ -280,6 +305,7 @@ final class VulkanImage implements AutoCloseable {
 
             long memory = 0L;
             long view = 0L;
+            long attachmentView = 0L;
             try {
                 VkMemoryRequirements requirements = VkMemoryRequirements.malloc(stack);
                 vkGetImageMemoryRequirements(device, image, requirements);
@@ -293,11 +319,17 @@ final class VulkanImage implements AutoCloseable {
                 VkCheck.check(vkBindImageMemory(device, image, memory, 0L), "vkBindImageMemory");
 
                 view = createView(device, image, stack, format, aspect, mipLevels);
+                if (attachmentAspect != 0) {
+                    attachmentView = createView(device, image, stack, format, attachmentAspect, mipLevels);
+                }
                 created++;
                 bytesLive += requirements.size();
-                return new VulkanImage(device, image, memory, view, width, height, format, mipLevels,
+                return new VulkanImage(device, image, memory, view, attachmentView, width, height, format, mipLevels,
                         requirements.size());
             } catch (RuntimeException e) {
+                if (attachmentView != 0L) {
+                    vkDestroyImageView(device, attachmentView, null);
+                }
                 if (view != 0L) {
                     vkDestroyImageView(device, view, null);
                 }
@@ -823,6 +855,9 @@ final class VulkanImage implements AutoCloseable {
 
     @Override
     public void close() {
+        if (attachmentView != 0L) {
+            vkDestroyImageView(device, attachmentView, null);
+        }
         vkDestroyImageView(device, view, null);
         vkDestroyImage(device, image, null);
         vkFreeMemory(device, memory, null);

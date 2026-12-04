@@ -542,6 +542,36 @@ final class VulkanSwapchain {
         beginRenderingInstance(commandBuffer, imageIndex, recordingSlot, colorLoadOp);
     }
 
+    /**
+     * Puts the frame's stencil at zero before anything in the frame can test against it.
+     *
+     * <p><b>Why here.</b> The game's own clear is colour and depth; it never names the stencil bit, so the stencil
+     * of the window's depth attachment is whatever the last frame that used this slot left there. A mask effect that
+     * reads it would be reading another frame's marks. The rendering instance cannot be asked to clear it instead:
+     * LWJGL's {@code VkRenderingAttachmentInfo} has no accessor for the stencil load operation at all, so the one
+     * explicit clear is what there is.</p>
+     *
+     * <p><b>Why it is harmless to the game's own path.</b> GL's default framebuffer leaves its stencil alone too,
+     * and nothing in the game reads it across frames; what changes is that the value a mod starts from is now
+     * defined rather than stale.</p>
+     */
+    private static void clearStencil(VkCommandBuffer commandBuffer, int width, int height) {
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            org.lwjgl.vulkan.VkClearAttachment.Buffer attachment =
+                    org.lwjgl.vulkan.VkClearAttachment.calloc(1, stack);
+            // STENCIL alone: naming the depth aspect too would wipe the depth the instance has just cleared to its
+            // own value, which is the game's.
+            attachment.get(0).aspectMask(VK_IMAGE_ASPECT_STENCIL_BIT);
+            attachment.get(0).clearValue().depthStencil().depth(1.0F).stencil(0);
+            org.lwjgl.vulkan.VkClearRect.Buffer rect = org.lwjgl.vulkan.VkClearRect.calloc(1, stack);
+            rect.get(0).rect().offset().set(0, 0);
+            rect.get(0).rect().extent().set(width, height);
+            rect.get(0).baseArrayLayer(0);
+            rect.get(0).layerCount(1);
+            org.lwjgl.vulkan.VK10.vkCmdClearAttachments(commandBuffer, attachment, rect);
+        }
+    }
+
     private void beginRenderingInstance(VkCommandBuffer commandBuffer, int imageIndex, int slot, int colorLoadOp) {
         // The colour comes from what the game asked for, not from a constant: GlStateManager.clear(16640) and
         // Framebuffer.setFramebufferColor both happen before Display.update() hands the frame over. A resumed instance
@@ -690,6 +720,7 @@ final class VulkanSwapchain {
 
         beginRenderingInstance(commandBuffer, imageIndex, slot,
                 org.lwjgl.vulkan.VK10.VK_ATTACHMENT_LOAD_OP_CLEAR);
+        clearStencil(commandBuffer, extentWidth, extentHeight);
 
         // Everything below runs inside the rendering instance because it draws into these attachments. The frame is
         // the recorded list and nothing else: the world, then the GUI on top, each operation issued where the game
