@@ -29,6 +29,14 @@ public final class FullscreenTriangle {
     /** The three corners in clip space: bottom-left, bottom-right past the edge, top-left past the edge. */
     private static final float[][] CLIP = {{-1.0F, -1.0F}, {3.0F, -1.0F}, {-1.0F, 3.0F}};
 
+    /**
+     * The clip z of all three: the near plane, in GL's convention, which is the one an API program writes.
+     *
+     * <p>It used to be 0, which is the near plane in Vulkan's - and a full-screen pass at the nearest depth is what
+     * an effect expects, so it stays there now that the loader converts the shader's clip depth.</p>
+     */
+    private static final float NEAR = -1.0F;
+
     private FullscreenTriangle() {
     }
 
@@ -52,7 +60,7 @@ public final class FullscreenTriangle {
                 }
                 int offset = base + attribute.offset();
                 switch (attribute.usage()) {
-                    case POSITION -> floats(buffer, offset, attribute, x, y, 0.0F);
+                    case POSITION -> floats(buffer, offset, attribute, x, y, NEAR);
                     // White, so a vertex colour multiplies to the colour the shader meant rather than to black.
                     case COLOR -> bytes(buffer, offset, attribute, 255, 255, 255, 255);
                     case UV -> floats(buffer, offset, attribute, (x + 1.0F) / 2.0F, (y + 1.0F) / 2.0F);

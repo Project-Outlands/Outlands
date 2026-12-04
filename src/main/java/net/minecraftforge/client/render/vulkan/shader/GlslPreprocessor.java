@@ -94,6 +94,18 @@ public final class GlslPreprocessor {
     }
 
     /**
+     * Rewrites {@code source} for a program whose {@code gl_Position} the shader computes from a matrix of its own.
+     *
+     * <p>The render API's programs: the projection and view are the mod's, sent through its own uniforms, so there is
+     * nothing here for the backend to convert in a matrix - {@link #forVulkan(String, GlslCompiler.Stage, boolean)}
+     * leaves a shader that reads the push-constant matrix alone, because that matrix was converted when it was
+     * written. See {@link #remapClipDepth}.</p>
+     */
+    public static String forApi(String source, GlslCompiler.Stage stage) {
+        return forVulkan(source, stage, false, true);
+    }
+
+    /**
      * Rewrites {@code source}, optionally for a draw that reads the terrain's compact vertex layout.
      *
      * <p><b>Why a variant and not a second preprocessor.</b> Everything except the attribute declarations is identical:
@@ -108,6 +120,11 @@ public final class GlslPreprocessor {
      * a shader that reads {@code gl_Normal} cannot be served and has to be refused by name rather than fed a zero.</p>
      */
     public static String forVulkan(String source, GlslCompiler.Stage stage, boolean terrainAttributes) {
+        return forVulkan(source, stage, terrainAttributes, false);
+    }
+
+    private static String forVulkan(String source, GlslCompiler.Stage stage, boolean terrainAttributes,
+                                    boolean glClipDepth) {
         if (source == null) {
             throw new IllegalArgumentException("shader source is null");
         }
@@ -163,6 +180,9 @@ public final class GlslPreprocessor {
             rewritten.add(versionIndex + 1, "out vec4 outlandsFragColor;");
         }
         versionIndex = injectFixedFunctionBuiltins(rewritten, versionIndex, source, stage, terrainAttributes);
+        if (glClipDepth && stage == GlslCompiler.Stage.VERTEX) {
+            remapClipDepth(rewritten);
+        }
         int effectiveVersion = version < 140 ? 450 : version;
         return String.join("\n", bindPlainSamplers(
                 wrapPlainUniforms(rewritten, versionIndex, effectiveVersion), effectiveVersion));
@@ -477,15 +497,48 @@ public final class GlslPreprocessor {
      * @return whether a definition was found; without one there is nothing to wrap
      */
     private static boolean renameMain(List<String> lines) {
+        return renameMain(lines, "outlandsMain");
+    }
+
+    private static boolean renameMain(List<String> lines, String name) {
         java.util.regex.Pattern definition = java.util.regex.Pattern.compile("\\bvoid\\s+main\\s*\\(");
         for (int i = 0; i < lines.size(); i++) {
             java.util.regex.Matcher matcher = definition.matcher(lines.get(i));
             if (matcher.find()) {
-                lines.set(i, matcher.replaceFirst("void outlandsMain("));
+                lines.set(i, matcher.replaceFirst("void " + name + "("));
                 return true;
             }
         }
         return false;
+    }
+
+    /**
+     * Turns GL's clip depth into Vulkan's, for a vertex shader that computes its own {@code gl_Position}.
+     *
+     * <p><b>Why the shader and not the matrix.</b> The stream path converts the matrix it owns: its third row becomes
+     * half the sum of the third and fourth, which is {@code z' = (z + w) / 2}, and a shader that reads that
+     * push-constant matrix needs nothing here. A shader that brings its own matrix has nothing the backend can
+     * convert, and Vulkan's viewport maps {@code z / w} straight into the depth range. GL's {@code [-1, 1]} would
+     * therefore land in {@code [-1, 1]}: the half below zero is clipped, and the rest compares against the terrain
+     * as if it were about twice as close - a picture with no way to tell it apart from a wrong matrix.</p>
+     *
+     * <p><b>Why a wrapper.</b> {@code gl_Position} is written by the shader's own code, in {@code main} or in
+     * anything {@code main} calls, so the conversion has to happen after the entry point has run. The entry point in
+     * force is renamed and called from a new one: the fixed-function wrapper's when the source used those built-ins
+     * (it already renamed the shader's own), the shader's own otherwise. Its name is its own, because in that first
+     * case {@code outlandsMain} is already taken.</p>
+     */
+    private static void remapClipDepth(List<String> lines) {
+        if (!renameMain(lines, "outlandsClipMain")) {
+            // No entry point: there is nothing to wrap, and the compiler's own error about a missing main is the
+            // useful one.
+            return;
+        }
+        lines.add("");
+        lines.add("void main() {");
+        lines.add("    outlandsClipMain();");
+        lines.add("    gl_Position.z = gl_Position.z * 0.5 + gl_Position.w * 0.5;");
+        lines.add("}");
     }
 
     /**

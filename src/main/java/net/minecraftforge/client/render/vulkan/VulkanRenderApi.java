@@ -989,7 +989,10 @@ final class VulkanRenderApi implements RenderApi {
     }
 
     private int compile(ProgramDesc desc, Stage stage, int glType) {
-        int shader = GlShaders.createShader(glType);
+        // An API shader, not a shim one: its gl_Position comes from a matrix the mod sent, so its clip depth is GL's
+        // and the loader converts it. A shader made the ordinary way reads the backend's own matrix, which was
+        // converted when it was written.
+        int shader = GlShaders.createApiShader(glType);
         GlShaders.shaderSource(shader, desc.source(stage));
         GlShaders.compileShader(shader);
         if (GlShaders.shaderStatus(shader, GlShaders.COMPILE_STATUS) == 0) {

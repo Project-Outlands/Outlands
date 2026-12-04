@@ -77,7 +77,9 @@ class FullscreenTriangleTest {
         int base = vertex * LAYOUT.stride() + offsetOf(VertexFormatElement.EnumUsage.POSITION);
         assertEquals(x, buffer.getFloat(base), 0.0F, "the x of vertex " + vertex);
         assertEquals(y, buffer.getFloat(base + 4), 0.0F, "the y of vertex " + vertex);
-        assertEquals(0.0F, buffer.getFloat(base + 8), 0.0F, "the z of vertex " + vertex);
+        assertEquals(-1.0F, buffer.getFloat(base + 8), 0.0F,
+                "the z of vertex " + vertex + " is the near plane in GL's convention, so a full-screen pass that"
+                        + " passes the position through draws at the nearest depth");
     }
 
     private static void assertUv(byte[] bytes, int vertex, float u, float v) {

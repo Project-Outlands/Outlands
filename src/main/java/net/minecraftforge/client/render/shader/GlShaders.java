@@ -61,7 +61,13 @@ public final class GlShaders {
 
     /** One shader object: a stage's source, and its module once compiled. */
     public record Shader(int id, int glType, String source, byte[] spirv, String log,
-                         boolean fixedFunctionMatrix) {
+                         boolean fixedFunctionMatrix, boolean glClipDepth) {
+
+        /** A shader of the shim lane: whatever matrix it reads was converted by the backend that wrote it. */
+        public Shader(int id, int glType, String source, byte[] spirv, String log, boolean fixedFunctionMatrix) {
+            this(id, glType, source, spirv, log, fixedFunctionMatrix, false);
+        }
+
         public boolean compiled() {
             return spirv != null;
         }
@@ -315,6 +321,25 @@ public final class GlShaders {
      *
      * @param glType {@link #VERTEX_SHADER} or {@link #FRAGMENT_SHADER}
      */
+    /**
+     * {@code glCreateShader} for a shader whose source is a render API program's.
+     *
+     * <p>It differs from {@link #createShader(int)} in one thing: its {@code gl_Position} is computed from a matrix
+     * the mod sent, so its clip depth is GL's and the loader converts it (see
+     * {@code GlslPreprocessor.forApi}). A shader made the ordinary way reads the backend's own matrix, which was
+     * converted when it was written, and converting again would undo it.</p>
+     */
+    public static int createApiShader(int glType) {
+        if (glType != VERTEX_SHADER && glType != FRAGMENT_SHADER && glType != COMPUTE_SHADER) {
+            LOGGER.warn("createApiShader: unsupported shader type {} (only vertex, fragment and compute are"
+                    + " implemented)", glType);
+            return 0;
+        }
+        int id = nextObjectId++;
+        SHADERS.put(id, new Shader(id, glType, "", null, "", false, true));
+        return id;
+    }
+
     public static int createShader(int glType) {
         if (glType != VERTEX_SHADER && glType != FRAGMENT_SHADER && glType != COMPUTE_SHADER) {
             // GL would report an error and return 0. Nothing in the game asks for a geometry or compute stage, and
@@ -350,7 +375,8 @@ public final class GlShaders {
         if (text.equals(existing.source())) {
             return;
         }
-        SHADERS.put(shader, new Shader(shader, existing.glType(), text, null, "", false));
+        SHADERS.put(shader, new Shader(shader, existing.glType(), text, null, "", false,
+                existing.glClipDepth()));
     }
 
     /**
@@ -374,7 +400,9 @@ public final class GlShaders {
             default -> GlslCompiler.Stage.FRAGMENT;
         };
         try {
-            String forward = GlslPreprocessor.forVulkan(existing.source(), stage);
+            String forward = existing.glClipDepth()
+                    ? GlslPreprocessor.forApi(existing.source(), stage)
+                    : GlslPreprocessor.forVulkan(existing.source(), stage);
             // Whether this stage reads the push-constant matrix, which decides the clip convention the draw needs:
             // the matrix in the block is the stream's own, already negated for Vulkan, so a shader that uses it must
             // not also be drawn with the program path's opposite viewport flip. Detected on the forwarded source
@@ -382,15 +410,17 @@ public final class GlShaders {
             boolean fixedFunctionMatrix = stage == GlslCompiler.Stage.VERTEX && forward.contains("outlandsMvp");
             byte[] spirv = GlslCompiler.compile(forward, stage, "shader" + shader, true);
             SHADERS.put(shader, new Shader(shader, existing.glType(), existing.source(), spirv, "",
-                    fixedFunctionMatrix));
+                    fixedFunctionMatrix, existing.glClipDepth()));
         } catch (GlslCompiler.GlslCompileException e) {
-            SHADERS.put(shader, new Shader(shader, existing.glType(), existing.source(), null, e.log(), false));
+            SHADERS.put(shader, new Shader(shader, existing.glType(), existing.source(), null, e.log(), false,
+                    existing.glClipDepth()));
             LOGGER.warn("shader {} (type {}) did not compile:\n{}", shader, existing.glType(), e.log());
         } catch (RuntimeException | LinkageError e) {
             // The native compiler missing is not the shader's fault, so it is reported as a failure with a reason
             // rather than as a crash. The game will disable the feature that needed it.
             String reason = "GLSL compiler unavailable: " + e;
-            SHADERS.put(shader, new Shader(shader, existing.glType(), existing.source(), null, reason, false));
+            SHADERS.put(shader, new Shader(shader, existing.glType(), existing.source(), null, reason, false,
+                    existing.glClipDepth()));
             LOGGER.error("shader {} could not be compiled: {}", shader, reason);
         }
     }
@@ -450,7 +480,7 @@ public final class GlShaders {
             return;
         }
         SHADERS.put(shader, new Shader(shader, existing.glType(), existing.source(), spirv, "",
-                existing.fixedFunctionMatrix()));
+                existing.fixedFunctionMatrix(), existing.glClipDepth()));
     }
 
     /**

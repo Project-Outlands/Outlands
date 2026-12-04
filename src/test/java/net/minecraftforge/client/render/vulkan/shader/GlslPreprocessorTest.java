@@ -108,6 +108,49 @@ class GlslPreprocessorTest {
     }
 
     @Test
+    void anApiVertexShaderHasItsClipDepthConvertedAndTheShimLanesDoesNot() {
+        String source = """
+                #version 120
+                attribute vec3 in_Position;
+                uniform mat4 uViewProj;
+                void main() { gl_Position = uViewProj * vec4(in_Position, 1.0); }
+                """;
+
+        String api = GlslPreprocessor.forApi(source, GlslCompiler.Stage.VERTEX);
+
+        assertTrue(api.contains("gl_Position.z = gl_Position.z * 0.5 + gl_Position.w * 0.5;"),
+                "an API program brings its own matrix, so GL's clip depth has to become Vulkan's in the shader: got:\n"
+                        + api);
+        assertFalse(GlslPreprocessor.forVulkan(source, GlslCompiler.Stage.VERTEX)
+                        .contains("gl_Position.z = gl_Position.z * 0.5"),
+                "a shim shader reads the backend's own matrix, which was converted when it was written; converting"
+                        + " again would undo it");
+        assertFalse(GlslPreprocessor.forApi("void main() { gl_FragColor = vec4(1.0); }",
+                        GlslCompiler.Stage.FRAGMENT).contains("gl_Position.z"),
+                "there is no clip position in a fragment stage");
+
+        assertTrue(GlslCompiler.compile(api, GlslCompiler.Stage.VERTEX, "api-depth").length >= 20,
+                "and the wrapped source is still a module shaderc accepts");
+    }
+
+    @Test
+    void anApiShaderThatUsesTheFixedFunctionBuiltinsIsWrappedTwiceWithoutColliding() {
+        // A source that names gl_Color gets the fixed-function wrapper, which already renames the shader's own main
+        // to outlandsMain. The depth wrapper has to rename the wrapper's main to a name of its own - two functions
+        // called outlandsMain would not compile - and to call it.
+        String api = GlslPreprocessor.forApi("""
+                #version 120
+                uniform mat4 uViewProj;
+                void main() { gl_Position = uViewProj * (gl_Vertex + gl_Color); }
+                """, GlslCompiler.Stage.VERTEX);
+
+        assertTrue(api.contains("void outlandsMain("), "the fixed-function wrapper is still there: got:\n" + api);
+        assertTrue(api.contains("void outlandsClipMain("), "and the depth wrapper renames what it wraps");
+        assertTrue(api.contains("outlandsClipMain();"), "and calls it");
+        assertTrue(GlslCompiler.compile(api, GlslCompiler.Stage.VERTEX, "api-depth-ffp").length >= 20);
+    }
+
+    @Test
     void initialisedUniformsLoseTheirInitialiser() {
         // Vanilla writes "uniform float MosaicSize = 1.0;". A block member cannot have an initialiser.
         String rewritten = GlslPreprocessor.forVulkan("""
