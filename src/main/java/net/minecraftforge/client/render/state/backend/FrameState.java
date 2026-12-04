@@ -132,12 +132,10 @@ public interface FrameState {
     // below are that state, kept here because vanilla sets them through GlStateManager's named setters - setFog,
     // setFogDensity, setFogStart, setFogEnd, and the raw glFog/glFogi pair EntityRenderer and the default profile call.
     //
-    // They are recorded but not yet read: nothing in this backend computes the term, so the world currently renders
-    // with distances unmodulated. That is a visible difference (the chunk edge is sharp where vanilla fades it into
-    // the sky) and it is listed as such rather than being allowed to throw, because it changes what the picture looks
-    // like and not whether the frame renders. The term is one `mix` in the fragment stage once these values travel
-    // with the draw; the reason they are not already there is that it means growing the push-constant block, which is
-    // a separate, checkable change.
+    // They travel with the draw: the mode, the density, the range and the colour go into the push constant block, and
+    // the fragment stage measures the distance itself and mixes the colour in by it. GL measures fog per fragment -
+    // the planar distance is the absolute eye-space z, and the radial one is the length of the eye-space position -
+    // and interpolating a distance from the vertices goes wrong exactly where a mesh straddles the eye.
 
     /** {@code glFogi(GL_FOG_MODE)}: {@code GL_EXP} (2048), {@code GL_EXP2} (2049) or {@code GL_LINEAR} (9729). */
     void fogMode(int glMode);

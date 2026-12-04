@@ -613,8 +613,9 @@ public final class ShimGl {
         /**
          * {@code glBlendColor}: the constant colour the {@code GL_CONSTANT_*} blend factors read.
          *
-         * <p>In GL 1.2's extension it was {@code GL14.glBlendColor}, and that is the class the call sites name - it
-         * is also what vanilla's {@code GlStateManager.blendColor} calls, so one entry covers both.</p>
+         * <p>In GL 1.2's extension it was {@code GL14.glBlendColor}, and that is the class the call sites name. It is
+         * not vanilla's: 1.12's {@code GlStateManager} has no blend colour method, and the game never calls
+         * {@code glBlendColor} itself - so this entry covers the mods that do.</p>
          */
         default void glBlendColor(float red, float green, float blue, float alpha) {}
 

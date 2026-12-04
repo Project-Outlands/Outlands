@@ -155,8 +155,9 @@ public final class FrameShimRules implements ShimRewriteRules {
             // A light parameter set from a shader item's render callback, which the lighting model already carries.
             entry("glLight", "(IILjava/nio/FloatBuffer;)V"),
             // Point size and the stencil family: reached by IE's fractal particles, its blueprint lines and the
-            // bottling machine's fluid clipping. Neither has a pipeline equivalent yet, so both are reported once
-            // and ignored - the alternative was a crash on first use.
+            // bottling machine's fluid clipping. Both are carried now - the point size rides on the draw and the
+            // vertex shader writes gl_PointSize, and the stencil test is dynamic pipeline state - so these entries
+            // are routes, not reports.
             entry("glPointSize", "(F)V"),
             entry("glStencilFunc", "(III)V"),
             entry("glStencilMask", "(I)V"),
@@ -210,7 +211,8 @@ public final class FrameShimRules implements ShimRewriteRules {
             arbBuffer("glBindBufferARB", "(II)V"),
             arbBuffer("glBufferDataARB", "(ILjava/nio/ByteBuffer;I)V"),
             // The blend colour, which the GL_CONSTANT_* factors read. GL14's class, because that is where the
-            // call sites name it - including vanilla's own GlStateManager.blendColor.
+            // call sites name it - a mod's GL14.glBlendColor, not vanilla's: 1.12's GlStateManager has no blend
+            // colour method and the game never calls glBlendColor itself.
             gl14("glBlendColor", "(FFFF)V"),
             // The attribute stack. Astral Sorcery calls this 66 times and TC6 33+33; in this pack it is 11+11
             // (uniquecrops, base, Immersive Intelligence). Until now the backend only counted the depth, so a mod

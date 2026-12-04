@@ -1787,9 +1787,11 @@ public final class FrameShim implements ShimGl.Impl {
     /**
      * {@code glReadBuffer}: which attachment a later {@code glReadPixels} reads from.
      *
-     * <p>Recorded nowhere, because the only reader is {@code glReadPixels} - which this backend does not implement
-     * yet, and reports as such. Answering the call instead of letting it reach real GL is the point: in a Vulkan
-     * window there is no GL context behind it, so a mod that asks FTBLib's question would take the process down.</p>
+     * <p>Recorded nowhere, because the only reader is {@code glReadPixels} - which this backend does implement, for
+     * the colour attachment of the bound target. The selection is still not modelled, so a caller that picks a
+     * different attachment gets the colour one. Answering the call instead of letting it reach real GL is the point:
+     * in a Vulkan window there is no GL context behind it, so a mod that asks FTBLib's question would take the process
+     * down.</p>
      */
     @Override
     public void glReadBuffer(int mode) {
@@ -1799,7 +1801,7 @@ public final class FrameShim implements ShimGl.Impl {
             return;
         }
         FrameStates.reportSkippedOnce("glReadBuffer",
-                "it selects the attachment a read-back would use, and read-back is not implemented yet");
+                "it selects the attachment a read-back would use, and only the colour attachment is modelled");
     }
 
 
