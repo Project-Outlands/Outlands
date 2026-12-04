@@ -1047,10 +1047,15 @@ final class VulkanRenderApi implements RenderApi {
      * be a second set of rules for what a shader is allowed to say.</p>
      */
     private ApiProgram linkProgram(ProgramDesc desc) {
-        int vertex = compile(desc, Stage.VERTEX, GlShaders.VERTEX_SHADER);
+        // One block, two stages: the declarations both stages make, in one order, so that the block each stage
+        // declares is the same block. Without this the fragment stage's first member lands on the vertex stage's
+        // first member, and a draw's fragment colour ends up in the matrix the vertex stage multiplies by.
+        List<String> shared = net.minecraftforge.client.render.vulkan.shader.GlslPreprocessor.sharedUniforms(
+                desc.source(Stage.VERTEX), desc.source(Stage.FRAGMENT));
+        int vertex = compile(desc, Stage.VERTEX, GlShaders.VERTEX_SHADER, shared);
         int fragment;
         try {
-            fragment = compile(desc, Stage.FRAGMENT, GlShaders.FRAGMENT_SHADER);
+            fragment = compile(desc, Stage.FRAGMENT, GlShaders.FRAGMENT_SHADER, shared);
         } catch (RuntimeException e) {
             GlShaders.deleteShader(vertex);
             throw e;
@@ -1076,11 +1081,11 @@ final class VulkanRenderApi implements RenderApi {
         return new ApiProgram(desc, linked);
     }
 
-    private int compile(ProgramDesc desc, Stage stage, int glType) {
+    private int compile(ProgramDesc desc, Stage stage, int glType, List<String> shared) {
         // An API shader, not a shim one: its gl_Position comes from a matrix the mod sent, so its clip depth is GL's
         // and the loader converts it. A shader made the ordinary way reads the backend's own matrix, which was
         // converted when it was written.
-        int shader = GlShaders.createApiShader(glType);
+        int shader = GlShaders.createApiShader(glType, shared);
         GlShaders.shaderSource(shader, desc.source(stage));
         GlShaders.compileShader(shader);
         if (GlShaders.shaderStatus(shader, GlShaders.COMPILE_STATUS) == 0) {

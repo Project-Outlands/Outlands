@@ -61,11 +61,20 @@ public final class GlShaders {
 
     /** One shader object: a stage's source, and its module once compiled. */
     public record Shader(int id, int glType, String source, byte[] spirv, String log,
-                         boolean fixedFunctionMatrix, boolean glClipDepth) {
+                         boolean fixedFunctionMatrix, boolean glClipDepth, List<String> sharedUniforms) {
 
         /** A shader of the shim lane: whatever matrix it reads was converted by the backend that wrote it. */
         public Shader(int id, int glType, String source, byte[] spirv, String log, boolean fixedFunctionMatrix) {
-            this(id, glType, source, spirv, log, fixedFunctionMatrix, false);
+            this(id, glType, source, spirv, log, fixedFunctionMatrix, false, List.of());
+        }
+
+        public Shader(int id, int glType, String source, byte[] spirv, String log,
+                      boolean fixedFunctionMatrix, boolean glClipDepth) {
+            this(id, glType, source, spirv, log, fixedFunctionMatrix, glClipDepth, List.of());
+        }
+
+        public Shader {
+            sharedUniforms = List.copyOf(sharedUniforms);
         }
 
         public boolean compiled() {
@@ -330,13 +339,23 @@ public final class GlShaders {
      * converted when it was written, and converting again would undo it.</p>
      */
     public static int createApiShader(int glType) {
+        return createApiShader(glType, List.of());
+    }
+
+    /**
+     * Creates a shader of the render API's lane.
+     *
+     * @param shared the program's uniform declarations, both stages' together: the two stages share one uniform
+     *               block, so they have to declare the same members in the same order
+     */
+    public static int createApiShader(int glType, List<String> shared) {
         if (glType != VERTEX_SHADER && glType != FRAGMENT_SHADER && glType != COMPUTE_SHADER) {
             LOGGER.warn("createApiShader: unsupported shader type {} (only vertex, fragment and compute are"
                     + " implemented)", glType);
             return 0;
         }
         int id = nextObjectId++;
-        SHADERS.put(id, new Shader(id, glType, "", null, "", false, true));
+        SHADERS.put(id, new Shader(id, glType, "", null, "", false, true, shared));
         return id;
     }
 
@@ -401,7 +420,7 @@ public final class GlShaders {
         };
         try {
             String forward = existing.glClipDepth()
-                    ? GlslPreprocessor.forApi(existing.source(), stage)
+                    ? GlslPreprocessor.forApi(existing.source(), stage, existing.sharedUniforms())
                     : GlslPreprocessor.forVulkan(existing.source(), stage);
             // Whether this stage reads the push-constant matrix, which decides the clip convention the draw needs:
             // the matrix in the block is the stream's own, already negated for Vulkan, so a shader that uses it must
@@ -410,17 +429,17 @@ public final class GlShaders {
             boolean fixedFunctionMatrix = stage == GlslCompiler.Stage.VERTEX && forward.contains("outlandsMvp");
             byte[] spirv = GlslCompiler.compile(forward, stage, "shader" + shader, true);
             SHADERS.put(shader, new Shader(shader, existing.glType(), existing.source(), spirv, "",
-                    fixedFunctionMatrix, existing.glClipDepth()));
+                    fixedFunctionMatrix, existing.glClipDepth(), existing.sharedUniforms()));
         } catch (GlslCompiler.GlslCompileException e) {
             SHADERS.put(shader, new Shader(shader, existing.glType(), existing.source(), null, e.log(), false,
-                    existing.glClipDepth()));
+                    existing.glClipDepth(), existing.sharedUniforms()));
             LOGGER.warn("shader {} (type {}) did not compile:\n{}", shader, existing.glType(), e.log());
         } catch (RuntimeException | LinkageError e) {
             // The native compiler missing is not the shader's fault, so it is reported as a failure with a reason
             // rather than as a crash. The game will disable the feature that needed it.
             String reason = "GLSL compiler unavailable: " + e;
             SHADERS.put(shader, new Shader(shader, existing.glType(), existing.source(), null, reason, false,
-                    existing.glClipDepth()));
+                    existing.glClipDepth(), existing.sharedUniforms()));
             LOGGER.error("shader {} could not be compiled: {}", shader, reason);
         }
     }

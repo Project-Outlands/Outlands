@@ -102,7 +102,33 @@ public final class GlslPreprocessor {
      * written. See {@link #remapClipDepth}.</p>
      */
     public static String forApi(String source, GlslCompiler.Stage stage) {
-        return forVulkan(source, stage, false, true);
+        return forApi(source, stage, List.of());
+    }
+
+    /**
+     * Rewrites {@code source} for a program whose {@code gl_Position} the shader computes from a matrix of its own,
+     * with the program's other stage's uniforms in the same block.
+     *
+     * <p><b>Why the two stages have to agree on one block.</b> The block is one descriptor, one buffer, and one
+     * layout - and the two stages of a program share it. Their layouts have to be the same, because a descriptor
+     * cannot mean two things at once, and the members' offsets are decided per module: the vertex stage's first
+     * member is at 0 and the fragment stage's first member is at 0 as well, whatever they are. When the two stages
+     * declare different uniforms, the fragment stage's member lands on the vertex stage's, and the vertex stage reads
+     * the fragment's value where its matrix should be.</p>
+     *
+     * <p>Measured, and not suspected: a probe drew the same quad two ways - three {@code vec3} uniforms and one
+     * {@code mat4} - and each landed where a matrix whose <em>first column</em> had been replaced by the draw's own
+     * fragment tint would put it. Four shapes, four tints, four places, and the arithmetic matched all four to a
+     * thousandth.</p>
+     *
+     * <p>So the two stages declare the same members in the same order: the union of what the program declares, in
+     * each stage's block. A member the stage does not use is still declared - the compiler keeps it, and the layout
+     * is what makes the two stages' blocks the same object.</p>
+     *
+     * @param shared the program's uniform declarations, both stages' together, in the order the block will have them
+     */
+    public static String forApi(String source, GlslCompiler.Stage stage, List<String> shared) {
+        return forVulkan(source, stage, false, true, shared);
     }
 
     /**
@@ -125,6 +151,11 @@ public final class GlslPreprocessor {
 
     private static String forVulkan(String source, GlslCompiler.Stage stage, boolean terrainAttributes,
                                     boolean glClipDepth) {
+        return forVulkan(source, stage, terrainAttributes, glClipDepth, List.of());
+    }
+
+    private static String forVulkan(String source, GlslCompiler.Stage stage, boolean terrainAttributes,
+                                    boolean glClipDepth, List<String> shared) {
         if (source == null) {
             throw new IllegalArgumentException("shader source is null");
         }
@@ -185,7 +216,59 @@ public final class GlslPreprocessor {
         }
         int effectiveVersion = version < 140 ? 450 : version;
         return String.join("\n", bindPlainSamplers(
-                wrapPlainUniforms(rewritten, versionIndex, effectiveVersion), effectiveVersion));
+                wrapPlainUniforms(rewritten, versionIndex, effectiveVersion, shared), effectiveVersion));
+    }
+
+    /**
+     * The plain uniform declarations a source makes, as the block members they would be.
+     *
+     * <p>Samplers are not members - they are texture bindings of their own - and a uniform of a type the shader
+     * declared itself is refused here rather than in a block that cannot hold it.</p>
+     *
+     * @return the declarations, in the order the source makes them, without duplicates
+     */
+    private static List<String> plainUniforms(String source) {
+        List<String> declarations = new ArrayList<>();
+        List<String> names = new ArrayList<>();
+        if (source == null) {
+            return declarations;
+        }
+        for (String line : source.split("\n", -1)) {
+            String member = plainUniformMember(line);
+            if (member == null) {
+                continue;
+            }
+            String name = identifierOf(member);
+            if (names.contains(name)) {
+                continue;
+            }
+            names.add(name);
+            declarations.add(member);
+        }
+        return declarations;
+    }
+
+    /**
+     * A program's uniform declarations, both stages' together, in the order the block will have them.
+     *
+     * <p>The vertex stage's first, then whatever the fragment stage adds. The order has to be the same in both
+     * stages - the block's offsets follow it - and the first declaration of a name wins, so a name the two stages
+     * declare with different types is a compile error rather than two members of one name.</p>
+     */
+    public static List<String> sharedUniforms(String vertexSource, String fragmentSource) {
+        List<String> declarations = new ArrayList<>();
+        List<String> names = new ArrayList<>();
+        for (String source : new String[] {vertexSource, fragmentSource}) {
+            for (String member : plainUniforms(source)) {
+                String name = identifierOf(member);
+                if (names.contains(name)) {
+                    continue;
+                }
+                names.add(name);
+                declarations.add(member);
+            }
+        }
+        return declarations;
     }
 
     /**
@@ -549,7 +632,8 @@ public final class GlslPreprocessor {
      * not given an explicit binding - the compiler assigns one along with everything else, which is what keeps this
      * from having to know the pipeline layout.</p>
      */
-    private static List<String> wrapPlainUniforms(List<String> lines, int versionIndex, int effectiveVersion) {
+    private static List<String> wrapPlainUniforms(List<String> lines, int versionIndex, int effectiveVersion,
+                                                   List<String> shared) {
         List<String> members = new ArrayList<>();
         List<String> names = new ArrayList<>();
         List<String> kept = new ArrayList<>(lines.size());
@@ -563,7 +647,10 @@ public final class GlslPreprocessor {
             members.add(member);
             names.add(identifierOf(member));
         }
-        if (members.isEmpty()) {
+        // The block's members are the program's, not this stage's: the two stages share one descriptor, and a member
+        // of one stage at an offset the other stage reads is how a fragment's colour ends up in a vertex's matrix.
+        List<String> blockMembers = shared.isEmpty() ? members : shared;
+        if (blockMembers.isEmpty()) {
             return kept;
         }
 
@@ -587,7 +674,7 @@ public final class GlslPreprocessor {
         // asked to do anyway. Measured: journeymap's post-processing shaders are 1.50 and were rejected for exactly
         // this.
         block.add((effectiveVersion >= 420 ? "layout(binding = 0) " : "") + "uniform " + UNIFORM_BLOCK_TYPE + " {");
-        for (String member : members) {
+        for (String member : blockMembers) {
             block.add("    " + member + ";");
         }
         block.add("} " + UNIFORM_BLOCK + ";");
