@@ -65,6 +65,22 @@ public final class Screenshots {
      * @return the message to show, or {@code null} when the caller should run vanilla's own readback
      */
     public static @Nullable ITextComponent request(int width, int height, @Nullable String name) {
+        return request(width, height, name, true);
+    }
+
+    /**
+     * Asks for a screenshot without arming the frame dump.
+     *
+     * <p><b>Why the difference matters.</b> The dump is armed by the player's own F2, because that is the moment
+     * something is worth writing down; an instrument that photographs itself every second is not the player noticing
+     * anything, and every photograph it takes costs four frames of dump - a megabyte of text a minute, into a file
+     * nobody reads.</p>
+     */
+    public static @Nullable ITextComponent requestQuiet(int width, int height, @Nullable String name) {
+        return request(width, height, name, false);
+    }
+
+    private static @Nullable ITextComponent request(int width, int height, @Nullable String name, boolean armFrameDump) {
         if (RenderBackendSelection.glPath()) {
             return null;
         }
@@ -80,7 +96,9 @@ public final class Screenshots {
         // A screenshot is the moment a player says "it looks like this": if the frame dump is enabled, take that frame
         // and the next few with it. One call, no shared state that outlives the request, and nothing happens when the
         // diagnostic is off.
-        net.minecraftforge.client.render.vulkan.FrameDump.arm();
+        if (armFrameDump) {
+            net.minecraftforge.client.render.vulkan.FrameDump.arm();
+        }
         return message;
     }
 
