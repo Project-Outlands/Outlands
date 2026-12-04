@@ -18,6 +18,25 @@ import java.util.List;
  * only needed by something the API itself has to run (a post chain that must see the finished world), or by a mod that
  * must be between two vanilla phases. {@code null} means "wherever I am being called from", which is the normal
  * case.</p>
+ *
+ * <p><b>An anchored pass runs at its anchor, not at the call.</b> Three things follow, and a backend has to honour all
+ * three or the picture is wrong rather than missing:</p>
+ *
+ * <ol>
+ *   <li><b>Its draws are kept with their values frozen at the moment they were issued.</b> The pass reads its
+ *       uniforms when it runs, which is later, and a mod is free to keep writing to the {@link Uniforms} it handed
+ *       over - reusing one set of values for several draws is the ordinary way to use it.</li>
+ *   <li><b>A capture that belongs to the pass happens where the pass runs</b>, so
+ *       {@link RenderApi#captureScene(Pass, SceneSource, Texture)} names the pass. The pass-less form keeps meaning
+ *       the frame as it stands when it is called.</li>
+ *   <li><b>The pass belongs to the frame it was created in.</b> Drawing into one whose frame has already been
+ *       replayed is refused rather than drawn a frame late.</li>
+ * </ol>
+ *
+ * <p>The anchor names a position between two of the frame's stages: {@code before:<stage>} or {@code after:<stage>},
+ * with the stage names {@code RenderStages} defines, plus {@code before:present} for the end of the frame. A stage
+ * that produced nothing in a frame still has its position, so <b>an anchored pass runs exactly once per frame</b> -
+ * a pass that silently never runs is the one failure nobody can diagnose from a picture.</p>
  */
 public record PassDesc(@Nullable Target target, List<AttachmentOp> ops, @Nullable String anchor) {
 
