@@ -31,6 +31,7 @@ class FrameShimStateSettersTest {
 
     private static final int GL_SRC_ALPHA = 770;
     private static final int GL_ONE_MINUS_SRC_ALPHA = 771;
+    private static final int GL_PROJECTION = 5889;
 
     @BeforeEach
     void selectANonGlBackend() {
@@ -134,6 +135,22 @@ class FrameShimStateSettersTest {
         assertEquals(4.0, out.get(12), 1e-6F, "the translation is in the last column");
         assertEquals(5.0, out.get(13), 1e-6F);
         assertEquals(6.0, out.get(14), 1e-6F);
+    }
+
+    @Test
+    void thePerspectiveFrustumIsComposedIntoTheProjection() {
+        state().matrixMode(GL_PROJECTION);
+        state().loadIdentity();
+
+        ShimGl.glFrustum(-1.0, 1.0, -1.0, 1.0, 1.0, 3.0);
+
+        // GL's own frustum matrix for those bounds, written out by hand: the x and y scales are 2n/(r-l) and
+        // 2n/(t-b), the z row is -(f+n)/(f-n) with -2fn/(f-n) beside it, and the fourth row is -1 in z.
+        assertEquals(1.0F, state().projection().m00(), 1e-6F, "the x scale");
+        assertEquals(1.0F, state().projection().m11(), 1e-6F, "the y scale");
+        assertEquals(-2.0F, state().projection().m22(), 1e-6F, "the z scale, -(f+n)/(f-n)");
+        assertEquals(-1.0F, state().projection().m23(), 1e-6F, "the -1 that makes the perspective divide by w");
+        assertEquals(-3.0F, state().projection().m32(), 1e-6F, "-2fn/(f-n) beside it");
     }
 
     @Test

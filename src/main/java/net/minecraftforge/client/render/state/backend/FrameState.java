@@ -535,6 +535,18 @@ public interface FrameState {
 
     void ortho(double left, double right, double bottom, double top, double zNear, double zFar);
 
+    /**
+     * {@code glFrustum}: multiplies the current matrix by a perspective projection.
+     *
+     * <p>The perspective half of what {@link #ortho} does for the parallel case, and it belongs to the same family:
+     * a caller that builds a projection of its own uses one of the two, and dropping one of them leaves that caller
+     * drawing with whatever projection the stack already held. modularui's schema renderer uses this one.</p>
+     *
+     * <p>The near and far planes are the distances along the view axis, as GL documents them, and the result uses
+     * GL's own z range of -1 to 1 - which is what the draw path expects and remaps for Vulkan.</p>
+     */
+    void frustum(double left, double right, double bottom, double top, double zNear, double zFar);
+
     void translate(double x, double y, double z);
 
     void rotate(float angleDegrees, float x, float y, float z);

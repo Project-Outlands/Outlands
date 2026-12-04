@@ -1667,6 +1667,13 @@ final class FrameStateVk implements FrameState {
     }
 
     @Override
+    public void frustum(double left, double right, double bottom, double top, double zNear, double zFar) {
+        // JOML's six-argument frustum is GL's glFrustum: it multiplies into the current matrix and keeps GL's own
+        // z range of -1 to 1, which the draw path remaps for Vulkan.
+        current().frustum((float) left, (float) right, (float) bottom, (float) top, (float) zNear, (float) zFar);
+    }
+
+    @Override
     public void translate(double x, double y, double z) {
         current().translate((float) x, (float) y, (float) z);
     }

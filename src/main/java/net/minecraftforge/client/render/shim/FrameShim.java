@@ -926,15 +926,15 @@ public final class FrameShim implements ShimGl.Impl {
 
     @Override
     public void glFrustum(double left, double right, double bottom, double top, double near, double far) {
-        if (state() == null) {
+        FrameState state = state();
+        if (state == null) {
             GL11.glFrustum(left, right, bottom, top, near, far);
             return;
         }
-        // modularui's schema renderer builds a perspective projection this way. The matrix stack is recorded, so this
-        // is a composition like glOrtho's - reported until it has one, because drawing with the wrong projection is a
-        // picture that looks broken rather than an error that says so.
-        FrameStates.reportSkippedOnce("glFrustum",
-                "the perspective block of the fixed-function projection is not composed into the recorded matrix yet");
+        // The perspective half of glOrtho, and composed into the recorded matrix the same way: modularui's schema
+        // renderer builds its projection this way, and dropping the call left it drawing with whatever projection the
+        // stack already held - a picture that is wrong rather than an error that says so.
+        state.frustum(left, right, bottom, top, near, far);
     }
 
     @Override
