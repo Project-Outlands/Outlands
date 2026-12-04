@@ -1281,7 +1281,13 @@ final class VulkanRenderApi implements RenderApi {
             org.lwjgl.vulkan.VkFormatProperties properties = org.lwjgl.vulkan.VkFormatProperties.calloc(stack);
             org.lwjgl.vulkan.VK10.vkGetPhysicalDeviceFormatProperties(context.physicalDevice(), format, properties);
             int optimal = properties.optimalTilingFeatures();
-            int needed = org.lwjgl.vulkan.VK10.VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT
+            // The bits that apply to the format. A depth format is not a colour attachment and never will be, so
+            // asking it for the colour bit is asking a question it cannot answer - and the answer is a refusal, which
+            // is how a depth texture became impossible to create: the API's own depth capture needs one.
+            boolean depth = named == net.minecraftforge.client.render.api.TextureFormat.DEPTH32;
+            int needed = (depth
+                    ? org.lwjgl.vulkan.VK10.VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT
+                    : org.lwjgl.vulkan.VK10.VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT)
                     | org.lwjgl.vulkan.VK10.VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT;
             if ((optimal & needed) != needed) {
                 throw UnsupportedCapability.notYet(backendId,
