@@ -58,7 +58,7 @@ class VulkanRenderApiStateTest {
     @Test
     void anOpaqueDrawLeavesBlendingOffAndKeepsTheFactorsLegal() {
         VulkanPipeline.PipelineState state = VulkanRenderApi.state(Topology.TRIANGLES, Blend.REPLACE, Depth.READ_WRITE,
-                Cull.BACK, false, 1);
+                Cull.BACK, 1);
 
         assertFalse(state.blend(), "REPLACE means the fragment replaces the target");
         assertEquals(GL_ONE, state.srcColor(), "a disabled attachment state still declares factors; ONE/ZERO is the"
@@ -72,7 +72,7 @@ class VulkanRenderApiStateTest {
     @Test
     void straightAlphaIsSrcAlphaOverOneMinusSrcAlphaOnBothChannels() {
         VulkanPipeline.PipelineState state = VulkanRenderApi.state(Topology.TRIANGLES, Blend.ALPHA, Depth.READ,
-                Cull.NONE, false, 1);
+                Cull.NONE, 1);
 
         assertTrue(state.blend());
         assertEquals(GL_SRC_ALPHA, state.srcColor());
@@ -86,32 +86,32 @@ class VulkanRenderApiStateTest {
     @Test
     void premultipliedAddsItselfAndSubtractReversesTheEquation() {
         VulkanPipeline.PipelineState premultiplied = VulkanRenderApi.state(Topology.TRIANGLES, Blend.PREMULTIPLIED,
-                Depth.READ, Cull.NONE, false, 1);
+                Depth.READ, Cull.NONE, 1);
         assertEquals(GL_ONE, premultiplied.srcColor(), "premultiplied colour is already multiplied");
         assertEquals(GL_ONE_MINUS_SRC_ALPHA, premultiplied.dstColor());
 
         VulkanPipeline.PipelineState additive = VulkanRenderApi.state(Topology.TRIANGLES, Blend.ADDITIVE, Depth.READ,
-                Cull.NONE, false, 1);
+                Cull.NONE, 1);
         assertEquals(GL_ONE, additive.srcColor());
         assertEquals(GL_ONE, additive.dstColor(), "light adds to light");
 
         VulkanPipeline.PipelineState subtract = VulkanRenderApi.state(Topology.TRIANGLES, Blend.SUBTRACT, Depth.READ,
-                Cull.NONE, false, 1);
+                Cull.NONE, 1);
         assertEquals(GL_FUNC_REVERSE_SUBTRACT, subtract.blendEquation(), "dst minus src, which is the reverse of the"
                 + " additive equation and the only one of the two that subtracts");
     }
 
     @Test
     void cullingSaysWhichSideAndWhetherAtAll() {
-        assertFalse(VulkanRenderApi.state(Topology.TRIANGLES, Blend.REPLACE, Depth.READ, Cull.NONE, false, 1).cull());
+        assertFalse(VulkanRenderApi.state(Topology.TRIANGLES, Blend.REPLACE, Depth.READ, Cull.NONE, 1).cull());
 
         VulkanPipeline.PipelineState back = VulkanRenderApi.state(Topology.TRIANGLES, Blend.REPLACE, Depth.READ,
-                Cull.BACK, false, 1);
+                Cull.BACK, 1);
         assertTrue(back.cull());
         assertEquals(2, back.cullFaces(), "GL_BACK: the faces that go are the back ones");
 
         VulkanPipeline.PipelineState front = VulkanRenderApi.state(Topology.TRIANGLES, Blend.REPLACE, Depth.READ,
-                Cull.FRONT, false, 1);
+                Cull.FRONT, 1);
         assertTrue(front.cull());
         assertEquals(1, front.cullFaces(), "FRONT has to reach the pipeline as a side, not as 'cull something'");
     }
@@ -119,7 +119,7 @@ class VulkanRenderApiStateTest {
     @Test
     void aDisabledDepthTestStillNamesAComparison() {
         VulkanPipeline.PipelineState state = VulkanRenderApi.state(Topology.TRIANGLES, Blend.ALPHA, Depth.OFF,
-                Cull.NONE, false, 1);
+                Cull.NONE, 1);
 
         assertFalse(state.depthTest());
         assertFalse(state.depthWrite());
@@ -128,17 +128,17 @@ class VulkanRenderApiStateTest {
     }
 
     @Test
-    void theFlipIsPassedThroughBecauseTheTargetDecidesIt() {
-        assertFalse(VulkanRenderApi.state(Topology.TRIANGLES, Blend.REPLACE, Depth.READ, Cull.BACK, false, 1)
-                .flippedWinding());
-        assertTrue(VulkanRenderApi.state(Topology.TRIANGLES, Blend.REPLACE, Depth.READ, Cull.BACK, true, 1)
-                .flippedWinding(), "a target drawn bottom-up winds the other way, and the pipeline is what says so");
+    void theFrontFaceIsAlwaysTheOtherWayRoundFromGls() {
+        assertTrue(VulkanRenderApi.state(Topology.TRIANGLES, Blend.REPLACE, Depth.READ, Cull.BACK, 1)
+                .flippedWinding(), "the API's programs write GL's clip space, which has y up, and Vulkan counts the"
+                + " winding in framebuffer coordinates, which have y down - so a counter-clockwise triangle is"
+                + " clockwise to Vulkan, and the contract says that one is the front face");
     }
 
     @Test
     void aDrawWithoutStencilStateLeavesTheTestOffAndTheValuesHarmless() {
         VulkanPipeline.PipelineState state = VulkanRenderApi.state(Topology.TRIANGLES, Blend.REPLACE, Depth.READ,
-                Cull.BACK, null, null, false, 1);
+                Cull.BACK, null, null, 1);
 
         assertFalse(state.stencilTest());
         assertEquals(GL_ALWAYS, state.stencilFunc(), "the same rule as a disabled depth test: the value that stays"
@@ -149,7 +149,7 @@ class VulkanRenderApiStateTest {
     @Test
     void stencilStateReachesThePipelineAsTheGlNumbersTheBuilderTranslates() {
         VulkanPipeline.PipelineState marking = VulkanRenderApi.state(Topology.TRIANGLES, Blend.REPLACE, Depth.READ,
-                Cull.BACK, Stencil.write(1), null, false, 1);
+                Cull.BACK, Stencil.write(1), null, 1);
         assertTrue(marking.stencilTest());
         assertEquals(GL_ALWAYS, marking.stencilFunc());
         assertEquals(1, marking.stencilReference());
@@ -160,13 +160,13 @@ class VulkanRenderApiStateTest {
         assertEquals(GL_REPLACE, marking.stencilPass());
 
         VulkanPipeline.PipelineState inside = VulkanRenderApi.state(Topology.TRIANGLES, Blend.REPLACE, Depth.READ,
-                Cull.BACK, Stencil.equal(3), null, false, 1);
+                Cull.BACK, Stencil.equal(3), null, 1);
         assertEquals(514, inside.stencilFunc(), "GL_EQUAL");
         assertEquals(3, inside.stencilReference());
         assertEquals(0, inside.stencilWriteMask(), "a draw that only tests writes no bit");
 
         assertEquals(GL_NOTEQUAL, VulkanRenderApi.state(Topology.TRIANGLES, Blend.REPLACE, Depth.READ, Cull.BACK,
-                Stencil.notEqual(3), null, false, 1).stencilFunc());
+                Stencil.notEqual(3), null, 1).stencilFunc());
 
         // Every operation, one at a time: a mistyped number here is a mask that does not mask, and nothing throws.
         assertEquals(0, operation(Stencil.Op.ZERO), "GL_ZERO");
@@ -181,18 +181,18 @@ class VulkanRenderApiStateTest {
 
     private static int operation(Stencil.Op op) {
         return VulkanRenderApi.state(Topology.TRIANGLES, Blend.REPLACE, Depth.READ, Cull.BACK,
-                new Stencil(Depth.Compare.ALWAYS, 0, 0xFF, 0xFF, op, op, op), null, false, 1).stencilPass();
+                new Stencil(Depth.Compare.ALWAYS, 0, 0xFF, 0xFF, op, op, op), null, 1).stencilPass();
     }
 
     @Test
     void depthBiasReachesThePipelineAsFactorAndUnits() {
         VulkanPipeline.PipelineState none = VulkanRenderApi.state(Topology.TRIANGLES, Blend.REPLACE, Depth.READ,
-                Cull.BACK, null, null, false, 1);
+                Cull.BACK, null, null, 1);
         assertEquals(0.0F, none.polygonOffsetFactor(), "zero on both is what the builder reads as 'no bias'");
         assertEquals(0.0F, none.polygonOffsetUnits());
 
         VulkanPipeline.PipelineState decal = VulkanRenderApi.state(Topology.TRIANGLES, Blend.REPLACE, Depth.READ,
-                Cull.BACK, null, new DepthBias(-1.0F, -2.0F), false, 1);
+                Cull.BACK, null, new DepthBias(-1.0F, -2.0F), 1);
         assertEquals(-1.0F, decal.polygonOffsetFactor());
         assertEquals(-2.0F, decal.polygonOffsetUnits());
     }
@@ -200,7 +200,7 @@ class VulkanRenderApiStateTest {
     @Test
     void notEqualIsGlNotequalForDepthAsWellAsForStencil() {
         VulkanPipeline.PipelineState state = VulkanRenderApi.state(Topology.TRIANGLES, Blend.REPLACE,
-                new Depth(true, false, Depth.Compare.NOT_EQUAL), Cull.BACK, null, null, false, 1);
+                new Depth(true, false, Depth.Compare.NOT_EQUAL), Cull.BACK, null, null, 1);
 
         assertEquals(GL_NOTEQUAL, state.depthFunc());
     }

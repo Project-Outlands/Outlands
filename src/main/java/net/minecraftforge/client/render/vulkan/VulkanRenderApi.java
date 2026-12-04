@@ -655,7 +655,7 @@ final class VulkanRenderApi implements RenderApi {
 
             program.applyBlock(call.uniforms());
             VulkanPipeline.PipelineState state = state(mesh.desc().topology(), call.blend(), call.depth(),
-                    call.cull(), target.flipsVertically(), target.colorAttachmentCount());
+                    call.cull(), target.colorAttachmentCount());
             ApiUniforms uniforms = call.uniforms() instanceof ApiUniforms api ? api : null;
             programs.record(commandBuffer, slot, program.gl, state, null, program.block(),
                     index -> resolveSampler(program, uniforms, index), false, target.colorFormat());
@@ -745,14 +745,8 @@ final class VulkanRenderApi implements RenderApi {
         org.lwjgl.vulkan.VK10.vkCmdSetScissor(commandBuffer, 0, scissor);
 
         program.applyBlock(call.uniforms());
-        // The front face follows this draw's own viewport, not the target's: the API's programs write GL clip space,
-        // so the viewport that puts them the right way up in the picture is an inverted one, and an inverted viewport
-        // inverts which side of a triangle is counter-clockwise. The contract says a counter-clockwise triangle is the
-        // front one (see Cull), so the pipeline has to be told that this draw's winding is the other way round.
-        // Measured: a counter-clockwise quad with the default Cull.BACK was culled away entirely - the draw that
-        // every mod writes by default drew nothing.
         VulkanPipeline.PipelineState state = state(topology, call.blend(), call.depth(), call.cull(), call.stencil(),
-                call.bias(), !target.flipsVertically(), target.colorAttachmentCount());
+                call.bias(), target.colorAttachmentCount());
         // No push block: this program reads its matrix and its constants from its own uniform block, and a program
         // that reads the game's matrix instead is refused when it is linked (see ApiProgram.link).
         ApiUniforms uniforms = call.uniforms() instanceof ApiUniforms api ? api : null;
@@ -821,9 +815,9 @@ final class VulkanRenderApi implements RenderApi {
      * <p>Kept for the tests that pin one field at a time; {@link #state(Topology, Blend, Depth, Cull, Stencil,
      * DepthBias, boolean, int)} is what a draw goes through.</p>
      */
-    static VulkanPipeline.PipelineState state(Topology topology, Blend blend, Depth depth, Cull cull, boolean flipped,
+    static VulkanPipeline.PipelineState state(Topology topology, Blend blend, Depth depth, Cull cull,
                                               int colorAttachmentCount) {
-        return state(topology, blend, depth, cull, null, null, flipped, colorAttachmentCount);
+        return state(topology, blend, depth, cull, null, null, colorAttachmentCount);
     }
 
     /**
@@ -834,7 +828,7 @@ final class VulkanRenderApi implements RenderApi {
      * takes - is the whole content of this method.</p>
      */
     static VulkanPipeline.PipelineState state(Topology topology, Blend blend, Depth depth, Cull cull,
-                                              @Nullable Stencil stencil, @Nullable DepthBias bias, boolean flipped,
+                                              @Nullable Stencil stencil, @Nullable DepthBias bias,
                                               int colorAttachmentCount) {
         int srcColor = VulkanPipeline.GL_ONE;
         int dstColor = VulkanPipeline.GL_ZERO;
@@ -875,7 +869,18 @@ final class VulkanRenderApi implements RenderApi {
         return new VulkanPipeline.PipelineState(topology(topology), depth.test(), depth.write(),
                 depth.compare() == null ? GL_ALWAYS : compare(depth.compare()), blend != Blend.REPLACE,
                 cull != Cull.NONE, srcColor, dstColor, srcAlpha, dstAlpha, VulkanPipeline.PipelineState.ALL_CHANNELS,
-                flipped,
+                // The front face is always the other way round from GL's, and not because of the target: the API's
+                // programs write GL's clip space, which has y up, and Vulkan counts a triangle's winding in
+                // framebuffer coordinates, which have y down. A counter-clockwise triangle is therefore clockwise
+                // to Vulkan whichever target it is drawn into, and the contract says a counter-clockwise triangle is
+                // the front one - so the pipeline has to be told that the front is the clockwise one.
+                //
+                // It used to follow the target's own orientation, which is a different thing: a target the post-
+                // processing chain samples is stored top-down and flipped when it is sampled, and that flip happens
+                // after the drawing, so the viewport that drew into it was not inverted - and the winding came out
+                // the other way round. Measured: a counter-clockwise quad with the default Cull.BACK was culled away
+                // entirely, while the same quad with the culling off was drawn.
+                true,
                 // A draw with no stencil state leaves the test off, and a disabled test ignores every value here -
                 // so the ones named are the ones that would stay correct if it were ever switched on.
                 stencil != null, stencil == null ? GL_ALWAYS : compare(stencil.compare()),
