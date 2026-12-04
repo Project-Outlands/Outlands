@@ -479,6 +479,17 @@ public interface FrameState {
 
     void polygonOffset(float factor, float units);
 
+    /**
+     * {@code glPolygonOffset}'s factor: the multiple of the depth slope the bias is.
+     *
+     * <p>ArsMagica2 offsets the polygons it draws so that they do not fight with the surface they lie on. Vulkan's
+     * slope factor is the same number, read the other way round.</p>
+     */
+    float polygonOffsetFactor();
+
+    /** {@code glPolygonOffset}'s units: the constant the bias is added to, in depth-buffer units. */
+    float polygonOffsetUnits();
+
     void viewport(int x, int y, int width, int height);
 
     /**

@@ -1374,6 +1374,16 @@ final class FrameStateVk implements FrameState {
     }
 
     @Override
+    public float polygonOffsetFactor() {
+        return polygonOffsetFactor;
+    }
+
+    @Override
+    public float polygonOffsetUnits() {
+        return polygonOffsetUnits;
+    }
+
+    @Override
     public void polygonOffset(float factor, float units) {
         polygonOffsetFactor = factor;
         polygonOffsetUnits = units;

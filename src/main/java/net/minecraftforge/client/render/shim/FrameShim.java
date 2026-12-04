@@ -1517,6 +1517,28 @@ public final class FrameShim implements ShimGl.Impl {
         state.clearDepth(depth);
     }
     @Override
+    public void glPolygonOffset(float factor, float units) {
+        FrameState state = state();
+        if (state == null) {
+            ShimGl.REAL_GL.glPolygonOffset(factor, units);
+            return;
+        }
+        // ArsMagica2 offsets the polygons it draws, so the call has to reach the state rather than real GL, where a
+        // Vulkan window has no context behind it.
+        state.polygonOffset(factor, units);
+    }
+    @Override
+    public void glBlendEquation(int mode) {
+        FrameState state = state();
+        if (state == null) {
+            ShimGl.REAL_GL.glBlendEquation(mode);
+            return;
+        }
+        // SlashBlade names GL14's spelling of it. The colour equation is the one recorded, as it is for the separate
+        // form: this backend has one equation for both channels.
+        state.blendEquation(mode);
+    }
+    @Override
     public void glLogicOp(int glOpcode) {
         FrameState state = state();
         if (state == null) {

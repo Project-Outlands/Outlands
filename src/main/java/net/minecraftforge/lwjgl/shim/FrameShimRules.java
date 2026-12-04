@@ -176,6 +176,11 @@ public final class FrameShimRules implements ShimRewriteRules {
             entry("glClearColor", "(FFFF)V"),       // 5 sites
             entry("glColorMask", "(ZZZZ)V"),        // 1 site, Actinium
             entry("glPolygonMode", "(II)V"),        // 1 site, Actinium's wireframe pass
+            // The depth bias and the blend equation, which two mods in the pack name: ArsMagica2 offsets the
+            // polygons it draws, and SlashBlade names GL14's spelling of the blend equation. Both call sites reached
+            // real GL, where a Vulkan window has no context behind it.
+            entry("glPolygonOffset", "(FF)V"),
+            gl14("glBlendEquation", "(I)V"),
             entry("glClearDepth", "(D)V"),          // 1 site, Actinium
             entry("glLogicOp", "(I)V"),             // 1 site, subpocket
             entry("glTexEnvi", "(III)V"),           // 2 sites

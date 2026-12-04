@@ -643,7 +643,10 @@ final class VulkanRenderApi implements RenderApi {
                 false, GL_ALWAYS, 0, 0xFFFFFFFF, 0xFFFFFFFF, GL_KEEP, GL_KEEP, GL_KEEP,
                 equation, GL_COPY, GL_FRONT_AND_BACK, GL_FILL,
                 // 1 front, 2 back: the render API's Cull.FRONT means the front faces are the ones that go.
-                cull == Cull.NONE ? 0 : cull == Cull.FRONT ? 1 : 2, Math.max(1, colorAttachmentCount));
+                cull == Cull.NONE ? 0 : cull == Cull.FRONT ? 1 : 2, Math.max(1, colorAttachmentCount),
+                // The API's draws have no depth bias of their own: the state that would carry one belongs to the
+                // stream, and a draw that names its own everything has nothing to bias.
+                0.0F, 0.0F);
     }
 
     static VulkanPipeline.VK10Topology topology(Topology topology) {

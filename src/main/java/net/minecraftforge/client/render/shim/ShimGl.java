@@ -1,6 +1,7 @@
 package net.minecraftforge.client.render.shim;
 
 import org.lwjgl.opengl.GL11;
+import org.lwjgl.opengl.GL14;
 import org.lwjgl.opengl.GL15;
 
 /**
@@ -317,6 +318,15 @@ public final class ShimGl {
         /** {@code glBlendEquationSeparate}: separate blend equations for colour and alpha. */
         default void glBlendEquationSeparate(int modeRgb, int modeAlpha) {}
 
+        /**
+         * {@code glBlendEquation}: how source and destination are combined.
+         *
+         * <p>GL 1.2's spelling lives in {@code GL14}, and that is where SlashBlade's call site names it. The colour
+         * equation is the one recorded, as it is for the separate form: this backend has one equation for both
+         * channels.</p>
+         */
+        default void glBlendEquation(int mode) {}
+
         default void glDetachShader(int program, int shader) {}
 
         default String glGetActiveUniform(int program, int index, int maxLength) { return ""; }
@@ -407,6 +417,13 @@ public final class ShimGl {
         default void glColorMask(boolean red, boolean green, boolean blue, boolean alpha) {}
         /** {@code glPolygonMode}. */
         default void glPolygonMode(int glFace, int glMode) {}
+        /**
+         * {@code glPolygonOffset}: the depth bias the polygons drawn afterwards get.
+         *
+         * <p>ArsMagica2 offsets the polygons it draws, so the call has to reach the state rather than real GL, where
+         * a Vulkan window has no context behind it.</p>
+         */
+        default void glPolygonOffset(float factor, float units) {}
         /** {@code glClearDepth}. */
         default void glClearDepth(double depth) {}
         /** {@code glLogicOp}. */
@@ -1140,6 +1157,11 @@ public final class ShimGl {
         }
 
         @Override
+        public void glBlendEquation(int mode) {
+            org.lwjgl.opengl.GL14.glBlendEquation(mode);
+        }
+
+        @Override
         public void glDetachShader(int program, int shader) {
             org.lwjgl.opengl.GL20.glDetachShader(program, shader);
         }
@@ -1367,6 +1389,10 @@ public final class ShimGl {
         @Override
         public void glPolygonMode(int glFace, int glMode) {
             GL11.glPolygonMode(glFace, glMode);
+        }
+        @Override
+        public void glPolygonOffset(float factor, float units) {
+            GL11.glPolygonOffset(factor, units);
         }
         @Override
         public void glClearDepth(double depth) {
@@ -2187,6 +2213,10 @@ public final class ShimGl {
         impl.glBlendEquationSeparate(modeRgb, modeAlpha);
     }
 
+    public static void glBlendEquation(int mode) {
+        impl.glBlendEquation(mode);
+    }
+
     public static void glDetachShader(int program, int shader) {
         impl.glDetachShader(program, shader);
     }
@@ -2360,6 +2390,9 @@ public final class ShimGl {
     }
     public static void glPolygonMode(int glFace, int glMode) {
         impl.glPolygonMode(glFace, glMode);
+    }
+    public static void glPolygonOffset(float factor, float units) {
+        impl.glPolygonOffset(factor, units);
     }
     public static void glClearDepth(double depth) {
         impl.glClearDepth(depth);

@@ -42,7 +42,7 @@ class FrameShimRulesTest {
     void entriesAreTheMeasuredSurface() {
         List<RetargetEntry> entries = FrameShimRules.INSTANCE.entries();
 
-        assertEquals(219, entries.size(), "the measured surface: the pack, Immersive Engineering's queries and"
+        assertEquals(221, entries.size(), "the measured surface: the pack, Immersive Engineering's queries and"
                 + " raster/stencil entries, one boolean query, the ARB shader block, the state setters the whole"
                 + " instance was scanned for, the display-list calls, the client arrays with their buffers, the"
                 + " attribute stack, stencil clear, readback family and the blend colour, the read-back family's"
@@ -62,7 +62,9 @@ class FrameShimRulesTest {
                 + " 217th: the double-precision buffer upload Betweenlands' Mesh uses for its vertex positions, which"
                 + " the surface scan found once the mod was in the pack. The 218th and 219th are SlashBlade's: the"
                 + " double-precision glLoadMatrix and the glGetDouble it reads a matrix back with - both of which"
-                + " reached real GL, where a Vulkan window has no context behind it");
+                + " reached real GL, where a Vulkan window has no context behind it. The 220th and 221st are the two"
+                + " calls the pack scan found after that: ArsMagica2's glPolygonOffset and SlashBlade's"
+                + " glBlendEquation");
         Set<String> owners = Set.of(FrameShimRules.GL11, FrameShimRules.ARB_SHADER_OBJECTS,
                 FrameShimRules.ARB_BUFFER_OBJECT, FrameShimRules.GL13, FrameShimRules.GL14,
                 FrameShimRules.GL15, FrameShimRules.GL20, FrameShimRules.GL30,

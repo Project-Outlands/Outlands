@@ -42,6 +42,15 @@ public final class DrawState {
     private int polygonModeFace = 1032;
     private int polygonModeMode = 6914;
     /**
+     * {@code glPolygonOffset}'s factor and units: the depth bias the polygons of a draw get.
+     *
+     * <p>ArsMagica2 offsets the polygons it draws, so that they do not fight with the surface they lie on. Vulkan has
+     * the same thing - a slope factor and a constant factor - and the two are the same pair of numbers read the other
+     * way round: GL's factor multiplies the depth slope, and Vulkan's slope factor does too.</p>
+     */
+    private float polygonOffsetFactor;
+    private float polygonOffsetUnits;
+    /**
      * {@code glShadeModel}: {@code GL_SMOOTH} (7425, the GL default) or {@code GL_FLAT} (7424).
      *
      * <p>It is not a pipeline state - it decides whether a primitive takes its colour from one vertex or interpolates
@@ -224,6 +233,8 @@ public final class DrawState {
         this.logicOp = other.logicOp;
         this.polygonModeFace = other.polygonModeFace;
         this.polygonModeMode = other.polygonModeMode;
+        this.polygonOffsetFactor = other.polygonOffsetFactor;
+        this.polygonOffsetUnits = other.polygonOffsetUnits;
         this.shadeModel = other.shadeModel;
         this.texture2d = other.texture2d;
         this.alphaTest = other.alphaTest;
@@ -321,6 +332,8 @@ public final class DrawState {
                 && logicOp == other.logicOp
                 && polygonModeFace == other.polygonModeFace
                 && polygonModeMode == other.polygonModeMode
+                && Float.compare(polygonOffsetFactor, other.polygonOffsetFactor) == 0
+                && Float.compare(polygonOffsetUnits, other.polygonOffsetUnits) == 0
                 && shadeModel == other.shadeModel
                 && hasLightmap == other.hasLightmap
                 && lightingEnabled == other.lightingEnabled
@@ -399,6 +412,8 @@ public final class DrawState {
         this.logicOp = state.logicOp();
         this.polygonModeFace = state.polygonModeFace();
         this.polygonModeMode = state.polygonModeMode();
+        this.polygonOffsetFactor = state.polygonOffsetFactor();
+        this.polygonOffsetUnits = state.polygonOffsetUnits();
         this.shadeModel = state.shadeModel();
         this.texture2d = texture2dEnabled(state);
         this.alphaTest = state.alphaTestEnabled();
@@ -586,6 +601,10 @@ public final class DrawState {
     public int logicOp() { return logicOp; }
 
     public int polygonModeFace() { return polygonModeFace; }
+    /** The depth bias's factor, as {@code glPolygonOffset} set it. */
+    public float polygonOffsetFactor() { return polygonOffsetFactor; }
+    /** The depth bias's units, as {@code glPolygonOffset} set it. */
+    public float polygonOffsetUnits() { return polygonOffsetUnits; }
 
     public int polygonModeMode() { return polygonModeMode; }
 

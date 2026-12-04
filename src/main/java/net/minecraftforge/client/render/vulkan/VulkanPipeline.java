@@ -171,7 +171,8 @@ final class VulkanPipeline implements AutoCloseable {
                          boolean flippedWinding, boolean stencilTest, int stencilFunc, int stencilReference,
                          int stencilCompareMask, int stencilWriteMask, int stencilFail, int stencilDepthFail,
                          int stencilPass, int blendEquation, int logicOp, int polygonModeFace, int polygonModeMode,
-                         int cullFaces, int colorAttachmentCount) {
+                         int cullFaces, int colorAttachmentCount, float polygonOffsetFactor,
+                         float polygonOffsetUnits) {
         /** Every colour channel, which is what a pipeline built without a mask writes. */
         static final int ALL_CHANNELS = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT
                 | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
@@ -181,7 +182,7 @@ final class VulkanPipeline implements AutoCloseable {
             return new PipelineState(VK10Topology.TRIANGLE_LIST, true, true, 515, false, true,
                     GL_ONE, GL_ZERO, GL_ONE, GL_ZERO, ALL_CHANNELS, false,
                     false, 519, 0, 0xFFFFFFFF, 0xFFFFFFFF, 7680, 7680, 7680,
-                    GL_FUNC_ADD, GL_COPY, GL_FRONT_AND_BACK, GL_FILL, 0, 1);
+                    GL_FUNC_ADD, GL_COPY, GL_FRONT_AND_BACK, GL_FILL, 0, 1, 0.0F, 0.0F);
         }
 
         /**
@@ -217,7 +218,7 @@ final class VulkanPipeline implements AutoCloseable {
                         case 1028 -> 1;             // GL_FRONT
                         case 1032 -> 3;             // GL_FRONT_AND_BACK
                         default -> 2;               // GL_BACK
-                    }, 1);
+                    }, 1, state.polygonOffsetFactor(), state.polygonOffsetUnits());
         }
 
         /** The state for translucent terrain (water, stained glass): blending enabled, depth write disabled. */
@@ -225,7 +226,7 @@ final class VulkanPipeline implements AutoCloseable {
             return new PipelineState(VK10Topology.TRIANGLE_LIST, true, false, 515, true, true,
                     770, 771, 1, 0, ALL_CHANNELS, false,
                     false, 519, 0, 0xFFFFFFFF, 0xFFFFFFFF, 7680, 7680, 7680,
-                    GL_FUNC_ADD, GL_COPY, GL_FRONT_AND_BACK, GL_FILL, 0, 1);
+                    GL_FUNC_ADD, GL_COPY, GL_FRONT_AND_BACK, GL_FILL, 0, 1, 0.0F, 0.0F);
         }
     }
 
@@ -476,6 +477,14 @@ final class VulkanPipeline implements AutoCloseable {
                 // Clamped, not passed on, when the device has no fillModeNonSolid: a pipeline that asks for LINE
                 // without the feature fails validation, which is the same shape as the line width and wideLines.
                 .polygonMode(polygonMode(state.polygonModeMode()))
+                // GL's offset is factor * depth slope + units * r, and Vulkan's is the same pair of numbers read
+                // the other way round: the slope factor multiplies the depth slope, and the constant factor is
+                // added in units of the smallest resolvable depth difference. ArsMagica2 offsets the polygons it
+                // draws so that they do not fight with the surface they lie on, so the bias has to reach the
+                // pipeline and not only the state.
+                .depthBiasEnable(state.polygonOffsetFactor() != 0.0F || state.polygonOffsetUnits() != 0.0F)
+                .depthBiasSlopeFactor(state.polygonOffsetFactor())
+                .depthBiasConstantFactor(state.polygonOffsetUnits())
                 .cullMode(!state.cull() ? org.lwjgl.vulkan.VK10.VK_CULL_MODE_NONE
                         : (state.cullFaces() & 1) != 0 && (state.cullFaces() & 2) != 0
                                 ? org.lwjgl.vulkan.VK10.VK_CULL_MODE_FRONT_AND_BACK
@@ -501,6 +510,7 @@ final class VulkanPipeline implements AutoCloseable {
                 .depthWriteEnable(state.depthWrite())
                 .depthCompareOp(compareOp(state.depthFunc()))
                 .stencilTestEnable(state.stencilTest());
+
         if (state.stencilTest()) {
             // GL has one stencil state for both faces unless glStencilFuncSeparate was used, which nothing in the
             // game or the surveyed mods calls, so front and back get the same values.
