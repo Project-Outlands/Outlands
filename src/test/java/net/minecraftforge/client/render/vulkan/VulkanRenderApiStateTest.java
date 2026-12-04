@@ -3,6 +3,8 @@ package net.minecraftforge.client.render.vulkan;
 import net.minecraftforge.client.render.api.Blend;
 import net.minecraftforge.client.render.api.Cull;
 import net.minecraftforge.client.render.api.Depth;
+import net.minecraftforge.client.render.api.DepthBias;
+import net.minecraftforge.client.render.api.Stencil;
 import net.minecraftforge.client.render.api.Topology;
 import org.junit.jupiter.api.Test;
 
@@ -32,7 +34,15 @@ class VulkanRenderApiStateTest {
     private static final int GL_SRC_ALPHA = 770;
     private static final int GL_ONE_MINUS_SRC_ALPHA = 771;
     private static final int GL_LEQUAL = 515;
+    private static final int GL_NOTEQUAL = 517;
     private static final int GL_ALWAYS = 519;
+    private static final int GL_KEEP = 7680;
+    private static final int GL_REPLACE = 7681;
+    private static final int GL_INCR = 7682;
+    private static final int GL_DECR = 7683;
+    private static final int GL_INVERT = 5386;
+    private static final int GL_INCR_WRAP = 34055;
+    private static final int GL_DECR_WRAP = 34056;
     private static final int GL_FUNC_ADD = 32774;
     private static final int GL_FUNC_REVERSE_SUBTRACT = 32779;
 
@@ -123,5 +133,75 @@ class VulkanRenderApiStateTest {
                 .flippedWinding());
         assertTrue(VulkanRenderApi.state(Topology.TRIANGLES, Blend.REPLACE, Depth.READ, Cull.BACK, true, 1)
                 .flippedWinding(), "a target drawn bottom-up winds the other way, and the pipeline is what says so");
+    }
+
+    @Test
+    void aDrawWithoutStencilStateLeavesTheTestOffAndTheValuesHarmless() {
+        VulkanPipeline.PipelineState state = VulkanRenderApi.state(Topology.TRIANGLES, Blend.REPLACE, Depth.READ,
+                Cull.BACK, null, null, false, 1);
+
+        assertFalse(state.stencilTest());
+        assertEquals(GL_ALWAYS, state.stencilFunc(), "the same rule as a disabled depth test: the value that stays"
+                + " correct if anything ever switches it on");
+        assertEquals(GL_KEEP, state.stencilPass());
+    }
+
+    @Test
+    void stencilStateReachesThePipelineAsTheGlNumbersTheBuilderTranslates() {
+        VulkanPipeline.PipelineState marking = VulkanRenderApi.state(Topology.TRIANGLES, Blend.REPLACE, Depth.READ,
+                Cull.BACK, Stencil.write(1), null, false, 1);
+        assertTrue(marking.stencilTest());
+        assertEquals(GL_ALWAYS, marking.stencilFunc());
+        assertEquals(1, marking.stencilReference());
+        assertEquals(0xFF, marking.stencilCompareMask());
+        assertEquals(0xFF, marking.stencilWriteMask());
+        assertEquals(GL_KEEP, marking.stencilFail());
+        assertEquals(GL_KEEP, marking.stencilDepthFail());
+        assertEquals(GL_REPLACE, marking.stencilPass());
+
+        VulkanPipeline.PipelineState inside = VulkanRenderApi.state(Topology.TRIANGLES, Blend.REPLACE, Depth.READ,
+                Cull.BACK, Stencil.equal(3), null, false, 1);
+        assertEquals(514, inside.stencilFunc(), "GL_EQUAL");
+        assertEquals(3, inside.stencilReference());
+        assertEquals(0, inside.stencilWriteMask(), "a draw that only tests writes no bit");
+
+        assertEquals(GL_NOTEQUAL, VulkanRenderApi.state(Topology.TRIANGLES, Blend.REPLACE, Depth.READ, Cull.BACK,
+                Stencil.notEqual(3), null, false, 1).stencilFunc());
+
+        // Every operation, one at a time: a mistyped number here is a mask that does not mask, and nothing throws.
+        assertEquals(0, operation(Stencil.Op.ZERO), "GL_ZERO");
+        assertEquals(GL_KEEP, operation(Stencil.Op.KEEP));
+        assertEquals(GL_REPLACE, operation(Stencil.Op.REPLACE));
+        assertEquals(GL_INCR, operation(Stencil.Op.INCREASE));
+        assertEquals(GL_DECR, operation(Stencil.Op.DECREASE));
+        assertEquals(GL_INVERT, operation(Stencil.Op.INVERT));
+        assertEquals(GL_INCR_WRAP, operation(Stencil.Op.INCREASE_WRAP));
+        assertEquals(GL_DECR_WRAP, operation(Stencil.Op.DECREASE_WRAP));
+    }
+
+    private static int operation(Stencil.Op op) {
+        return VulkanRenderApi.state(Topology.TRIANGLES, Blend.REPLACE, Depth.READ, Cull.BACK,
+                new Stencil(Depth.Compare.ALWAYS, 0, 0xFF, 0xFF, op, op, op), null, false, 1).stencilPass();
+    }
+
+    @Test
+    void depthBiasReachesThePipelineAsFactorAndUnits() {
+        VulkanPipeline.PipelineState none = VulkanRenderApi.state(Topology.TRIANGLES, Blend.REPLACE, Depth.READ,
+                Cull.BACK, null, null, false, 1);
+        assertEquals(0.0F, none.polygonOffsetFactor(), "zero on both is what the builder reads as 'no bias'");
+        assertEquals(0.0F, none.polygonOffsetUnits());
+
+        VulkanPipeline.PipelineState decal = VulkanRenderApi.state(Topology.TRIANGLES, Blend.REPLACE, Depth.READ,
+                Cull.BACK, null, new DepthBias(-1.0F, -2.0F), false, 1);
+        assertEquals(-1.0F, decal.polygonOffsetFactor());
+        assertEquals(-2.0F, decal.polygonOffsetUnits());
+    }
+
+    @Test
+    void notEqualIsGlNotequalForDepthAsWellAsForStencil() {
+        VulkanPipeline.PipelineState state = VulkanRenderApi.state(Topology.TRIANGLES, Blend.REPLACE,
+                new Depth(true, false, Depth.Compare.NOT_EQUAL), Cull.BACK, null, null, false, 1);
+
+        assertEquals(GL_NOTEQUAL, state.depthFunc());
     }
 }

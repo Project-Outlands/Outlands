@@ -14,6 +14,8 @@ public record Depth(boolean test, boolean write, @org.jspecify.annotations.Nulla
         LESS,
         LESS_OR_EQUAL,
         EQUAL,
+        /** The two values differ. For depth it is rarely what anyone means; for a {@link Stencil} mask it is half of every effect. */
+        NOT_EQUAL,
         GREATER_OR_EQUAL,
         GREATER,
         ALWAYS

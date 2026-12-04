@@ -288,4 +288,75 @@ class RenderApiTypesTest {
         assertThrows(IllegalArgumentException.class, () -> new TargetDesc(List.of(), null),
                 "a target with nothing attached has nowhere to draw");
     }
+
+    @Test
+    void aStencilNamesAComparisonAndAnOperationForEachOutcome() {
+        Stencil marking = Stencil.write(1);
+        assertEquals(Depth.Compare.ALWAYS, marking.compare());
+        assertEquals(1, marking.reference());
+        assertEquals(Stencil.EVERY_BIT, marking.compareMask());
+        assertEquals(Stencil.EVERY_BIT, marking.writeMask(), "marking has to be able to write");
+        assertEquals(Stencil.Op.REPLACE, marking.pass(), "what passes both tests becomes the reference");
+        assertEquals(Stencil.Op.KEEP, marking.depthFail(), "what the depth test rejects stays unmarked: the mark is"
+                + " the shape as it is visible, not as it is drawn");
+
+        Stencil inside = Stencil.equal(1);
+        assertEquals(Depth.Compare.EQUAL, inside.compare());
+        assertEquals(0, inside.writeMask(), "a draw that only tests must not disturb the mask it reads");
+        assertEquals(Stencil.Op.KEEP, inside.pass());
+        assertEquals(Depth.Compare.NOT_EQUAL, Stencil.notEqual(1).compare());
+
+        assertThrows(IllegalArgumentException.class,
+                () -> new Stencil(null, 0, 0xFF, 0xFF, Stencil.Op.KEEP, Stencil.Op.KEEP, Stencil.Op.KEEP));
+        assertThrows(IllegalArgumentException.class,
+                () -> new Stencil(Depth.Compare.EQUAL, 0, 0xFF, 0xFF, null, Stencil.Op.KEEP, Stencil.Op.KEEP));
+        assertThrows(IllegalArgumentException.class,
+                () -> new Stencil(Depth.Compare.EQUAL, 0, 0xFF, 0xFF, Stencil.Op.KEEP, null, Stencil.Op.KEEP));
+        assertThrows(IllegalArgumentException.class,
+                () -> new Stencil(Depth.Compare.EQUAL, -1, 0xFF, 0xFF, Stencil.Op.KEEP, Stencil.Op.KEEP,
+                        Stencil.Op.KEEP),
+                "a negative reference would be a different number on a backend whose stencil values are unsigned");
+        assertThrows(IllegalArgumentException.class,
+                () -> new Stencil(Depth.Compare.EQUAL, 0, -1, 0xFF, Stencil.Op.KEEP, Stencil.Op.KEEP,
+                        Stencil.Op.KEEP));
+        assertThrows(IllegalArgumentException.class,
+                () -> new Stencil(Depth.Compare.EQUAL, 0, 0xFF, -1, Stencil.Op.KEEP, Stencil.Op.KEEP,
+                        Stencil.Op.KEEP));
+    }
+
+    @Test
+    void aDepthBiasIsANumber() {
+        assertThrows(IllegalArgumentException.class, () -> new DepthBias(Float.NaN, 0.0F),
+                "a NaN offset would make every depth the draw writes NaN, which no depth test can compare");
+        assertThrows(IllegalArgumentException.class, () -> new DepthBias(0.0F, Float.POSITIVE_INFINITY));
+        assertEquals(-1.0F, new DepthBias(0.0F, -1.0F).units(),
+                "a negative bias pulls the draw toward the camera, which is what a decal wants");
+    }
+
+    @Test
+    void aDrawSaysWhetherItHasStencilStateAndABias() {
+        Program program = program();
+        Mesh mesh = mesh();
+        DrawCall plain = new DrawCall(program, null, mesh, Blend.ALPHA, Depth.READ, Cull.FRONT, 3, true,
+                new Rect(1, 2, 3, 4));
+
+        assertNull(plain.stencil(), "the nine values this record had before stencil existed build the same draw");
+        assertNull(plain.bias());
+        assertEquals(plain, new DrawCall(program, null, mesh, Blend.ALPHA, Depth.READ, Cull.FRONT, 3, true,
+                new Rect(1, 2, 3, 4), null, null));
+
+        DrawCall marking = plain.withStencil(Stencil.write(1)).withBias(new DepthBias(0.0F, -1.0F));
+        assertEquals(Stencil.write(1), marking.stencil());
+        assertEquals(new DepthBias(0.0F, -1.0F), marking.bias());
+        assertEquals(plain.blend(), marking.blend(), "everything else is the same draw");
+        assertEquals(plain.scissorBox(), marking.scissorBox());
+        assertNull(plain.stencil(), "and the call it came from is untouched");
+
+        assertNull(marking.withStencil(null).stencil(), "null takes the state away again");
+        assertNull(marking.withBias(null).bias());
+        assertEquals(marking.stencil(), marking.blending(Blend.ADDITIVE).stencil(),
+                "the builders that already existed keep both");
+        assertEquals(marking.stencil(), marking.noDepth().stencil());
+        assertEquals(marking.bias(), marking.withUniforms(null).bias());
+    }
 }

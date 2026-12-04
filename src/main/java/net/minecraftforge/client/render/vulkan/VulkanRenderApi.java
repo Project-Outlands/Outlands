@@ -7,6 +7,7 @@ import net.minecraftforge.client.render.api.Compute;
 import net.minecraftforge.client.render.api.ComputeDesc;
 import net.minecraftforge.client.render.api.Cull;
 import net.minecraftforge.client.render.api.Depth;
+import net.minecraftforge.client.render.api.DepthBias;
 import net.minecraftforge.client.render.api.DispatchSize;
 import net.minecraftforge.client.render.api.DrawCall;
 import net.minecraftforge.client.render.api.DrawIndirect;
@@ -23,6 +24,7 @@ import net.minecraftforge.client.render.api.Rect;
 import net.minecraftforge.client.render.api.RenderApi;
 import net.minecraftforge.client.render.api.Sampler;
 import net.minecraftforge.client.render.api.Stage;
+import net.minecraftforge.client.render.api.Stencil;
 import net.minecraftforge.client.render.api.Storage;
 import net.minecraftforge.client.render.api.StorageDesc;
 import net.minecraftforge.client.render.api.Target;
@@ -298,6 +300,7 @@ final class VulkanRenderApi implements RenderApi {
                     + " buffer with the program's strides, so the two have to be the same layout");
         }
         checkTargetNotRead(apiPass, call);
+        checkStencilTarget(apiPass, call);
         if (mesh.vertexCount == 0) {
             // Nothing has been uploaded yet. Legal and worth no operation: a mesh the mod has built but not filled is
             // an ordinary state on the frame before its first upload lands.
@@ -368,6 +371,32 @@ final class VulkanRenderApi implements RenderApi {
         }
     }
 
+    /**
+     * Refuses a draw that names stencil state into a target with no stencil to test.
+     *
+     * <p>Both GL and Vulkan pass every fragment when the attachment has no stencil aspect, so the draw would be
+     * recorded, replayed, and produce a picture in which the mask is simply absent - the one failure a mask effect
+     * cannot show. A target of the API's own always has a depth-stencil attachment (the mod's depth texture carries
+     * one, and a target that named none gets its own), so the check is about the game's framebuffers: a pass with no
+     * target is checked against whatever the frame is rendering into at this moment, which for an anchored pass is
+     * not necessarily where it will run.</p>
+     */
+    private void checkStencilTarget(ApiPass pass, DrawCall call) {
+        if (call.stencil() == null || pass.target != null) {
+            return;
+        }
+        int current = FrameDraws.recordingTarget();
+        if (current == 0) {
+            // The window: its depth attachment is the frame's depth-stencil format.
+            return;
+        }
+        VulkanRenderTarget frameTarget = targets.byTextureId(current);
+        if (frameTarget == null || frameTarget.depthImage() == 0L) {
+            throw new IllegalArgumentException("the frame is rendering into a target with no depth attachment, so it"
+                    + " has no stencil: a draw that names stencil state into it would be drawn with its mask ignored");
+        }
+    }
+
     @Override
     public void captureScene(net.minecraftforge.client.render.api.SceneSource source, Texture into) {
         captureScene(null, source, into);
@@ -433,6 +462,7 @@ final class VulkanRenderApi implements RenderApi {
         if (!program.desc.layout().equals(mesh.desc.layout())) {
             throw new IllegalArgumentException("the mesh's layout is not the program's");
         }
+        checkStencilTarget(apiPass, call);
         record(apiPass, new FrameDraws.ApiDrawIndirect(issued(apiPass, call), storage.buffer.handle(),
                         commands.offset(), commands.count(), commands.stride(), RenderStages.current()),
                 "an indirect draw was recorded outside a frame");
@@ -468,6 +498,7 @@ final class VulkanRenderApi implements RenderApi {
         // The call's mesh is not read: the geometry is the backend's. The same rule as any other draw - a pass
         // cannot sample the attachment it is writing.
         checkTargetNotRead(apiPass, call);
+        checkStencilTarget(apiPass, call);
         record(apiPass, new FrameDraws.ApiFullscreen(issued(apiPass, call), RenderStages.current()),
                 "a full-screen pass was recorded outside a frame: the backend is not collecting, which means nothing"
                         + " would ever replay it and the pass would vanish without a trace");
@@ -714,8 +745,8 @@ final class VulkanRenderApi implements RenderApi {
         org.lwjgl.vulkan.VK10.vkCmdSetScissor(commandBuffer, 0, scissor);
 
         program.applyBlock(call.uniforms());
-        VulkanPipeline.PipelineState state = state(topology, call.blend(), call.depth(), call.cull(),
-                target.flipsVertically(), target.colorAttachmentCount());
+        VulkanPipeline.PipelineState state = state(topology, call.blend(), call.depth(), call.cull(), call.stencil(),
+                call.bias(), target.flipsVertically(), target.colorAttachmentCount());
         // No push block: this program reads its matrix and its constants from its own uniform block, and a program
         // that reads the game's matrix instead is refused when it is linked (see ApiProgram.link).
         ApiUniforms uniforms = call.uniforms() instanceof ApiUniforms api ? api : null;
@@ -779,13 +810,25 @@ final class VulkanRenderApi implements RenderApi {
     }
 
     /**
+     * The pipeline key for one API draw, with neither stencil state nor depth bias.
+     *
+     * <p>Kept for the tests that pin one field at a time; {@link #state(Topology, Blend, Depth, Cull, Stencil,
+     * DepthBias, boolean, int)} is what a draw goes through.</p>
+     */
+    static VulkanPipeline.PipelineState state(Topology topology, Blend blend, Depth depth, Cull cull, boolean flipped,
+                                              int colorAttachmentCount) {
+        return state(topology, blend, depth, cull, null, null, flipped, colorAttachmentCount);
+    }
+
+    /**
      * The pipeline key for one API draw.
      *
      * <p>Built here rather than through {@code PipelineState.of(DrawState)} because there is no draw state: the values
      * are this API's own enums, and the mapping between them and GL's numbers - which is what the pipeline builder
      * takes - is the whole content of this method.</p>
      */
-    static VulkanPipeline.PipelineState state(Topology topology, Blend blend, Depth depth, Cull cull, boolean flipped,
+    static VulkanPipeline.PipelineState state(Topology topology, Blend blend, Depth depth, Cull cull,
+                                              @Nullable Stencil stencil, @Nullable DepthBias bias, boolean flipped,
                                               int colorAttachmentCount) {
         int srcColor = VulkanPipeline.GL_ONE;
         int dstColor = VulkanPipeline.GL_ZERO;
@@ -827,14 +870,21 @@ final class VulkanRenderApi implements RenderApi {
                 depth.compare() == null ? GL_ALWAYS : compare(depth.compare()), blend != Blend.REPLACE,
                 cull != Cull.NONE, srcColor, dstColor, srcAlpha, dstAlpha, VulkanPipeline.PipelineState.ALL_CHANNELS,
                 flipped,
-                // No stencil: the API has no stencil state, and a disabled test ignores every value here.
-                false, GL_ALWAYS, 0, 0xFFFFFFFF, 0xFFFFFFFF, GL_KEEP, GL_KEEP, GL_KEEP,
+                // A draw with no stencil state leaves the test off, and a disabled test ignores every value here -
+                // so the ones named are the ones that would stay correct if it were ever switched on.
+                stencil != null, stencil == null ? GL_ALWAYS : compare(stencil.compare()),
+                stencil == null ? 0 : stencil.reference(),
+                stencil == null ? 0xFFFFFFFF : stencil.compareMask(),
+                stencil == null ? 0xFFFFFFFF : stencil.writeMask(),
+                stencil == null ? GL_KEEP : stencilOp(stencil.fail()),
+                stencil == null ? GL_KEEP : stencilOp(stencil.depthFail()),
+                stencil == null ? GL_KEEP : stencilOp(stencil.pass()),
                 equation, GL_COPY, GL_FRONT_AND_BACK, GL_FILL,
                 // 1 front, 2 back: the render API's Cull.FRONT means the front faces are the ones that go.
                 cull == Cull.NONE ? 0 : cull == Cull.FRONT ? 1 : 2, Math.max(1, colorAttachmentCount),
-                // The API's draws have no depth bias of their own: the state that would carry one belongs to the
-                // stream, and a draw that names its own everything has nothing to bias.
-                0.0F, 0.0F);
+                // The pipeline enables the bias when either value is non-zero, which is also what "a draw with no
+                // bias" means: both are zero.
+                bias == null ? 0.0F : bias.factor(), bias == null ? 0.0F : bias.units());
     }
 
     static VulkanPipeline.VK10Topology topology(Topology topology) {
@@ -853,9 +903,23 @@ final class VulkanRenderApi implements RenderApi {
             case LESS -> GL_LESS;
             case LESS_OR_EQUAL -> GL_LEQUAL;
             case EQUAL -> GL_EQUAL;
+            case NOT_EQUAL -> GL_NOTEQUAL;
             case GREATER_OR_EQUAL -> GL_GEQUAL;
             case GREATER -> GL_GREATER;
             case ALWAYS -> GL_ALWAYS;
+        };
+    }
+
+    private static int stencilOp(Stencil.Op op) {
+        return switch (op) {
+            case KEEP -> GL_KEEP;
+            case ZERO -> GL_ZERO;
+            case REPLACE -> GL_REPLACE;
+            case INCREASE -> GL_INCR;
+            case DECREASE -> GL_DECR;
+            case INVERT -> GL_INVERT;
+            case INCREASE_WRAP -> GL_INCR_WRAP;
+            case DECREASE_WRAP -> GL_DECR_WRAP;
         };
     }
 
@@ -865,11 +929,19 @@ final class VulkanRenderApi implements RenderApi {
     private static final int GL_EQUAL = 514;
     private static final int GL_LEQUAL = 515;
     private static final int GL_GREATER = 516;
+    private static final int GL_NOTEQUAL = 517;
     private static final int GL_GEQUAL = 518;
     private static final int GL_ALWAYS = 519;
     private static final int GL_SRC_ALPHA = 770;
     private static final int GL_ONE_MINUS_SRC_ALPHA = 771;
+    private static final int GL_ZERO = 0;
     private static final int GL_KEEP = 7680;
+    private static final int GL_REPLACE = 7681;
+    private static final int GL_INCR = 7682;
+    private static final int GL_DECR = 7683;
+    private static final int GL_INVERT = 5386;
+    private static final int GL_INCR_WRAP = 34055;
+    private static final int GL_DECR_WRAP = 34056;
     private static final int GL_COPY = 5379;
     private static final int GL_FUNC_ADD = 32774;
     private static final int GL_FUNC_REVERSE_SUBTRACT = 32779;
