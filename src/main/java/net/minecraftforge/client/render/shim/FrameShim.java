@@ -794,8 +794,11 @@ public final class FrameShim implements ShimGl.Impl {
             ShimGl.REAL_GL.glUniformMatrix4(location, transpose, value);
             return;
         }
-        FrameStates.reportSkippedOnce("glUniformMatrix4",
-                "matrix uniforms are not carried through the facade yet");
+        // The backend has carried matrix uniforms since it grew the program's own block: the write goes where the
+        // uniform lives, in the std140 layout, and GL's transpose flag is honoured rather than ignored. Dropping it
+        // here meant that a mod which sets a matrix uniform - CodeChickenLib, ThaumcraftFix, celeritas - read a zero
+        // matrix in its shader, which is a picture that is wrong rather than a crash that says so.
+        GlShaders.uniformMatrix4(location, transpose, value);
     }
 
     @Override
@@ -804,7 +807,9 @@ public final class FrameShim implements ShimGl.Impl {
             ShimGl.REAL_GL.glUniform2iARB(location, v0, v1);
             return;
         }
-        FrameStates.reportSkippedOnce("glUniform2iARB", "the two-component integer uniform is not carried yet");
+        // LibrarianLib's boolean-vector uniforms are the only user of these three, and they were dropped for want of
+        // a route to a write that already existed.
+        GlShaders.uniform2i(location, v0, v1);
     }
 
     @Override
@@ -813,7 +818,7 @@ public final class FrameShim implements ShimGl.Impl {
             ShimGl.REAL_GL.glUniform3iARB(location, v0, v1, v2);
             return;
         }
-        FrameStates.reportSkippedOnce("glUniform3iARB", "the three-component integer uniform is not carried yet");
+        GlShaders.uniform3i(location, v0, v1, v2);
     }
 
     @Override
@@ -822,7 +827,7 @@ public final class FrameShim implements ShimGl.Impl {
             ShimGl.REAL_GL.glUniform4iARB(location, v0, v1, v2, v3);
             return;
         }
-        FrameStates.reportSkippedOnce("glUniform4iARB", "the four-component integer uniform is not carried yet");
+        GlShaders.uniform4i(location, v0, v1, v2, v3);
     }
 
     // ---------------------------------------------------------------------------------------------------------------
@@ -1129,7 +1134,8 @@ public final class FrameShim implements ShimGl.Impl {
             org.lwjgl.opengl.GL20.glUniformMatrix2fv(location, transpose, value);
             return;
         }
-        FrameStates.reportSkippedOnce("glUniformMatrix2", "matrix uniforms are not carried through the facade yet");
+        // The same write the 4x4 form gets: CodeChickenLib and fluxloading set 2x2 matrices.
+        GlShaders.uniformMatrix2(location, transpose, value);
     }
 
     @Override

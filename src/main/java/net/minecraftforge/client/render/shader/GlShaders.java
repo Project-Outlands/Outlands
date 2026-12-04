@@ -737,6 +737,33 @@ public final class GlShaders {
         writeInts(location, values, 1);
     }
 
+    /**
+     * {@code glUniform2i}: two integers.
+     *
+     * <p>The scalar spelling of an integer vector, which is what the ARB form and the core form both use when the
+     * components are known at the call site. It writes the same block the {@link IntBuffer} form writes, component for
+     * component: a {@code bool} or an {@code int} uniform is four bytes at the uniform's own offset.</p>
+     */
+    public static void uniform2i(int location, int v0, int v1) {
+        writeInt(location, 0, v0);
+        writeInt(location, 4, v1);
+    }
+
+    /** {@code glUniform3i}: three integers. */
+    public static void uniform3i(int location, int v0, int v1, int v2) {
+        writeInt(location, 0, v0);
+        writeInt(location, 4, v1);
+        writeInt(location, 8, v2);
+    }
+
+    /** {@code glUniform4i}: four integers. */
+    public static void uniform4i(int location, int v0, int v1, int v2, int v3) {
+        writeInt(location, 0, v0);
+        writeInt(location, 4, v1);
+        writeInt(location, 8, v2);
+        writeInt(location, 12, v3);
+    }
+
     public static void uniform2i(int location, IntBuffer values) {
         writeInts(location, values, 2);
     }
