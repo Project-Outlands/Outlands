@@ -263,6 +263,11 @@ public final class VulkanBackend implements RenderBackend {
                     net.minecraftforge.client.render.shim.FrameShim.routedCalls());
         }
         net.minecraftforge.client.render.api.RenderApis.uninstall();
+        if (api != null) {
+            // Before the device goes, so the buffer it owns is released rather than reported as leaked.
+            api.close();
+            api = null;
+        }
         net.minecraftforge.client.render.shim.ShimGl.setImpl(null);
         net.minecraftforge.client.render.target.FrameRecordings.install(null);
         if (renderTargets != null) {

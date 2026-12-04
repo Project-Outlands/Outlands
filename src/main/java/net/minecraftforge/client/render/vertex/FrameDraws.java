@@ -39,7 +39,7 @@ public final class FrameDraws {
 
     /** One thing the frame asked a backend to do, in the order it asked. */
     public sealed interface Operation permits Draw, FramebufferCopy, ReadPixels, TerrainLayer, Clear, TargetBind,
-            Blit, ApiDraw, ApiDispatch, ApiDrawIndirect {
+            Blit, ApiDraw, ApiFullscreen, ApiDispatch, ApiDrawIndirect {
 
         /**
          * Which class of thing this operation draws, as {@link RenderStages} names them.
@@ -203,6 +203,16 @@ public final class FrameDraws {
      *              being built - see {@link Operation#stage()}
      */
     public record ApiDraw(net.minecraftforge.client.render.api.DrawCall call, int stage) implements Operation {}
+
+    /**
+     * One draw through the render API whose geometry the backend owns: the three vertices that cover the pass's
+     * whole target.
+     *
+     * <p>Its own operation because the geometry is not the call's mesh, and reusing {@link ApiDraw} would leave the
+     * replay to tell "the mesh has no vertices" from "the mesh was never uploaded" - and the first is not an error.
+     * The call's mesh is not read at all.</p>
+     */
+    public record ApiFullscreen(net.minecraftforge.client.render.api.DrawCall call, int stage) implements Operation {}
 
     /**
      * One compute dispatch issued through the render API.

@@ -536,6 +536,14 @@ public final class FrameDump {
                     .append(" dst=(").append(copy.xOffset()).append(',').append(copy.yOffset()).append(')');
             case FrameDraws.ReadPixels read -> out.append("readpixels ").append(read.width()).append('x')
                     .append(read.height()).append(" at (").append(read.x()).append(',').append(read.y()).append(')');
+            case FrameDraws.ApiFullscreen fullscreen -> out.append("api fullscreen ")
+                    .append(net.minecraftforge.client.render.stage.RenderStages.name(fullscreen.stage()))
+                    .append(" blend=").append(fullscreen.call().blend())
+                    .append(" depth=").append(fullscreen.call().depth().test()
+                            ? fullscreen.call().depth().compare() : "off")
+                    .append(" cull=").append(fullscreen.call().cull())
+                    .append(" instances=").append(fullscreen.call().instances())
+                    .append(fullscreen.call().scissor() ? " scissor=" + fullscreen.call().scissorBox() : "");
             case FrameDraws.ApiDraw api -> out.append("api draw ")
                     .append(net.minecraftforge.client.render.stage.RenderStages.name(api.stage()))
                     .append(" blend=").append(api.call().blend())

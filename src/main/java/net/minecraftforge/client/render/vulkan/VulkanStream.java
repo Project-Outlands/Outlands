@@ -672,6 +672,26 @@ final class VulkanStream implements AutoCloseable {
                     streamSetsStale = true;
                     continue;
                 }
+                if (op instanceof FrameDraws.ApiFullscreen fullscreenOp) {
+                    if (api == null) {
+                        net.minecraftforge.client.render.state.backend.FrameStates.reportSkippedOnce("full-screen pass",
+                                "a full-screen pass recorded through the render API reached the replay with no API"
+                                        + " installed, so it cannot be recorded");
+                        continue;
+                    }
+                    // The same invalidation as an API draw: the API bound its own pipeline, descriptors and vertex
+                    // buffer, so nothing the stream had cached survives it.
+                    applyLineWidth(commandBuffer, appliedLineWidth, null);
+                    applyBlendConstants(commandBuffer, appliedBlendConstants, null);
+                    api.recordFullscreen(commandBuffer, slot, fullscreenOp.call(), current);
+                    boundPipeline = 0L;
+                    boundSet = 0L;
+                    boundIndexBuffer = 0L;
+                    streamSetsStale = true;
+                    appliedViewport[0] = Integer.MIN_VALUE;
+                    appliedScissor[0] = Integer.MIN_VALUE;
+                    continue;
+                }
                 if (op instanceof FrameDraws.ApiDraw apiOp) {
                     if (api == null) {
                         net.minecraftforge.client.render.state.backend.FrameStates.reportSkippedOnce("api draw",

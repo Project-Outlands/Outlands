@@ -34,6 +34,7 @@ import net.minecraftforge.client.render.api.UnsupportedCapability;
 import net.minecraftforge.client.render.shader.GlShaders;
 import net.minecraftforge.client.render.stage.RenderStages;
 import net.minecraftforge.client.render.vertex.FrameDraws;
+import net.minecraftforge.client.render.vertex.FullscreenTriangle;
 import net.minecraftforge.client.render.vertex.VertexLayout;
 
 import net.minecraft.client.renderer.vertex.DefaultVertexFormats;
@@ -108,6 +109,9 @@ final class VulkanRenderApi implements RenderApi {
     /** The slot being recorded, or -1 before the first frame. Guarded by this: written by the render thread only. */
     private int slot = -1;
 
+    /** The backend's own triangle, written once and bound by every full-screen pass. */
+    @Nullable private VulkanBuffer fullscreenVertices;
+
     VulkanRenderApi(String backendId, VulkanContext context, VulkanPrograms programs, VulkanTextures textures,
                     VulkanRenderTargets targets, int depthFormat) {
         this.backendId = backendId;
@@ -149,6 +153,19 @@ final class VulkanRenderApi implements RenderApi {
     @Override
     public Caps caps() {
         return caps;
+    }
+
+    /**
+     * Releases what this API owns on the device.
+     *
+     * <p>Only the buffer that is the same in every frame: the textures and meshes a mod created are released when
+     * the device goes, which is the same moment the game stops drawing.</p>
+     */
+    public void close() {
+        if (fullscreenVertices != null) {
+            fullscreenVertices.close();
+            fullscreenVertices = null;
+        }
     }
 
     // ---- objects -------------------------------------------------------------------------------------------------
@@ -244,20 +261,7 @@ final class VulkanRenderApi implements RenderApi {
                     + " bytes) is not the program's (" + program.desc.layout().stride() + " bytes): a draw reads the"
                     + " buffer with the program's strides, so the two have to be the same layout");
         }
-        if (apiPass.target != null && call.uniforms() instanceof ApiUniforms bound) {
-            for (Bound binding : bound.bound()) {
-                boolean attachment = apiPass.target.isDepth(binding.texture())
-                        || apiPass.target.colorIndex(binding.texture()) >= 0;
-                if (attachment) {
-                    // A pass cannot read what it is writing: the image would be in two layouts at once, which Vulkan
-                    // answers with a validation error about layouts rather than about this. It is a natural mistake -
-                    // a blur that writes its result back into its own input - and it needs a sentence, not a VUID.
-                    throw new IllegalArgumentException("this pass renders into '" + binding.name() + "' and the draw"
-                            + " samples it: a target cannot be read and written by the same pass, which is what a"
-                            + " ping-pong pair is for - two targets, alternating");
-                }
-            }
-        }
+        checkTargetNotRead(apiPass, call);
         if (mesh.vertexCount == 0) {
             // Nothing has been uploaded yet. Legal and worth no operation: a mesh the mod has built but not filled is
             // an ordinary state on the frame before its first upload lands.
@@ -266,6 +270,28 @@ final class VulkanRenderApi implements RenderApi {
         if (!FrameDraws.record(new FrameDraws.ApiDraw(call, RenderStages.current()))) {
             throw new IllegalStateException("a draw was recorded outside a frame: the backend is not collecting, which"
                     + " means nothing would ever replay it and the draw would vanish without a trace");
+        }
+    }
+
+    /**
+     * Refuses a draw that samples the attachment it is drawing into.
+     *
+     * <p>The image would be in two layouts at once, which Vulkan answers with a validation error about layouts
+     * rather than about this. It is a natural mistake - a blur that writes its result back into its own input - and
+     * it needs a sentence, not a VUID.</p>
+     */
+    private void checkTargetNotRead(ApiPass pass, DrawCall call) {
+        if (pass.target == null || !(call.uniforms() instanceof ApiUniforms bound)) {
+            return;
+        }
+        for (Bound binding : bound.bound()) {
+            boolean attachment = pass.target.isDepth(binding.texture())
+                    || pass.target.colorIndex(binding.texture()) >= 0;
+            if (attachment) {
+                throw new IllegalArgumentException("this pass renders into '" + binding.name() + "' and the draw"
+                        + " samples it: a target cannot be read and written by the same pass, which is what a"
+                        + " ping-pong pair is for - two targets, alternating");
+            }
         }
     }
 
@@ -334,7 +360,27 @@ final class VulkanRenderApi implements RenderApi {
 
     @Override
     public void fullscreenPass(Pass pass, DrawCall call) {
-        throw UnsupportedCapability.notYet(backendId, CapabilityGroup.CORE, "a full-screen pass");
+        if (!(pass instanceof ApiPass apiPass)) {
+            throw new IllegalArgumentException("this pass was not created by this renderer's API: " + pass);
+        }
+        if (!(call.program() instanceof ApiProgram program)) {
+            throw new IllegalArgumentException("this program was not created by this renderer's API: " + call.program());
+        }
+        if (program.desc.topology() != Topology.TRIANGLES) {
+            // The geometry is one triangle. A program that declares a strip or a line list would be handed a
+            // pipeline that draws something the backend never produces, so it is refused by name here rather than
+            // drawn as something else.
+            throw new IllegalArgumentException("a full-screen pass draws one triangle, so the program's topology has"
+                    + " to be TRIANGLES, and this program declares " + program.desc.topology());
+        }
+        // The call's mesh is not read: the geometry is the backend's. The same rule as any other draw - a pass
+        // cannot sample the attachment it is writing.
+        checkTargetNotRead(apiPass, call);
+        if (!FrameDraws.record(new FrameDraws.ApiFullscreen(call, RenderStages.current()))) {
+            throw new IllegalStateException("a full-screen pass was recorded outside a frame: the backend is not"
+                    + " collecting, which means nothing would ever replay it and the pass would vanish without a"
+                    + " trace");
+        }
     }
 
     // ---- not implemented, each refused by the capability it would need -------------------------------------------
@@ -499,44 +545,8 @@ final class VulkanRenderApi implements RenderApi {
     void record(VkCommandBuffer commandBuffer, int slot, DrawCall call, FrameRenderTarget target) {
         ApiProgram program = (ApiProgram) call.program();
         ApiMesh mesh = (ApiMesh) call.mesh();
-        int width = target.width();
-        int height = target.height();
-        // The API's programs carry their own matrix in their own block, so they are in the same case as a recorded
-        // program with its own matrix: into the window the viewport is inverted, into a target it is not.
-        boolean flip = !target.flipsVertically();
         try (MemoryStack stack = MemoryStack.stackPush()) {
-            VkViewport.Buffer viewport = VkViewport.calloc(1, stack);
-            float y = flip ? height : 0.0F;
-            float h = flip ? -height : height;
-            viewport.get(0).x(0.0F).y(y).width(width).height(h).minDepth(0.0F).maxDepth(1.0F);
-            org.lwjgl.vulkan.VK10.vkCmdSetViewport(commandBuffer, 0, viewport);
-
-            VkRect2D.Buffer scissor = VkRect2D.calloc(1, stack);
-            int sx = 0;
-            int sy = 0;
-            int sw = width;
-            int sh = height;
-            if (call.scissor() && call.scissorBox() != null) {
-                Rect box = call.scissorBox();
-                sx = Math.max(0, box.x());
-                // GL counts the scissor's origin from the bottom, Vulkan from the top.
-                sy = Math.max(0, height - box.y() - box.height());
-                sw = Math.min(box.width(), width - sx);
-                sh = Math.min(box.height(), height - sy);
-            }
-            scissor.get(0).offset().x(sx).y(sy);
-            scissor.get(0).extent().width(sw).height(sh);
-            org.lwjgl.vulkan.VK10.vkCmdSetScissor(commandBuffer, 0, scissor);
-
-            program.applyBlock(call.uniforms());
-            VulkanPipeline.PipelineState state = state(mesh.desc().topology(), call.blend(), call.depth(),
-                    call.cull(), target.flipsVertically(), target.colorAttachmentCount());
-            // No push block: this program reads its matrix and its constants from its own uniform block, and a program
-            // that reads the game's matrix instead is refused when it is linked (see ApiProgram.link).
-            ApiUniforms uniforms = call.uniforms() instanceof ApiUniforms api ? api : null;
-            programs.record(commandBuffer, slot, program.gl, state, null, program.block(),
-                    index -> resolveSampler(program, uniforms, index), false, target.colorFormat());
-
+            bindDraw(commandBuffer, slot, call, target, mesh.desc().topology(), stack);
             org.lwjgl.vulkan.VK10.vkCmdBindVertexBuffers(commandBuffer, 0,
                     stack.longs(mesh.vertexHandle()), stack.longs(0L));
             if (mesh.indexCount > 0) {
@@ -547,6 +557,83 @@ final class VulkanRenderApi implements RenderApi {
                 org.lwjgl.vulkan.VK10.vkCmdDraw(commandBuffer, mesh.vertexCount, call.instances(), 0, 0);
             }
         }
+    }
+
+    /**
+     * Records one full-screen pass: the backend's own triangle over the whole target.
+     *
+     * <p>The geometry is three vertices the backend wrote once, so nothing the mod supplied is bound as a vertex
+     * buffer - which is the whole difference between this and an ordinary draw.</p>
+     */
+    void recordFullscreen(VkCommandBuffer commandBuffer, int slot, DrawCall call, FrameRenderTarget target) {
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            bindDraw(commandBuffer, slot, call, target, Topology.TRIANGLES, stack);
+            org.lwjgl.vulkan.VK10.vkCmdBindVertexBuffers(commandBuffer, 0,
+                    stack.longs(fullscreenVertices().handle()), stack.longs(0L));
+            org.lwjgl.vulkan.VK10.vkCmdDraw(commandBuffer, FullscreenTriangle.VERTICES, call.instances(), 0, 0);
+        }
+    }
+
+    /**
+     * The part of a draw that does not depend on where the vertices come from: the viewport, the scissor, the
+     * program's block, the pipeline, and the descriptors.
+     *
+     * <p>Split out because a full-screen pass has the same one and only the geometry differs - and a second copy of
+     * the viewport and the descriptor wiring is a second place for the two to disagree.</p>
+     */
+    private void bindDraw(VkCommandBuffer commandBuffer, int slot, DrawCall call, FrameRenderTarget target,
+                          Topology topology, MemoryStack stack) {
+        ApiProgram program = (ApiProgram) call.program();
+        int width = target.width();
+        int height = target.height();
+        // The API's programs carry their own matrix in their own block, so they are in the same case as a recorded
+        // program with its own matrix: into the window the viewport is inverted, into a target it is not.
+        boolean flip = !target.flipsVertically();
+        VkViewport.Buffer viewport = VkViewport.calloc(1, stack);
+        float y = flip ? height : 0.0F;
+        float h = flip ? -height : height;
+        viewport.get(0).x(0.0F).y(y).width(width).height(h).minDepth(0.0F).maxDepth(1.0F);
+        org.lwjgl.vulkan.VK10.vkCmdSetViewport(commandBuffer, 0, viewport);
+
+        VkRect2D.Buffer scissor = VkRect2D.calloc(1, stack);
+        int sx = 0;
+        int sy = 0;
+        int sw = width;
+        int sh = height;
+        if (call.scissor() && call.scissorBox() != null) {
+            Rect box = call.scissorBox();
+            sx = Math.max(0, box.x());
+            // GL counts the scissor's origin from the bottom, Vulkan from the top.
+            sy = Math.max(0, height - box.y() - box.height());
+            sw = Math.min(box.width(), width - sx);
+            sh = Math.min(box.height(), height - sy);
+        }
+        scissor.get(0).offset().x(sx).y(sy);
+        scissor.get(0).extent().width(sw).height(sh);
+        org.lwjgl.vulkan.VK10.vkCmdSetScissor(commandBuffer, 0, scissor);
+
+        program.applyBlock(call.uniforms());
+        VulkanPipeline.PipelineState state = state(topology, call.blend(), call.depth(), call.cull(),
+                target.flipsVertically(), target.colorAttachmentCount());
+        // No push block: this program reads its matrix and its constants from its own uniform block, and a program
+        // that reads the game's matrix instead is refused when it is linked (see ApiProgram.link).
+        ApiUniforms uniforms = call.uniforms() instanceof ApiUniforms api ? api : null;
+        programs.record(commandBuffer, slot, program.gl, state, null, program.block(),
+                index -> resolveSampler(program, uniforms, index), false, target.colorFormat());
+    }
+
+    /**
+     * The backend's triangle, written once.
+     *
+     * <p>It never changes, so it is never replaced and never retired: the only frame that can be reading it is a
+     * frame already in flight, and a buffer that is never rewritten cannot be the one they are reading.</p>
+     */
+    private VulkanBuffer fullscreenVertices() {
+        if (fullscreenVertices == null) {
+            fullscreenVertices = VulkanBuffer.create(context.device(), context,
+                    FullscreenTriangle.vertices(CANONICAL), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT);
+        }
+        return fullscreenVertices;
     }
 
     /**
@@ -1413,7 +1500,6 @@ final class VulkanRenderApi implements RenderApi {
 
     /** One texture bound to a sampler name. */
     private record Bound(String name, ApiTexture texture, SamplerDesc sampler) {}
-
     /** One staged write: the name, and the values as floats or as one int. */
     private record Write(String name, float[] floats, int[] integers) {
         Write(String name, float[] floats) {

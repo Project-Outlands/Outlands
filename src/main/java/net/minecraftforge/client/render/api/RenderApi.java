@@ -81,10 +81,14 @@ public interface RenderApi {
     void dispatch(Pass pass, Compute compute, DispatchSize groups);
 
     /**
-     * Draws a mesh over the whole of the pass's target, with no vertex buffer of its own.
+     * Draws over the whole of the pass's target, with no vertex buffer of the mod's own.
      *
      * <p>A separate entry point because it is a separate thing: the geometry is three vertices the backend generates,
      * and a mod that had to upload them would be uploading the same triangle in every effect that needs one.</p>
+     *
+     * <p><b>The call's mesh is not read.</b> Its program, uniforms, blend, depth, cull, instance count and scissor
+     * are; the geometry is the backend's, and the program's topology has to be triangles, because a triangle is what
+     * the backend draws.</p>
      */
     void fullscreenPass(Pass pass, DrawCall call);
 }
