@@ -472,7 +472,32 @@
              renderglobal.drawSelectionBox(entityplayer, this.mc.objectMouseOver, 0, partialTicks);
              GlStateManager.enableAlpha();
          }
-@@ -1468,6 +1522,17 @@
+@@ -1440,12 +1494,24 @@
+         if (!this.debugView)
+         {
+             this.enableLightmap();
++            // Particles are their own class of thing (gbuffers_particles), and they are drawn in two calls here:
++            // the lit ones and the rest. Both belong to the stage, and the stage ends before the lightmap is
++            // disabled, because that is not a draw.
++            net.minecraftforge.client.render.stage.RenderStages.enter(
++                    net.minecraftforge.client.render.stage.RenderStages.PARTICLES);
++            try
++            {
+             this.mc.profiler.endStartSection("litParticles");
+             particlemanager.renderLitParticles(entity, partialTicks);
+             RenderHelper.disableStandardItemLighting();
+             this.setupFog(0, partialTicks);
+             this.mc.profiler.endStartSection("particles");
+             particlemanager.renderParticles(entity, partialTicks);
++            }
++            finally
++            {
++                net.minecraftforge.client.render.stage.RenderStages.exit();
++            }
+             this.disableLightmap();
+         }
+ 
+@@ -1468,6 +1534,17 @@
          GlStateManager.shadeModel(7425);
          this.mc.profiler.endStartSection("translucent");
          renderglobal.renderBlockLayer(BlockRenderLayer.TRANSLUCENT, partialTicks, pass, entity);
@@ -490,7 +515,7 @@
          GlStateManager.shadeModel(7424);
          GlStateManager.depthMask(true);
          GlStateManager.enableCull();
-@@ -1480,6 +1545,9 @@
+@@ -1480,6 +1557,9 @@
              this.renderCloudsCheck(renderglobal, partialTicks, pass, d0, d1, d2);
          }
  
@@ -500,7 +525,7 @@
          this.mc.profiler.endStartSection("hand");
  
          if (this.renderHand)
-@@ -1624,6 +1692,17 @@
+@@ -1624,6 +1704,17 @@
  
      protected void renderRainSnow(float partialTicks)
      {
@@ -518,7 +543,7 @@
          float f = this.mc.world.getRainStrength(partialTicks);
  
          if (!(f <= 0.0F))
-@@ -1691,7 +1770,7 @@
+@@ -1691,7 +1782,7 @@
  
                          int i3 = j2;
  
@@ -527,7 +552,7 @@
                          {
                              i3 = l;
                          }
-@@ -1810,6 +1889,12 @@
+@@ -1810,6 +1901,12 @@
              GlStateManager.alphaFunc(516, 0.1F);
              this.disableLightmap();
          }
@@ -540,7 +565,7 @@
      }
  
      public void setupOverlayRendering()
-@@ -1897,29 +1982,16 @@
+@@ -1897,29 +1994,16 @@
              this.fogColorGreen = (float)vec3d3.y;
              this.fogColorBlue = (float)vec3d3.z;
          }
@@ -580,7 +605,7 @@
          }
  
          float f13 = this.fogColor2 + (this.fogColor1 - this.fogColor2) * partialTicks;
-@@ -1978,6 +2050,9 @@
+@@ -1978,6 +2062,9 @@
                  f6 = 1.0F / this.fogColorBlue;
              }
  
@@ -590,7 +615,7 @@
              this.fogColorRed = this.fogColorRed * (1.0F - f15) + this.fogColorRed * f6 * f15;
              this.fogColorGreen = this.fogColorGreen * (1.0F - f15) + this.fogColorGreen * f6 * f15;
              this.fogColorBlue = this.fogColorBlue * (1.0F - f15) + this.fogColorBlue * f6 * f15;
-@@ -1993,6 +2068,13 @@
+@@ -1993,6 +2080,13 @@
              this.fogColorBlue = f7;
          }
  
@@ -604,7 +629,7 @@
          GlStateManager.clearColor(this.fogColorRed, this.fogColorGreen, this.fogColorBlue, 0.0F);
      }
  
-@@ -2003,7 +2085,9 @@
+@@ -2003,7 +2097,9 @@
          GlStateManager.glNormal3f(0.0F, -1.0F, 0.0F);
          GlStateManager.color(1.0F, 1.0F, 1.0F, 1.0F);
          IBlockState iblockstate = ActiveRenderInfo.getBlockStateAtEntityViewpoint(this.mc.world, entity, partialTicks);
@@ -615,7 +640,7 @@
          if (entity instanceof EntityLivingBase && ((EntityLivingBase)entity).isPotionActive(MobEffects.BLINDNESS))
          {
              float f1 = 5.0F;
-@@ -2089,6 +2173,7 @@
+@@ -2089,6 +2185,7 @@
                  GlStateManager.setFogStart(f * 0.05F);
                  GlStateManager.setFogEnd(Math.min(f, 192.0F) * 0.5F);
              }
