@@ -169,16 +169,26 @@ class AttributeStackTest {
         assertThrows(IllegalStateException.class, ShimGl::glPopAttrib);
     }
 
+    /**
+     * A narrow mask restores the groups it names and leaves the rest alone.
+     *
+     * <p>This is GL's rule, and it is the reason the backend keeps the mask: a push that named one group and a pop
+     * that restored everything would undo the caller's blend function and colour along with the line width it meant
+     * to save. Betweenlands pushes {@code GL_VIEWPORT_BIT} around its sky pass for exactly that reason.</p>
+     */
     @Test
-    void aNarrowMaskIsReportedButStillRestores() {
+    void aNarrowMaskRestoresOnlyWhatItNames() {
         FrameState state = state();
         state.lineWidth(1.0F);
+        state.blendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
 
         ShimGl.glPushAttrib(0x4);   // GL_LINE_BIT only
         state.lineWidth(9.0F);
+        state.blendFunc(1, 0);
         ShimGl.glPopAttrib();
 
-        assertEquals(1.0F, state.lineWidth(), "the line width comes back either way");
+        assertEquals(1.0F, state.lineWidth(), "the line width is in the mask, so it comes back");
+        assertEquals(1, state.blendSource(), "the blend function is not in the mask, so the block's value stays");
     }
 
     @Test

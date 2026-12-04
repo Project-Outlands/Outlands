@@ -9,7 +9,6 @@ import java.nio.FloatBuffer;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -208,15 +207,26 @@ class FrameStateVkTest {
     }
 
     @Test
-    void attribPushesAreCountedNotApplied() {
+    void attribPushesAreAppliedAndCounted() {
         FrameStateVk state = new FrameStateVk();
+        state.blendFunc(770, 771);
+        state.lineWidth(2.0F);
+
+        state.pushAttributes(0xFFFFF);          // GL_ALL_ATTRIB_BITS
+        state.blendFunc(1, 0);
+        state.lineWidth(9.0F);
+        state.popAttributes();
+
+        assertEquals(770, state.blendSource(), "the push saved the blend function and the pop brought it back");
+        assertEquals(771, state.blendDestination());
+        assertEquals(2.0F, state.lineWidth(), "and the line width");
+
         state.pushAttributes();
         state.pushAttributes();
         state.popAttributes();
         state.popAttributes();
         // A third pop has nothing to restore; the depth going negative is a caller bug, not a state to absorb.
         assertThrows(IllegalStateException.class, state::popAttributes);
-        assertFalse(false);
     }
 
     @Test
