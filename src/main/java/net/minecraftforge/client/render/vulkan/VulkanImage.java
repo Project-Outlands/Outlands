@@ -748,13 +748,21 @@ final class VulkanImage implements AutoCloseable {
      */
     void copyDepthFrom(VkCommandBuffer commandBuffer, FrameDraws.FramebufferCopy copy, long sourceDepthImage,
                        int sourceWidth, int sourceHeight, long staging) {
-        // The DEPTH aspect alone. The image is a combined format, but a buffer copy addresses one aspect at a time and
-        // the two planes are stored one after the other - naming both and stepping a combined texel size reads the
-        // stencil plane as if it were depth, which is a copy that "works" and produces nothing usable.
+        // The DEPTH aspect alone, for the copies: the image is a combined format, but a buffer copy addresses one
+        // aspect at a time and the two planes are stored one after the other - naming both and stepping a combined
+        // texel size reads the stencil plane as if it were depth, which is a copy that "works" and produces nothing
+        // usable.
         int aspects = org.lwjgl.vulkan.VK10.VK_IMAGE_ASPECT_DEPTH_BIT;
+        // The barriers, on the other hand, have to name every aspect the image has. This device does not enable
+        // separateDepthStencilLayouts, and the rule for that case is explicit: a barrier over a depth/stencil image
+        // must name both aspects, or the transition does not happen - and the validation layer says so, every time
+        // (VUID-VkImageMemoryBarrier2-image-03320). Measured: the depth capture's barriers were DEPTH-only and the
+        // layer reported them twice a capture.
+        int barrierAspects = org.lwjgl.vulkan.VK10.VK_IMAGE_ASPECT_DEPTH_BIT
+                | org.lwjgl.vulkan.VK10.VK_IMAGE_ASPECT_STENCIL_BIT;
         int bytesPerTexel = depthBytesPerTexel();
         try (MemoryStack stack = MemoryStack.stackPush()) {
-            transitionAspect(commandBuffer, stack, sourceDepthImage, aspects,
+            transitionAspect(commandBuffer, stack, sourceDepthImage, barrierAspects,
                     org.lwjgl.vulkan.VK13.VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL,
                     org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
             transition(commandBuffer, stack,
@@ -763,7 +771,7 @@ final class VulkanImage implements AutoCloseable {
                     org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
                     org.lwjgl.vulkan.VK13.VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
                     org.lwjgl.vulkan.VK13.VK_ACCESS_2_SHADER_SAMPLED_READ_BIT,
-                    aspects);
+                    barrierAspects);
 
             // Through a buffer, not with a blit. Blitting a depth format is an *optional* device feature -
             // VK_FORMAT_FEATURE_BLIT_SRC_BIT is routinely absent for depth/stencil - and an unsupported blit is not an
@@ -814,9 +822,9 @@ final class VulkanImage implements AutoCloseable {
                     org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
                     org.lwjgl.vulkan.VK13.VK_PIPELINE_STAGE_2_COPY_BIT,
                     org.lwjgl.vulkan.VK13.VK_ACCESS_2_TRANSFER_WRITE_BIT,
-                    org.lwjgl.vulkan.VK10.VK_IMAGE_ASPECT_DEPTH_BIT);
+                    barrierAspects);
             initialised = true;
-            transitionAspect(commandBuffer, stack, sourceDepthImage, aspects,
+            transitionAspect(commandBuffer, stack, sourceDepthImage, barrierAspects,
                     org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
                     org.lwjgl.vulkan.VK13.VK_IMAGE_LAYOUT_ATTACHMENT_OPTIMAL);
         }
