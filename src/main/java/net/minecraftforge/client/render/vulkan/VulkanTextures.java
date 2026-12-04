@@ -100,6 +100,16 @@ final class VulkanTextures implements AutoCloseable {
     /** Staging buffers for uploads recorded in this frame, per slot, freed after that frame's fence. */
     private final List<VulkanBuffer>[] pendingStaging;
     /**
+     * The buffers the framebuffer copies record into, per slot.
+     *
+     * <p><b>A pool of their own.</b> A copy's buffer is the destination of a device-side copy, so it needs
+     * {@code TRANSFER_DST}, which the upload staging does not have - and a copy every frame with a fresh buffer is a
+     * leak: the frame's buffers go back to a pool, and a pool nothing takes from only grows. Measured: a depth capture
+     * every ten frames left 284 MB of staging in 371 buffers, and the machine ran out of memory.</p>
+     */
+    private final List<VulkanBuffer>[] pendingTransfers;
+    private final List<VulkanBuffer> transferPool = new ArrayList<>();
+    /**
      * Read-backs recorded in this frame, per slot: the caller's buffer and the staging buffer its pixels land in.
      *
      * <p>Kept apart from {@code pendingStaging} because those buffers go back to a pool the moment the fence signals,
@@ -214,9 +224,11 @@ final class VulkanTextures implements AutoCloseable {
         this.srgbTextures = srgbRenderTarget;
         this.depthFormat = depthFormat;
         this.pendingStaging = new List[VulkanSwapchain.FRAMES_IN_FLIGHT];
+        this.pendingTransfers = new List[VulkanSwapchain.FRAMES_IN_FLIGHT];
         this.pendingReads = new List[VulkanSwapchain.FRAMES_IN_FLIGHT];
         for (int slot = 0; slot < this.pendingStaging.length; slot++) {
             this.pendingStaging[slot] = new ArrayList<>();
+            this.pendingTransfers[slot] = new ArrayList<>();
             this.pendingReads[slot] = new ArrayList<>();
         }
 
@@ -457,6 +469,17 @@ final class VulkanTextures implements AutoCloseable {
                 bytes += buffer.size();
             }
         }
+        // The copies' buffers are counted too: they are the ones that grew, and a report that left them out would
+        // have said "284 MB in 371 buffers" without saying which buffers those were.
+        for (VulkanBuffer buffer : transferPool) {
+            bytes += buffer.size();
+        }
+        for (List<VulkanBuffer> pending : pendingTransfers) {
+            count += pending.size();
+            for (VulkanBuffer buffer : pending) {
+                bytes += buffer.size();
+            }
+        }
         return (bytes >> 20) + " MB staging in " + count + " buffers";
     }
 
@@ -468,6 +491,21 @@ final class VulkanTextures implements AutoCloseable {
             }
         }
         return VulkanBuffer.createStaging(context.device(), context, byteSize);
+    }
+
+    /**
+     * A buffer a framebuffer copy can write into: host-visible, and the GPU's copy destination.
+     *
+     * <p>Taken from the pool when one is big enough, so a copy every frame reuses the buffer the last one freed.</p>
+     */
+    private VulkanBuffer acquireTransfer(int byteSize) {
+        for (int i = 0; i < transferPool.size(); i++) {
+            VulkanBuffer candidate = transferPool.get(i);
+            if (candidate.size() >= byteSize) {
+                return transferPool.remove(i);
+            }
+        }
+        return VulkanBuffer.createTransfer(context.device(), context, byteSize);
     }
 
     /**
@@ -558,6 +596,10 @@ final class VulkanTextures implements AutoCloseable {
         snapshotTarget[slot] = 0;
         stagingPool.addAll(pendingStaging[slot]);
         pendingStaging[slot].clear();
+        // The copies' buffers go back to their own pool, which the next copy takes from: a pool nothing takes from
+        // is a leak, and this one grew by a frame's worth of bytes every time a capture ran.
+        transferPool.addAll(pendingTransfers[slot]);
+        pendingTransfers[slot].clear();
     }
 
     /**
@@ -765,9 +807,8 @@ final class VulkanTextures implements AutoCloseable {
                                 + " run");
                 return;
             }
-            VulkanBuffer depthStaging = VulkanBuffer.createTransfer(context.device(), context,
-                    copy.width() * copy.height() * 4);
-            pendingStaging[slot].add(depthStaging);
+            VulkanBuffer depthStaging = acquireTransfer(copy.width() * copy.height() * 4);
+            pendingTransfers[slot].add(depthStaging);
             entry.image().copyDepthFrom(commandBuffer, copy, sourceDepth, target.width(), target.height(),
                     depthStaging.handle());
             return;
@@ -780,12 +821,12 @@ final class VulkanTextures implements AutoCloseable {
             return;
         }
         int copyBytes = copy.width() * copy.height() * 4;
-        VulkanBuffer staging = VulkanBuffer.createTransfer(context.device(), context, copyBytes);
+        VulkanBuffer staging = acquireTransfer(copyBytes);
         // Same rule as a texture upload: the copy is recorded, so the bytes are still being read when the frame
         // finishes. Held per slot and released with the rest of that slot's transfers. Keeping it in a single field
         // instead meant releasing the current slot freed the buffer another slot was still reading, which is exactly
         // what the validation layers reported as destroying a buffer in use.
-        pendingStaging[slot].add(staging);
+        pendingTransfers[slot].add(staging);
         entry.image().copyFromFramebuffer(commandBuffer, copy, target, staging.handle());
     }
 
