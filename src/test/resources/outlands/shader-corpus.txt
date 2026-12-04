@@ -1,0 +1,1438 @@
+# The outlands shader corpus.
+#
+# Every shader the pack's mods ship, with what compiling it does: "ok", or the reason it does
+# not. The test that reads this file is ShaderCorpusTest; the tool that writes it is
+# ShaderCorpusTool, through the Gradle task "shaderCorpus".
+#
+# Rebuild it with:
+#   ./gradlew :outlands:shaderCorpus -PshaderCorpusJars=<the instance's mods directory>
+
+--- entry
+name: Thaumcraft-1.12.2-6.1.BETA26.jar!assets/minecraft/shaders/program/bloom2.fsh
+stage: fragment
+result: ok
+--- source
+#version 120
+
+uniform sampler2D DiffuseSampler;
+varying vec2 texCoord;
+
+
+//width of steps (higher numbers make quality worse)
+const float blurWidth=0.002;
+
+//number of steps (higher numbers cause more lag)
+const float blurSteps=0.1;
+
+//bloom brightness
+const float amount=5.0;
+
+void main() {
+    vec4 color=texture2D(DiffuseSampler, texCoord);
+    float brightness=(color.r+color.g+color.b)/3.0;
+
+    vec4 sum = vec4(0);
+    float i;
+    const float foo = 10.0/(   ((blurSteps*2.0)+1.0)*4  );
+
+    for (i = -blurSteps; i < blurSteps; i++){
+        sum += texture2D(DiffuseSampler, texCoord + vec2(i, i)*blurWidth*0.7);
+        sum += texture2D(DiffuseSampler, texCoord + vec2(i, -i)*blurWidth*0.7);
+        sum += texture2D(DiffuseSampler, texCoord + vec2(0.0,i)*blurWidth);
+        sum += texture2D(DiffuseSampler, texCoord + vec2(i,0.0)*blurWidth);
+    }
+
+
+    sum*=foo;
+    vec4 modifier = sum*sum*(0.015-(brightness*0.01));
+    vec4 outputColor = modifier*amount + color;
+    
+    gl_FragColor = outputColor*0.9;
+}
+--- end of entry
+
+--- entry
+name: Thaumcraft-1.12.2-6.1.BETA26.jar!assets/minecraft/shaders/program/bloomcolor.fsh
+stage: fragment
+result: ok
+--- source
+#version 120
+
+uniform sampler2D DiffuseSampler;
+uniform vec2 OutSize;
+varying vec2 texCoord;
+
+vec4 RGBtoHSL( vec4 col )
+{
+        float red   = col.r;
+        float green = col.g;
+        float blue  = col.b;
+        float minc  = min(min( col.r, col.g),col.b) ;
+        float maxc  = max(max( col.r, col.g),col.b);
+        float delta = maxc - minc;
+        float lum = (minc + maxc) * 0.5;
+        float sat = 0.0;
+        float hue = 0.0;
+        if (lum > 0.0 && lum < 1.0) {
+                float mul = (lum < 0.5)  ?  (lum)  :  (1.0-lum);
+                sat = delta / (mul * 2.0);
+        }
+        vec3 masks = vec3(
+                (maxc == red   && maxc != green) ? 1.0 : 0.0,
+                (maxc == green && maxc != blue)  ? 1.0 : 0.0,
+                (maxc == blue  && maxc != red)   ? 1.0 : 0.0
+        );
+        vec3 adds = vec3(
+                          ((green - blue ) / delta),
+                2.0 + ((blue  - red  ) / delta),
+                4.0 + ((red   - green) / delta)
+        );
+        float deltaGtz = (delta > 0.0) ? 1.0 : 0.0;
+        hue += dot( adds, masks );
+        hue *= deltaGtz;
+        hue /= 6.0;
+        if (hue < 0.0)
+                hue += 1.0;
+        return vec4( hue, sat, lum, col.a );
+}
+
+vec4 HSLtoRGB( vec4 col )
+{
+    const float onethird = 1.0 / 3.0;
+    const float twothird = 2.0 / 3.0;
+    const float rcpsixth = 6.0;
+
+    float hue = col.x;
+    float sat = col.y;
+    float lum = col.z;
+
+    vec3 xt = vec3(
+        rcpsixth * (hue - twothird),
+        0.0,
+        rcpsixth * (1.0 - hue)
+    );
+
+    if (hue < twothird) {
+        xt.r = 0.0;
+        xt.g = rcpsixth * (twothird - hue);
+        xt.b = rcpsixth * (hue      - onethird);
+    } 
+
+    if (hue < onethird) {
+        xt.r = rcpsixth * (onethird - hue);
+        xt.g = rcpsixth * hue;
+        xt.b = 0.0;
+    }
+
+    xt = min( xt, 1.0 );
+
+    float sat2   =  2.0 * sat;
+    float satinv =  1.0 - sat;
+    float luminv =  1.0 - lum;
+    float lum2m1 = (2.0 * lum) - 1.0;
+    vec3  ct     = (sat2 * xt) + satinv;
+
+    vec3 rgb;
+    if (lum >= 0.5)
+         rgb = (luminv * ct) + lum2m1;
+    else rgb =  lum    * ct;
+
+    return vec4( rgb, col.a );
+}
+
+
+//samples color from 81 places on the screen and averages them
+vec4 averageColor=(
+    texture2D(DiffuseSampler, vec2(0.1,0.1))+
+    texture2D(DiffuseSampler, vec2(0.1,0.2))+
+    texture2D(DiffuseSampler, vec2(0.1,0.3))+
+    texture2D(DiffuseSampler, vec2(0.1,0.4))+
+    texture2D(DiffuseSampler, vec2(0.1,0.5))+
+    texture2D(DiffuseSampler, vec2(0.1,0.6))+
+    texture2D(DiffuseSampler, vec2(0.1,0.7))+
+    texture2D(DiffuseSampler, vec2(0.1,0.8))+
+    texture2D(DiffuseSampler, vec2(0.1,0.9))+
+
+    texture2D(DiffuseSampler, vec2(0.2,0.1))+
+    texture2D(DiffuseSampler, vec2(0.2,0.2))+
+    texture2D(DiffuseSampler, vec2(0.2,0.3))+
+    texture2D(DiffuseSampler, vec2(0.2,0.4))+
+    texture2D(DiffuseSampler, vec2(0.2,0.5))+
+    texture2D(DiffuseSampler, vec2(0.2,0.6))+
+    texture2D(DiffuseSampler, vec2(0.2,0.7))+
+    texture2D(DiffuseSampler, vec2(0.2,0.8))+
+    texture2D(DiffuseSampler, vec2(0.2,0.9))+
+
+    texture2D(DiffuseSampler, vec2(0.3,0.1))+
+    texture2D(DiffuseSampler, vec2(0.3,0.2))+
+    texture2D(DiffuseSampler, vec2(0.3,0.3))+
+    texture2D(DiffuseSampler, vec2(0.3,0.4))+
+    texture2D(DiffuseSampler, vec2(0.3,0.5))+
+    texture2D(DiffuseSampler, vec2(0.3,0.6))+
+    texture2D(DiffuseSampler, vec2(0.3,0.7))+
+    texture2D(DiffuseSampler, vec2(0.3,0.8))+
+    texture2D(DiffuseSampler, vec2(0.3,0.9))+
+
+    texture2D(DiffuseSampler, vec2(0.4,0.1))+
+    texture2D(DiffuseSampler, vec2(0.4,0.2))+
+    texture2D(DiffuseSampler, vec2(0.4,0.3))+
+    texture2D(DiffuseSampler, vec2(0.4,0.4))+
+    texture2D(DiffuseSampler, vec2(0.4,0.5))+
+    texture2D(DiffuseSampler, vec2(0.4,0.6))+
+    texture2D(DiffuseSampler, vec2(0.4,0.7))+
+    texture2D(DiffuseSampler, vec2(0.4,0.8))+
+    texture2D(DiffuseSampler, vec2(0.4,0.9))+
+
+    texture2D(DiffuseSampler, vec2(0.5,0.1))+
+    texture2D(DiffuseSampler, vec2(0.5,0.2))+
+    texture2D(DiffuseSampler, vec2(0.5,0.3))+
+    texture2D(DiffuseSampler, vec2(0.5,0.4))+
+    texture2D(DiffuseSampler, vec2(0.5,0.5))+
+    texture2D(DiffuseSampler, vec2(0.5,0.6))+
+    texture2D(DiffuseSampler, vec2(0.5,0.7))+
+    texture2D(DiffuseSampler, vec2(0.5,0.8))+
+    texture2D(DiffuseSampler, vec2(0.5,0.9))+
+
+    texture2D(DiffuseSampler, vec2(0.6,0.1))+
+    texture2D(DiffuseSampler, vec2(0.6,0.2))+
+    texture2D(DiffuseSampler, vec2(0.6,0.3))+
+    texture2D(DiffuseSampler, vec2(0.6,0.4))+
+    texture2D(DiffuseSampler, vec2(0.6,0.5))+
+    texture2D(DiffuseSampler, vec2(0.6,0.6))+
+    texture2D(DiffuseSampler, vec2(0.6,0.7))+
+    texture2D(DiffuseSampler, vec2(0.6,0.8))+
+    texture2D(DiffuseSampler, vec2(0.6,0.9))+
+
+    texture2D(DiffuseSampler, vec2(0.7,0.1))+
+    texture2D(DiffuseSampler, vec2(0.7,0.2))+
+    texture2D(DiffuseSampler, vec2(0.7,0.3))+
+    texture2D(DiffuseSampler, vec2(0.7,0.4))+
+    texture2D(DiffuseSampler, vec2(0.7,0.5))+
+    texture2D(DiffuseSampler, vec2(0.7,0.6))+
+    texture2D(DiffuseSampler, vec2(0.7,0.7))+
+    texture2D(DiffuseSampler, vec2(0.7,0.8))+
+    texture2D(DiffuseSampler, vec2(0.7,0.9))+
+
+    texture2D(DiffuseSampler, vec2(0.8,0.1))+
+    texture2D(DiffuseSampler, vec2(0.8,0.2))+
+    texture2D(DiffuseSampler, vec2(0.8,0.3))+
+    texture2D(DiffuseSampler, vec2(0.8,0.4))+
+    texture2D(DiffuseSampler, vec2(0.8,0.5))+
+    texture2D(DiffuseSampler, vec2(0.8,0.6))+
+    texture2D(DiffuseSampler, vec2(0.8,0.7))+
+    texture2D(DiffuseSampler, vec2(0.8,0.8))+
+    texture2D(DiffuseSampler, vec2(0.8,0.9))+
+
+    texture2D(DiffuseSampler, vec2(0.9,0.1))+
+    texture2D(DiffuseSampler, vec2(0.9,0.2))+
+    texture2D(DiffuseSampler, vec2(0.9,0.3))+
+    texture2D(DiffuseSampler, vec2(0.9,0.4))+
+    texture2D(DiffuseSampler, vec2(0.9,0.5))+
+    texture2D(DiffuseSampler, vec2(0.9,0.6))+
+    texture2D(DiffuseSampler, vec2(0.9,0.7))+
+    texture2D(DiffuseSampler, vec2(0.9,0.8))+
+    texture2D(DiffuseSampler, vec2(0.9,0.9))
+)/81.0;
+
+
+void main() {
+    vec4 inputColor = texture2D(DiffuseSampler, texCoord);
+    vec4 inputHSL = RGBtoHSL(inputColor);
+    
+    //desaturate dark things
+    float brightness = min(0.2,inputHSL.b)*5.0;
+    vec4 finalHSL = inputHSL*vec4(1.0,0.5+(brightness*0.5),1.0,1.0);
+    vec4 satAjustedColor=HSLtoRGB(finalHSL);
+    
+    //HDR
+    float averageBrightness=RGBtoHSL(averageColor).b;
+    //vec4 averagedColor=satAjustedColor*max((1.0-averageBrightness)*1.5,0.8);
+    vec4 averagedColor=satAjustedColor*min(max(0.3/averageBrightness,0.7),4.0);
+
+    //Ajust for stronger or subtler HDR
+    gl_FragColor = (averagedColor*0.4+satAjustedColor*0.6);
+
+    
+}
+--- end of entry
+
+--- entry
+name: Thaumcraft-1.12.2-6.1.BETA26.jar!assets/minecraft/shaders/program/bloomvertexbase.vsh
+stage: vertex
+result: ok
+--- source
+#version 120
+
+attribute vec4 Position;
+
+uniform mat4 ProjMat;
+uniform vec2 OutSize;
+
+varying vec2 texCoord;
+
+void main(){
+    vec4 outPos = ProjMat * vec4(Position.xy, 0.0, 1.0);
+    gl_Position = vec4(outPos.xy, 0.2, 1.0);
+
+    texCoord = Position.xy / OutSize;
+    texCoord.y = 1.0 - texCoord.y;
+}
+--- end of entry
+
+--- entry
+name: Thaumcraft-1.12.2-6.1.BETA26.jar!assets/minecraft/shaders/program/color_convolve2.fsh
+stage: fragment
+result: ok
+--- source
+#version 120
+
+uniform sampler2D DiffuseSampler;
+
+varying vec2 texCoord;
+varying vec2 oneTexel;
+
+uniform vec2 InSize;
+
+uniform vec3 Gray = vec3(0.3, 0.59, 0.11);
+uniform vec3 RedMatrix   = vec3(1.0, 0.0, 0.0);
+uniform vec3 GreenMatrix = vec3(0.0, 1.0, 0.0);
+uniform vec3 BlueMatrix  = vec3(0.0, 0.0, 1.0);
+uniform vec3 Offset = vec3(0.0, 0.0, 0.0);
+uniform vec3 ColorScale = vec3(1.0, 1.0, 1.0);
+uniform float Saturation = 1.8;
+
+void main() {
+    vec4 InTexel = texture2D(DiffuseSampler, texCoord);
+    
+    // Color Matrix
+    float RedValue = dot(InTexel.rgb, RedMatrix);
+    float GreenValue = dot(InTexel.rgb, GreenMatrix);
+    float BlueValue = dot(InTexel.rgb, BlueMatrix);
+    vec3 OutColor = vec3(RedValue, GreenValue, BlueValue);
+    
+    // Offset & Scale
+    OutColor = (OutColor * ColorScale) + Offset;
+    
+    // Saturation
+    float Luma = dot(OutColor, Gray);
+    vec3 Chroma = OutColor - Luma;
+    OutColor = (Chroma * Saturation) + Luma;
+    
+    gl_FragColor = vec4(OutColor, InTexel.a);
+}
+--- end of entry
+
+--- entry
+name: TheBetweenlands-3.9.6-universal.jar!assets/thebetweenlands/shaders/postprocessing/dither/dither.fsh
+stage: fragment
+result: ok
+--- source
+#version 120
+
+uniform sampler2D s_diffuse;
+uniform sampler2D s_bayerMatrix;
+
+
+void main(){
+	gl_FragColor = texture2D(s_diffuse, gl_TexCoord[0].st);
+	gl_FragColor += vec4(1, 0, 0, 1) * vec4(texture2D(s_bayerMatrix, gl_TexCoord[0].st / 8.0).r / 32.0 - (1.0 / 128.0));
+}
+--- end of entry
+
+--- entry
+name: TheBetweenlands-3.9.6-universal.jar!assets/thebetweenlands/shaders/postprocessing/dither/dither.vsh
+stage: vertex
+result: ok
+--- source
+#version 120
+
+void main() {
+	gl_TexCoord[0] = gl_MultiTexCoord0;
+	gl_Position = gl_ModelViewProjectionMatrix * gl_Vertex;
+}
+--- end of entry
+
+--- entry
+name: TheBetweenlands-3.9.6-universal.jar!assets/thebetweenlands/shaders/postprocessing/gauss/gauss.vsh
+stage: vertex
+result: ok
+--- source
+#version 120
+
+void main() {
+	gl_TexCoord[0] = gl_MultiTexCoord0;
+	gl_Position = gl_ModelViewProjectionMatrix * gl_Vertex;
+}
+--- end of entry
+
+--- entry
+name: TheBetweenlands-3.9.6-universal.jar!assets/thebetweenlands/shaders/postprocessing/gauss/gaussh.fsh
+stage: fragment
+result: ok
+--- source
+#version 120
+
+uniform sampler2D s_diffuse;
+uniform vec2 u_oneTexel;
+
+uniform float offset[5] = float[](0.0, 1.0, 2.0, 3.0, 4.0);
+uniform float weight[5] = float[](0.2270270270, 0.1945945946, 0.1216216216, 0.0540540541, 0.0162162162);
+
+void main(){
+	gl_FragColor = texture2D(s_diffuse, gl_TexCoord[0].st) * weight[0];
+	for (int i=1; i<5; i++) {
+		gl_FragColor += texture2D(s_diffuse, (gl_TexCoord[0].st + vec2(offset[i] * u_oneTexel.x, 0.0))) * weight[i];
+		gl_FragColor += texture2D(s_diffuse, (gl_TexCoord[0].st - vec2(offset[i] * u_oneTexel.x, 0.0))) * weight[i];
+	}
+}
+--- end of entry
+
+--- entry
+name: TheBetweenlands-3.9.6-universal.jar!assets/thebetweenlands/shaders/postprocessing/gauss/gaussv.fsh
+stage: fragment
+result: ok
+--- source
+#version 120
+
+uniform sampler2D s_diffuse;
+uniform vec2 u_oneTexel;
+
+uniform float offset[5] = float[](0.0, 1.0, 2.0, 3.0, 4.0);
+uniform float weight[5] = float[](0.2270270270, 0.1945945946, 0.1216216216, 0.0540540541, 0.0162162162);
+
+void main(){
+	gl_FragColor = texture2D(s_diffuse, gl_TexCoord[0].st) * weight[0];
+	for (int i=1; i<5; i++) {
+		gl_FragColor += texture2D(s_diffuse, (gl_TexCoord[0].st + vec2(0.0, offset[i] * u_oneTexel.y))) * weight[i];
+		gl_FragColor += texture2D(s_diffuse, (gl_TexCoord[0].st - vec2(0.0, offset[i] * u_oneTexel.y))) * weight[i];
+	}
+}
+--- end of entry
+
+--- entry
+name: TheBetweenlands-3.9.6-universal.jar!assets/thebetweenlands/shaders/postprocessing/godray/godray.fsh
+stage: fragment
+result: ok
+--- source
+#version 120
+
+const int NUM_SAMPLES = 60;
+
+uniform sampler2D s_occlusion;
+uniform float u_godRayX;
+uniform float u_godRayY;
+
+uniform float u_exposure;
+uniform float u_decay;
+uniform float u_density;
+uniform float u_weight;
+uniform float u_illuminationDecay;
+
+void main() {
+	vec2 rayPos = vec2(u_godRayX, u_godRayY);
+	vec2 deltaTextCoord = vec2( gl_TexCoord[0].st - rayPos.xy );
+	vec2 textCoo = gl_TexCoord[0].st;
+	deltaTextCoord *= 1.0 /  float(NUM_SAMPLES) * u_density;
+	float illuminationDecay = u_illuminationDecay;
+	
+	gl_FragColor = texture2D(s_occlusion, gl_TexCoord[0].st);
+
+	/*if(gl_FragColor.r == 1.0F) {
+		gl_FragColor = vec4(0, 0, 0, 0);
+		return;
+	}*/
+	
+	for(int i=0; i < NUM_SAMPLES ; i++) {
+			 textCoo -= deltaTextCoord;
+			 vec4 sample = texture2D(s_occlusion, textCoo );
+		
+			 sample *= illuminationDecay * u_weight;
+
+			 gl_FragColor += sample;
+
+			 illuminationDecay *= u_decay;
+	 }
+	 
+	 gl_FragColor *= u_exposure;
+}
+--- end of entry
+
+--- entry
+name: TheBetweenlands-3.9.6-universal.jar!assets/thebetweenlands/shaders/postprocessing/godray/godray.vsh
+stage: vertex
+result: ok
+--- source
+#version 120
+
+void main() {
+	gl_TexCoord[0] = gl_MultiTexCoord0;
+	gl_Position = gl_ModelViewProjectionMatrix * gl_Vertex;
+}
+--- end of entry
+
+--- entry
+name: TheBetweenlands-3.9.6-universal.jar!assets/thebetweenlands/shaders/postprocessing/ground_fog/ground_fog.fsh
+stage: fragment
+result: fail
+reason: the uniform 'u_fogVolumes[16]' has the type 'FogVolume', which is not a type this renderer's uniform block can hold: the block is emitted before the shader's own declarations, so a member of a type the shader declares itself would name a type that does not exist yet
+--- source
+#version 120
+
+//Definitions
+#define CONST_EXP 2048
+#define CONST_EXP2 2049
+#define CONST_LINEAR 9729
+
+//Sampler that holds the rendered world
+uniform sampler2D s_diffuse;
+
+//Sampler that holds the depth map
+uniform sampler2D s_diffuse_depth;
+
+//Sampler that holds the height map
+uniform sampler2D s_height_map;
+
+//Matrix to transform screen space coordinates to world space coordinates
+uniform mat4 u_INVMVP;
+
+struct FogVolume {
+    vec3 position;
+    vec3 color;
+    vec3 size;
+    float extinction;
+    float inScattering;
+};
+uniform FogVolume u_fogVolumes[16];
+uniform int u_fogVolumesAmount;
+
+//Fog mode
+uniform int u_fogMode;
+
+//View pos (i.e. the "eye"), relative to the render position
+uniform vec3 u_viewPos;
+
+//Render pos (i.e. the coordinate of the player)
+//Everything is rendered relative to this position
+uniform vec3 u_renderPos;
+
+//World time in ticks
+uniform float u_worldTime;
+
+//Fragment position [0.0, 1.0][0.0, 1.0]
+varying vec2 v_texCoord;
+
+//Calculates the fragment world position (relative to camera)
+vec3 getFragPos(sampler2D depthMap) {
+    //Using the texture coordinate and the depth, the original vertex in world space coordinates can be calculated
+    //The depth value from the depth buffer is not linear
+    float zBuffer = texture2D(depthMap, v_texCoord).x;
+    //float fragDepth = pow(zBuffer, 2);
+	float fragDepth = zBuffer * 2.0F - 1.0F;
+    
+    //Calculate fragment world position relative to the camera position
+    vec4 fragRelPos = vec4(v_texCoord.xy * 2.0F - 1.0F, fragDepth, 1.0F) * u_INVMVP;
+    fragRelPos.xyz /= fragRelPos.w;
+    
+    return fragRelPos.xyz;
+}
+
+//Returns the fog color multiplier for a fragment
+float getFogMultiplier(vec3 fragPos) {
+    if(u_fogMode == CONST_LINEAR) {
+        //Calculate linear fog
+        return clamp((length(fragPos) - gl_Fog.start) * gl_Fog.scale, 0.0F, 1.0F);
+    } else if(u_fogMode == CONST_EXP) {
+        //Calculate exponential fog
+        return 1.0F - clamp(exp(-gl_Fog.density * length(fragPos)), 0.0F, 1.0F);
+    } else if(u_fogMode == CONST_EXP2) {
+        //Calculate exponential^2 fog
+        return 1.0F - clamp(exp(-pow(gl_Fog.density * length(fragPos), 2.0F)), 0.0F, 1.0F);
+    }
+    return 0.0F;
+}
+
+//Applies fog to the color of a fragment
+vec4 applyFog(vec3 fragPos, vec4 color) {
+    return mix(color, vec4(0.0F, 0.0F, 0.0F, 0.0F), getFogMultiplier(fragPos));
+}
+
+//http://iquilezles.org/www/articles/spheredensity/spheredensity.htm
+/*float computeFog(vec3  ro, vec3  rd,   // ray origin, ray direction
+                 vec3  sc, float sr,   // sphere center, sphere radius
+                 float dbuffer) {
+    // normalize the problem to the canonical sphere
+    float ndbuffer = dbuffer / sr;
+    vec3  rc = (ro - sc) / sr;
+	
+    // find intersection with sphere
+    float b = dot(rd, rc);
+    float c = dot(rc, rc) - 1.0f;
+    float h = b*b - c;
+
+    // not intersecting
+    if(h<0.0f) {
+    	return 0.0f;
+	}
+	
+    h = sqrt( h );
+    float t1 = -b - h;
+    float t2 = -b + h;
+
+    // not visible (behind camera or behind ndbuffer)
+    if(t2<0.0f || t1>ndbuffer) {
+    	return 0.0f;
+	}
+
+    // clip integration segment from camera to ndbuffer
+    t1 = max(t1, 0.0f);
+    t2 = min(t2, ndbuffer);
+
+    // analytical integration of an inverse squared density
+    float i1 = -(c*t1 + b*t1*t1 + t1*t1*t1/3.0f);
+    float i2 = -(c*t2 + b*t2*t2 + t2*t2*t2/3.0f);
+    
+    return (i2 - i1) * (3.0f / 4.0f);
+}*/
+
+float volFog(float a, float b, float h, float h0, float alpha, float l) {
+	float sina = -sin(alpha);
+	float dh = h - h0;
+	float f1n = a * exp(b * (sina * l - h0)) * (b * (dh + sina * l) - 1);
+	float f2n = a * exp(b * (-h0)) * (b * dh - 1);
+	float fd = b * b * sina;
+	return (f1n - f2n) / fd;
+}
+
+void intersect(FogVolume volume, vec3 origin, vec3 invRayDir, out float entry, out float exit) {
+    vec3 vMin = volume.position;
+    vec3 vMax = vMin + volume.size;
+    vec3 v1 = (vMin - origin) * invRayDir;
+    vec3 v2 = (vMax - origin) * invRayDir;
+    vec3 n = min(v1, v2);
+    vec3 f = max(v1, v2);
+    entry = max(n.x, max(n.y, n.z));
+    exit = min(f.x, min(f.y, f.z));
+}
+
+float mod_float(float x, float y) {
+    return x - y * floor(x / y);
+}
+
+void main() {
+    vec3 fragPos = getFragPos(s_diffuse_depth);
+    
+    vec4 color = vec4(texture2D(s_diffuse, v_texCoord));
+    
+    vec3 rayDir = normalize(fragPos - u_viewPos);
+    vec3 invRayDir = vec3(1.0F / rayDir.x, 1.0F / rayDir.y, 1.0F / rayDir.z);
+    float dst = length(fragPos - u_viewPos);
+    
+    vec2 heightMapUv = vec2(mod_float((fragPos.x + u_renderPos.x + u_worldTime * 0.03F), 100.0F) / 25.0F, mod_float((fragPos.z + u_renderPos.z + u_worldTime * 0.05F), 100.0F) / 25.0F);
+    float yo = (texture2D(s_height_map, heightMapUv).r - 0.5F) * 1.5F;
+    vec3 f = vec3(fragPos.x, fragPos.y + yo, fragPos.z);
+    vec3 ray = f - u_viewPos;
+    float alpha = atan(ray.y / sqrt(ray.x*ray.x + ray.z*ray.z));  
+    
+    //TODO Get rid of for loop; render fog volumes to a texture with its ID in the red component,
+    //then read from that texture and look up the fog volumes by its ID in the red component.
+    for(int i = 0; i < u_fogVolumesAmount; i++) {
+        FogVolume volume = u_fogVolumes[i];
+        
+        float entry;
+        float exit;
+        
+        intersect(volume, u_viewPos, invRayDir, entry, exit);
+
+        //TODO Get rid of branching
+        if(exit > 0.0F && entry < exit) {
+            entry = max(0, entry);
+        
+            float interaction = min(dst, exit) - entry;
+        
+            vec3 entryPoint = u_viewPos + rayDir * entry;
+            
+            float h0 = entryPoint.y - volume.position.y;
+            
+    	    float volFog = clamp(volFog(volume.inScattering, volume.extinction, volume.size.y, h0, alpha, interaction), 0, 1);
+    	    
+    	    color = mix(color, vec4(volume.color, 0), volFog * (1 - getFogMultiplier(fragPos)));
+        }
+    }
+    
+    gl_FragColor = color;
+}
+
+
+--- end of entry
+
+--- entry
+name: TheBetweenlands-3.9.6-universal.jar!assets/thebetweenlands/shaders/postprocessing/ground_fog/ground_fog.vsh
+stage: vertex
+result: ok
+--- source
+#version 120
+
+varying vec2 v_texCoord;
+
+void main() {
+	gl_TexCoord[0] = gl_MultiTexCoord0;
+	v_texCoord = gl_MultiTexCoord0.st * vec2(1, -1) + vec2(0, 1);
+	gl_Position = gl_ModelViewProjectionMatrix * gl_Vertex;
+}
+--- end of entry
+
+--- entry
+name: TheBetweenlands-3.9.6-universal.jar!assets/thebetweenlands/shaders/postprocessing/occlusionextractor/occlusionextractor.fsh
+stage: fragment
+result: ok
+--- source
+#version 120
+
+uniform sampler2D s_world_depth;
+uniform sampler2D s_clipPlane_depth;
+
+void main(){
+	vec2 texCoord = gl_TexCoord[0].st;
+	float worldDepth = texture2D(s_world_depth, texCoord).x;
+	float clipPlaneDepth = texture2D(s_clipPlane_depth, texCoord).x;
+	if(clipPlaneDepth > worldDepth) {
+		gl_FragColor = vec4(0, 0, 0, 1);
+	} else if(clipPlaneDepth <= worldDepth) {
+		gl_FragColor = vec4(1, 1, 1, 1);
+	}
+}
+--- end of entry
+
+--- entry
+name: TheBetweenlands-3.9.6-universal.jar!assets/thebetweenlands/shaders/postprocessing/occlusionextractor/occlusionextractor.vsh
+stage: vertex
+result: ok
+--- source
+#version 120
+
+void main() {
+	gl_TexCoord[0] = gl_MultiTexCoord0;
+	gl_Position = gl_ModelViewProjectionMatrix * gl_Vertex;
+}
+--- end of entry
+
+--- entry
+name: TheBetweenlands-3.9.6-universal.jar!assets/thebetweenlands/shaders/postprocessing/starfield/starfield.fsh
+stage: fragment
+result: ok
+--- source
+#version 120
+
+// Star Nest by Pablo Román Andrioli
+// This content is under the MIT License.
+
+//#define iterations 17
+#define iterations 13
+#define formuparam 0.51
+
+//#define volsteps 20
+#define volsteps 5
+#define stepsize 0.25
+
+#define tile   0.850
+
+#define brightness 0.0015
+#define darkmatter 0.300
+#define distfading 0.730
+#define saturation 0.850
+
+uniform float u_msTime;
+uniform float u_timeScale;
+uniform float u_zoom;
+uniform float u_offsetX;
+uniform float u_offsetY;
+uniform float u_offsetZ;
+
+void main(){
+	//get coords and direction
+	/*vec2 uv=fragCoord.xy/iResolution.xy-.5;
+	uv.y*=iResolution.y/iResolution.x;
+	vec3 dir=vec3(uv*zoom,1.);
+	float time=iGlobalTime*speed+.25;*/
+	
+	vec2 uv = gl_TexCoord[0].st;
+	vec3 dir = vec3(uv*u_zoom, 1.0F);
+	float time = u_msTime * u_timeScale + 0.25F;
+
+	//rotation
+	/*float a1=.5+iMouse.x/iResolution.x*2.;
+	float a2=.8+iMouse.y/iResolution.y*2.;
+	mat2 rot1=mat2(cos(a1),sin(a1),-sin(a1),cos(a1));
+	mat2 rot2=mat2(cos(a2),sin(a2),-sin(a2),cos(a2));
+	dir.xz*=rot1;
+	dir.xy*=rot2;
+	vec3 from=vec3(1.,.5,0.5);
+	from+=vec3(time*2.,time,-2.);
+	from.xz*=rot1;
+	from.xy*=rot2;*/
+	vec3 from = vec3(1.0F,0.5F,0.5F);
+	from += vec3(time*2.0F,time,-2.0F);
+	from += vec3(u_offsetX, u_offsetY, u_offsetZ);
+	
+	//volumetric rendering
+	float s = 0.1F;
+	float fade = 1.0F;
+	vec3 v=vec3(0.0F);
+	for (int r = 0; r < volsteps; r++) {
+		vec3 p = from + s * dir * 0.5F;
+		p = abs(vec3(tile) - mod(p, vec3(tile*2.0F))); // tiling fold
+		float pa, a = pa = 0.0F;
+		for (int i = 0; i < iterations; i++) { 
+			p = abs(p) / dot(p, p) - formuparam; // the magic formula
+			a += abs(length(p) - pa); // absolute sum of average change
+			pa = length(p);
+		}
+		float dm = max(0.0F, darkmatter - a * a * 0.001F); //dark matter
+		a *= a * a; // add contrast
+		if (r > 6) fade *= 1.0F -dm ; // dark matter, don't render near
+		//v+=vec3(dm,dm*.5,0.);
+		v += fade;
+		v += vec3(s, s*s, s*s*s*s) * a * brightness * fade; // coloring based on distance
+		fade *= distfading; // distance fading
+		s += stepsize;
+	}
+	v = mix(vec3(length(v)), v, saturation); //color adjust
+	
+	gl_FragColor = vec4(v * 0.01F * vec3(0.4F, 1.0F, 1.0F), 1.0F);
+}
+--- end of entry
+
+--- entry
+name: TheBetweenlands-3.9.6-universal.jar!assets/thebetweenlands/shaders/postprocessing/starfield/starfield.vsh
+stage: vertex
+result: ok
+--- source
+#version 120
+
+void main() {
+	gl_TexCoord[0] = gl_MultiTexCoord0;
+	gl_Position = gl_ModelViewProjectionMatrix * gl_Vertex;
+}
+--- end of entry
+
+--- entry
+name: TheBetweenlands-3.9.6-universal.jar!assets/thebetweenlands/shaders/postprocessing/starfield/starfield_faded.fsh
+stage: fragment
+result: ok
+--- source
+#version 120
+
+// Star Nest by Pablo Román Andrioli
+// This content is under the MIT License.
+
+//#define iterations 17
+#define iterations 13
+#define formuparam 0.51
+
+//#define volsteps 20
+#define volsteps 5
+#define stepsize 0.25
+
+#define tile   0.850
+
+#define brightness 0.0015
+#define darkmatter 0.300
+#define distfading 0.730
+#define saturation 0.850
+
+uniform float u_msTime;
+uniform float u_timeScale;
+uniform float u_zoom;
+uniform float u_offsetX;
+uniform float u_offsetY;
+uniform float u_offsetZ;
+
+void main(){
+	//get coords and direction
+	/*vec2 uv=fragCoord.xy/iResolution.xy-.5;
+	uv.y*=iResolution.y/iResolution.x;
+	vec3 dir=vec3(uv*zoom,1.);
+	float time=iGlobalTime*speed+.25;*/
+	
+	vec2 uv = gl_TexCoord[0].st;
+	vec3 dir = vec3(uv*u_zoom, 1.0F);
+	float time = u_msTime * u_timeScale + 0.25F;
+
+	//rotation
+	/*float a1=.5+iMouse.x/iResolution.x*2.;
+	float a2=.8+iMouse.y/iResolution.y*2.;
+	mat2 rot1=mat2(cos(a1),sin(a1),-sin(a1),cos(a1));
+	mat2 rot2=mat2(cos(a2),sin(a2),-sin(a2),cos(a2));
+	dir.xz*=rot1;
+	dir.xy*=rot2;
+	vec3 from=vec3(1.,.5,0.5);
+	from+=vec3(time*2.,time,-2.);
+	from.xz*=rot1;
+	from.xy*=rot2;*/
+	vec3 from = vec3(1.0F,0.5F,0.5F);
+	from += vec3(time*2.0F,time,-2.0F);
+	from += vec3(u_offsetX, u_offsetY, u_offsetZ);
+	
+	//volumetric rendering
+	float s = 0.1F;
+	float fade = 1.0F;
+	vec3 v=vec3(0.0F);
+	for (int r = 0; r < volsteps; r++) {
+		vec3 p = from + s * dir * 0.5F;
+		p = abs(vec3(tile) - mod(p, vec3(tile*2.0F))); // tiling fold
+		float pa, a = pa = 0.0F;
+		for (int i = 0; i < iterations; i++) { 
+			p = abs(p) / dot(p, p) - formuparam; // the magic formula
+			a += abs(length(p) - pa); // absolute sum of average change
+			pa = length(p);
+		}
+		float dm = max(0.0F, darkmatter - a * a * 0.001F); //dark matter
+		a *= a * a; // add contrast
+		if (r > 6) fade *= 1.0F -dm ; // dark matter, don't render near
+		//v+=vec3(dm,dm*.5,0.);
+		v += fade;
+		v += vec3(s, s*s, s*s*s*s) * a * brightness * fade; // coloring based on distance
+		fade *= distfading; // distance fading
+		s += stepsize;
+	}
+	v = mix(vec3(length(v)), v, saturation); //color adjust
+	
+	float alpha = 1.0F;
+	float centerDistance = length(uv - vec2(0.5F, 0.5F));
+	float fadeStart = 0.15F;
+	float fadeEnd = 0.8F;
+	if(centerDistance > fadeStart) {
+		alpha *= 1.0F - ((centerDistance - fadeStart) / (0.5F - fadeStart)) * (1.0F / fadeEnd);
+	}
+	
+	gl_FragColor = vec4(v * 0.01F * vec3(0.4F, 1.0F, 1.0F) * alpha, alpha);
+}
+--- end of entry
+
+--- entry
+name: TheBetweenlands-3.9.6-universal.jar!assets/thebetweenlands/shaders/postprocessing/swirl/swirl.fsh
+stage: fragment
+result: ok
+--- source
+#version 120
+
+uniform sampler2D s_diffuse;
+
+// Swirl effect parameters
+uniform float u_angle;
+uniform float radius = 0.8;
+uniform vec2 center = vec2(0.5, 0.5);
+uniform float rt_w = 1.0F; 
+uniform float rt_h = 1.0F; 
+
+vec4 swirlEffect(sampler2D tex, vec2 uv)
+{
+  vec2 texSize = vec2(rt_w, rt_h);
+  vec2 tc = uv * texSize;
+  tc -= center;
+  float dist = length(tc);
+  if (dist < radius) 
+  {
+    float percent = (radius - dist) / radius;
+    float theta = percent * percent * u_angle * 8.0;
+    float s = sin(theta);
+    float c = cos(theta);
+    tc = vec2(dot(tc, vec2(c, -s)), dot(tc, vec2(s, c)));
+  }
+  tc += center;
+  vec3 color = texture2D(tex, tc / texSize).rgb;
+  return vec4(color, 1.0);
+}
+
+void main(){
+	vec2 texCoord = gl_TexCoord[0].st;
+	gl_FragColor = swirlEffect(s_diffuse, texCoord);
+}
+--- end of entry
+
+--- entry
+name: TheBetweenlands-3.9.6-universal.jar!assets/thebetweenlands/shaders/postprocessing/swirl/swirl.vsh
+stage: vertex
+result: ok
+--- source
+#version 120
+
+void main() {
+	gl_TexCoord[0] = gl_MultiTexCoord0;
+	gl_Position = gl_ModelViewProjectionMatrix * gl_Vertex;
+}
+--- end of entry
+
+--- entry
+name: TheBetweenlands-3.9.6-universal.jar!assets/thebetweenlands/shaders/postprocessing/tonemapper/tonemapper.fsh
+stage: fragment
+result: ok
+--- source
+#version 120
+
+uniform sampler2D s_diffuse;
+
+uniform float u_gamma;
+uniform float u_exposure;
+
+void main() {
+    vec4 diffuse = texture2D(s_diffuse, gl_TexCoord[0].st);
+  
+    //Exposure
+    vec3 hdr = vec3(1.0F) - exp(-diffuse.rgb * u_exposure);
+    
+    //Gamma
+    hdr = pow(hdr, vec3(1.0F / u_gamma));
+    
+	gl_FragColor = vec4(hdr, diffuse.a);
+}
+--- end of entry
+
+--- entry
+name: TheBetweenlands-3.9.6-universal.jar!assets/thebetweenlands/shaders/postprocessing/tonemapper/tonemapper.vsh
+stage: vertex
+result: ok
+--- source
+#version 120
+
+void main() {
+	gl_TexCoord[0] = gl_MultiTexCoord0;
+	gl_Position = gl_ModelViewProjectionMatrix * gl_Vertex;
+}
+--- end of entry
+
+--- entry
+name: TheBetweenlands-3.9.6-universal.jar!assets/thebetweenlands/shaders/postprocessing/warp/warp.fsh
+stage: fragment
+result: ok
+--- source
+#version 120
+
+uniform sampler2D s_diffuse;
+uniform vec2 u_oneTexel;
+uniform float u_msTime;
+uniform float u_scale;
+uniform float u_timeScale;
+uniform float u_multiplier;
+uniform float u_xOffset;
+uniform float u_yOffset;
+uniform float u_warpX;
+uniform float u_warpY;
+
+vec4 mod289(vec4 x) {
+	return x - floor(x * (1.0 / 289.0)) * 289.0;
+}
+
+vec4 permute(vec4 x) {
+	return mod289(((x*34.0)+1.0)*x);
+}
+
+vec4 taylorInvSqrt(vec4 r) {
+	return 1.79284291400159 - 0.85373472095314 * r;
+}
+
+vec2 fade(vec2 t) {
+	return t*t*t*(t*(t*6.0-15.0)+10.0);
+}
+
+// Classic Perlin noise
+float cnoise(vec2 P) {
+	vec4 Pi = floor(P.xyxy) + vec4(0.0, 0.0, 1.0, 1.0);
+	vec4 Pf = fract(P.xyxy) - vec4(0.0, 0.0, 1.0, 1.0);
+	Pi = mod289(Pi); // To avoid truncation effects in permutation
+	vec4 ix = Pi.xzxz;
+	vec4 iy = Pi.yyww;
+	vec4 fx = Pf.xzxz;
+	vec4 fy = Pf.yyww;
+
+	vec4 i = permute(permute(ix) + iy);
+
+	vec4 gx = fract(i * (1.0 / 41.0)) * 2.0 - 1.0 ;
+	vec4 gy = abs(gx) - 0.5 ;
+	vec4 tx = floor(gx + 0.5);
+	gx = gx - tx;
+
+	vec2 g00 = vec2(gx.x,gy.x);
+	vec2 g10 = vec2(gx.y,gy.y);
+	vec2 g01 = vec2(gx.z,gy.z);
+	vec2 g11 = vec2(gx.w,gy.w);
+
+	vec4 norm = taylorInvSqrt(vec4(dot(g00, g00), dot(g01, g01), dot(g10, g10), dot(g11, g11)));
+	g00 *= norm.x;  
+	g01 *= norm.y;  
+	g10 *= norm.z;  
+	g11 *= norm.w;  
+
+	float n00 = dot(g00, vec2(fx.x, fy.x));
+	float n10 = dot(g10, vec2(fx.y, fy.y));
+	float n01 = dot(g01, vec2(fx.z, fy.z));
+	float n11 = dot(g11, vec2(fx.w, fy.w));
+
+	vec2 fade_xy = fade(Pf.xy);
+	vec2 n_x = mix(vec2(n00, n01), vec2(n10, n11), fade_xy.x);
+	float n_xy = mix(n_x.x, n_x.y, fade_xy.y);
+	return 2.3 * n_xy;
+}
+
+// Classic Perlin noise, periodic variant
+float pnoise(vec2 P, vec2 rep) {
+	vec4 Pi = floor(P.xyxy) + vec4(0.0, 0.0, 1.0, 1.0);
+	vec4 Pf = fract(P.xyxy) - vec4(0.0, 0.0, 1.0, 1.0);
+	Pi = mod(Pi, rep.xyxy); // To create noise with explicit period
+	Pi = mod289(Pi);        // To avoid truncation effects in permutation
+	vec4 ix = Pi.xzxz;
+	vec4 iy = Pi.yyww;
+	vec4 fx = Pf.xzxz;
+	vec4 fy = Pf.yyww;
+
+	vec4 i = permute(permute(ix) + iy);
+
+	vec4 gx = fract(i * (1.0 / 41.0)) * 2.0 - 1.0 ;
+	vec4 gy = abs(gx) - 0.5 ;
+	vec4 tx = floor(gx + 0.5);
+	gx = gx - tx;
+
+	vec2 g00 = vec2(gx.x,gy.x);
+	vec2 g10 = vec2(gx.y,gy.y);
+	vec2 g01 = vec2(gx.z,gy.z);
+	vec2 g11 = vec2(gx.w,gy.w);
+
+	vec4 norm = taylorInvSqrt(vec4(dot(g00, g00), dot(g01, g01), dot(g10, g10), dot(g11, g11)));
+	g00 *= norm.x;  
+	g01 *= norm.y;  
+	g10 *= norm.z;  
+	g11 *= norm.w;  
+
+	float n00 = dot(g00, vec2(fx.x, fy.x));
+	float n10 = dot(g10, vec2(fx.y, fy.y));
+	float n01 = dot(g01, vec2(fx.z, fy.z));
+	float n11 = dot(g11, vec2(fx.w, fy.w));
+
+	vec2 fade_xy = fade(Pf.xy);
+	vec2 n_x = mix(vec2(n00, n01), vec2(n10, n11), fade_xy.x);
+	float n_xy = mix(n_x.x, n_x.y, fade_xy.y);
+	return 2.3 * n_xy;
+}
+
+float fbm(vec2 P, int octaves, float lacunarity, float gain) {
+	float sum = 0.0;
+	float amp = 1.0;
+	vec2 pp = P;
+
+	int i;
+
+	for(i = 0; i < octaves; i+=1)
+	{
+		amp *= gain; 
+		//sum += amp * pnoise(pp, vec2(1.0, 1.0));
+		sum += amp * cnoise(pp);
+		pp *= lacunarity;
+	}
+	return sum;
+}
+
+float pattern(in vec2 p) {
+	float l = 2.5;
+	float g = 0.4;
+	int oc = 10;
+
+	vec2 q = vec2( fbm( p + vec2(0.0,0.0),oc,l,g),fbm( p + vec2(5.2,1.3),oc,l,g));
+	vec2 r = vec2( fbm( p + 4.0*q + vec2(1.7,9.2),oc,l,g ), fbm( p + 4.0*q + vec2(8.3,2.8) ,oc,l,g));
+	return fbm( p + 4.0*r ,oc,l,g);    
+}
+
+float pattern2( in vec2 p, out vec2 q, out vec2 r , in float time) {
+	float l = 2.3;
+	float g = 0.4;
+	int oc = 10; 
+
+	vec2 warpDir = vec2(u_warpX, u_warpY);
+	
+	q.x = fbm(p + vec2(time,time) * warpDir,oc,l,g);
+	q.y = fbm(p + vec2(5.2*time,1.3*time) * warpDir,oc,l,g);
+
+	r.x = fbm(p + 4.0*q + vec2(1.7,9.2) * warpDir,oc,l,g);
+	r.y = fbm(p + 4.0*q + vec2(8.3,2.8) * warpDir,oc,l,g);
+
+	return fbm(p + 4.0*r ,oc,l,g);
+}
+
+void main(){
+	vec2 qq;
+	vec2 r;
+	vec2 uv = gl_TexCoord[0].st;
+	vec2 texCoord = uv*vec2(0.5,-0.5)+vec2(0.5001,0.5001);
+	float noise = pattern2((texCoord + vec2(u_xOffset, u_yOffset)) * u_scale, qq, r, u_msTime * u_timeScale) * u_multiplier;
+	vec4 color = texture2D(s_diffuse, texCoord) * noise;
+	float alpha = 1.0F;
+	float centerDistance = length(uv - vec2(0.5F, 0.5F));
+	float fadeStart = 0.0F;
+	float fadeEnd = 0.6F;
+	alpha *= 1.0F - (clamp(centerDistance, fadeStart, fadeEnd) - fadeStart) / (fadeEnd - fadeStart);
+	gl_FragColor = color * alpha;
+}
+--- end of entry
+
+--- entry
+name: TheBetweenlands-3.9.6-universal.jar!assets/thebetweenlands/shaders/postprocessing/warp/warp.vsh
+stage: vertex
+result: ok
+--- source
+#version 120
+
+void main() {
+	gl_TexCoord[0] = gl_MultiTexCoord0;
+	gl_Position = gl_ModelViewProjectionMatrix * gl_Vertex;
+}
+--- end of entry
+
+--- entry
+name: TheBetweenlands-3.9.6-universal.jar!assets/thebetweenlands/shaders/postprocessing/world/world.fsh
+stage: fragment
+result: fail
+reason: the uniform 'u_lightSources[32]' has the type 'LightSource', which is not a type this renderer's uniform block can hold: the block is emitted before the shader's own declarations, so a member of a type the shader declares itself would name a type that does not exist yet
+--- source
+#version 120
+
+//Definitions
+#define CONST_EXP 2048
+#define CONST_EXP2 2049
+#define CONST_LINEAR 9729
+
+//Sampler that holds the rendered world
+uniform sampler2D s_diffuse;
+
+//Sampler that holds the depth map
+uniform sampler2D s_diffuse_depth;
+
+//G-Buffers
+uniform sampler2D s_repellerShield;
+uniform sampler2D s_repellerShield_depth;
+uniform sampler2D s_gasParticles;
+uniform sampler2D s_gasParticles_depth;
+
+//Matrix to transform screen space coordinates to world space coordinates
+uniform mat4 u_INVMVP;
+
+//Light data
+struct LightSource {
+    vec3 position;
+    vec3 color;
+    float radius;
+};
+uniform LightSource u_lightSources[32];
+uniform int u_lightSourcesAmount;
+
+//Fog mode
+uniform int u_fogMode;
+
+//View pos (i.e. the "eye"), relative to the render position
+uniform vec3 u_viewPos;
+
+//Render pos (i.e. the coordinate of the player)
+//Everything is rendered relative to this position
+uniform vec3 u_renderPos;
+
+//World time in ticks
+uniform float u_worldTime;
+
+//Fragment position [0.0, 1.0][0.0, 1.0]
+varying vec2 v_texCoord;
+
+//Calculates the fragment world position (relative to camera)
+vec3 getFragPos(sampler2D depthMap) {
+    //Using the texture coordinate and the depth, the original vertex in world space coordinates can be calculated
+    //The depth value from the depth buffer is not linear
+    float zBuffer = texture2D(depthMap, v_texCoord).x;
+    //float fragDepth = pow(zBuffer, 2);
+	float fragDepth = zBuffer * 2.0F - 1.0F;
+    
+    //Calculate fragment world position relative to the camera position
+    vec4 fragRelPos = vec4(v_texCoord.xy * 2.0F - 1.0F, fragDepth, 1.0F) * u_INVMVP;
+    fragRelPos.xyz /= fragRelPos.w;
+    
+    return fragRelPos.xyz;
+}
+
+//Returns the fog color multiplier for a fragment
+float getFogMultiplier(vec3 fragPos) {
+    if(u_fogMode == CONST_LINEAR) {
+        //Calculate linear fog
+        return clamp((length(fragPos) - gl_Fog.start) * gl_Fog.scale, 0.0F, 1.0F);
+    } else if(u_fogMode == CONST_EXP) {
+        //Calculate exponential fog
+        return 1.0F - clamp(exp(-gl_Fog.density * length(fragPos)), 0.0F, 1.0F);
+    } else if(u_fogMode == CONST_EXP2) {
+        //Calculate exponential^2 fog
+        return 1.0F - clamp(exp(-pow(gl_Fog.density * length(fragPos), 2.0F)), 0.0F, 1.0F);
+    }
+    return 0.0F;
+}
+
+//Applies fog to the color of a fragment
+vec4 applyFog(vec3 fragPos, vec4 color) {
+    return mix(color, vec4(0.0F, 0.0F, 0.0F, 0.0F), getFogMultiplier(fragPos));
+}
+
+void main() {
+    //Get fragment world position
+    vec3 fragPos = getFragPos(s_diffuse_depth);
+    
+    //A color multiplier that is applied to the final color
+    float colorMultiplier = 1.0F;
+    
+    //Strength of distortion
+    float distortionMultiplier = 0.0F;
+    
+    //Holds the calculated color
+    vec4 color = vec4(0.0F, 0.0F, 0.0F, 0.0F);
+    
+    
+    
+    
+    //////// Lighting (Distortion) ////////
+    //Calculate distance from fragment to light sources and apply color
+    for(int i = 0; i < u_lightSourcesAmount; i++) {
+        LightSource light = u_lightSources[i];
+        vec3 lightPos = light.position;
+        float dist = distance(lightPos, fragPos);
+        float radius = light.radius;
+        if(dist < radius) {
+            vec3 lightColor = light.color;
+            if(lightColor.r == -1 && lightColor.g == -1 && lightColor.b == -1) {
+				if(distortionMultiplier < 0.6F) {
+					distortionMultiplier += max(distortionMultiplier, 1.0F - pow(dist / radius, 4));
+				}
+            }
+        }
+    }
+    
+    
+    
+    
+    //////// Repeller shield ////////
+    vec4 repellerShieldBuffCol = texture2D(s_repellerShield, v_texCoord);
+    bool inShield = repellerShieldBuffCol.a != 0.0F;
+    if(inShield) {
+        //Get shield frag pos
+        vec3 shieldFragPos = getFragPos(s_repellerShield_depth);
+        
+		//Holds calculated shield color
+		vec4 shieldFragColor = vec4(0.0F, 0.0F, 0.0F, 0.0F);
+		
+        //Get depth (distance to camera) and distance between fragments
+        float dist = distance(shieldFragPos, fragPos);
+        float fragCamDist = length(fragPos - u_viewPos);
+        float shieldFragCamDist = length(shieldFragPos - u_viewPos);
+        
+        //Check if repeller shield is behind or in front of the diffuse fragment
+        bool inBack = fragCamDist <= shieldFragCamDist;
+        if(repellerShieldBuffCol.a < 0.99F) {
+        	inBack = fragCamDist > shieldFragCamDist;
+        }
+        if(!inBack) {
+            //Calculate distortion and color multiplier
+            //distortionMultiplier += 1.5F / (pow(shieldFragCamDist - fragCamDist, 2) / 100.0F + 1.0F);
+            
+            //Calculate color multiplier (affected by fog)
+            colorMultiplier *= 1.0F - mix(0.1F, 0.0F, getFogMultiplier(shieldFragPos));
+            
+            //Calculate color distortion
+            float fragDistortion = (shieldFragPos.y + u_renderPos.y + (cos(shieldFragPos.x + u_renderPos.x) * sin(shieldFragPos.z + u_renderPos.z)) * 2.0F) * 8.0F;
+            float colorDistortion = ((sin(fragDistortion + u_worldTime * 50.0F / 300.0F) + 1.0F) / 200.0F);
+            shieldFragColor += vec4(repellerShieldBuffCol.rgb * colorDistortion * 10.0F, 0.0F);
+        }
+        
+        //Apply intersection glow
+        if(dist / 2.0F < 0.1F) {
+            float dstMultiplier = 200.0F;
+            float dstFalloff = 2.0F;
+            if(inBack) {
+                dstFalloff = 4.0F;
+                dstMultiplier = 3000.0F;
+            }
+            float dsCol = pow((0.1F - dist / 2.0F), dstFalloff) * dstMultiplier;
+            shieldFragColor += vec4(repellerShieldBuffCol.rgb * dsCol, 0.0F);
+        }
+		
+		//Applies fogged shield color to the fragment color
+		color += applyFog(shieldFragPos, shieldFragColor);
+    }
+    
+    
+
+	//////// Gas Particles ////////
+	vec4 gasParticlesBuffCol = texture2D(s_gasParticles, v_texCoord);
+	bool inGas = gasParticlesBuffCol.a != 0.0F;
+    if(inGas) {
+		//Get gas frag pos
+        vec3 gasFragPos = getFragPos(s_gasParticles_depth);
+		
+		//Get depth (distance to camera)
+        float fragCamDist = length(fragPos);
+        float gasFragCamDist = length(gasFragPos);
+        
+        //Check if gas particle is behind or in front of the diffuse fragment
+        bool inBack = fragCamDist <= gasFragCamDist;
+        if(!inBack) {
+			distortionMultiplier += 20.0F * applyFog(gasFragPos, gasParticlesBuffCol).a;
+		}
+	}
+	
+	
+    
+    //////// Distortion and diffuse texel ////////
+    vec4 sourceColor;
+    if(distortionMultiplier <= 0.0F) {
+        sourceColor = vec4(texture2D(s_diffuse, v_texCoord));
+        color += sourceColor;
+    } else {
+        float fragDistortion = (fragPos.y + u_renderPos.y + (cos(fragPos.x + u_renderPos.x) * sin(fragPos.z + u_renderPos.z))) * 5.0F;
+        sourceColor = vec4(texture2D(s_diffuse, v_texCoord + vec2(sin(fragDistortion + u_worldTime * 50.0F / 300.0F) / 800.0F, 0.0F) * distortionMultiplier));
+        color += sourceColor;
+    }
+    
+    //////// Lighting ////////
+    //Calculate distance from fragment to light sources and apply color
+	float lightingFogMultiplier = 1.0F - getFogMultiplier(fragPos);
+    for(int i = 0; i < u_lightSourcesAmount; i++) {
+        LightSource light = u_lightSources[i];
+        vec3 lightPos = light.position;
+        float dist = distance(lightPos, fragPos);
+        float radius = light.radius;
+        vec3 lightColor = light.color;
+        
+        if(dist < radius) {
+            if(lightColor.r != -1 || lightColor.g != -1 || lightColor.b != -1) {
+                color += sourceColor * (vec4(lightColor * pow(1.0F - dist / radius, 2), 0.0F) * lightingFogMultiplier);
+            }
+        }
+    }
+    
+    //Return final color
+    //vec4 depthCol = texture2D(s_diffuse_depth, v_texCoord);
+    //float fragDepth = depthCol.x * 2.0F - 1.0F;
+    //gl_FragColor = vec4(fragDepth, fragDepth, fragDepth, 1.0F);//color * colorMultiplier;
+	
+    gl_FragColor = color * colorMultiplier;
+}
+
+
+--- end of entry
+
+--- entry
+name: TheBetweenlands-3.9.6-universal.jar!assets/thebetweenlands/shaders/postprocessing/world/world.vsh
+stage: vertex
+result: ok
+--- source
+#version 120
+
+varying vec2 v_texCoord;
+
+void main() {
+	gl_TexCoord[0] = gl_MultiTexCoord0;
+	v_texCoord = gl_MultiTexCoord0.st * vec2(1, -1) + vec2(0, 1);
+	gl_Position = gl_ModelViewProjectionMatrix * gl_Vertex;
+}
+--- end of entry
+

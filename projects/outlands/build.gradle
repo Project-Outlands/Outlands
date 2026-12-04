@@ -268,6 +268,29 @@ test {
     }
 }
 
+// Rebuilds the shader corpus: every shader the pack's mods ship, with what compiling it does. The corpus is what
+// ShaderCorpusTest reads, so a pack that gains or loses a shader changes the test's inputs.
+//
+//   ./gradlew :outlands:shaderCorpus -PshaderCorpusJars=<the instance's mods directory>
+//
+// The directory is a property rather than an argument because Gradle's JavaExec would otherwise have to be told
+// about the path on every invocation, and a path that is wrong is a corpus that is quietly empty.
+tasks.register('shaderCorpus', JavaExec) {
+    group = 'verification'
+    description = 'Rewrites src/test/resources/outlands/shader-corpus.txt from the pack\'s mods.'
+    dependsOn 'testClasses'
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'net.minecraftforge.client.render.shader.ShaderCorpusTool'
+    def jars = project.findProperty('shaderCorpusJars')
+    if (jars) {
+        args jars.toString(), file("${rootProject.projectDir}/src/test/resources/outlands/shader-corpus.txt").toString()
+    } else {
+        doFirst {
+            throw new GradleException('shaderCorpus needs -PshaderCorpusJars=<the directory of jars>')
+        }
+    }
+}
+
 
 // region Run configs -------------------------------------------------------
 // The loader boots through 'net.minecraftforge.boot.Main*', which forwards to FML with the env contract below.
