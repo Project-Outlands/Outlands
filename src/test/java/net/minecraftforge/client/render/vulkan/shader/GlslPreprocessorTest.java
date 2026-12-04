@@ -11,6 +11,7 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -171,6 +172,48 @@ class GlslPreprocessorTest {
 
         assertTrue(rewritten.contains("#version 450"));
         assertFalse(rewritten.contains("outlandsFragColor"), "nothing to declare when the shader has its own output");
+    }
+
+    @Test
+    void aUniformOfAStructTypeIsRefusedByName() {
+        // The uniform block is emitted at the top of the source, before the shader's own declarations, so a member of
+        // a type the shader declares itself would name a type that does not exist yet - and the compiler's answer
+        // would be a syntax error about a name it has never heard of. The reason has to name the uniform and the
+        // type, or the shader's author has nothing to act on.
+        IllegalArgumentException thrown = assertThrows(IllegalArgumentException.class, () ->
+                GlslPreprocessor.forVulkan("""
+                        #version 120
+                        struct FogVolume {
+                            vec3 position;
+                            vec3 color;
+                        };
+                        uniform FogVolume u_fogVolumes[16];
+                        void main() { gl_FragColor = u_fogVolumes[0].color; }
+                        """, GlslCompiler.Stage.FRAGMENT));
+
+        assertTrue(thrown.getMessage().contains("u_fogVolumes[16]"),
+                "the reason names the uniform, got: " + thrown.getMessage());
+        assertTrue(thrown.getMessage().contains("FogVolume"),
+                "the reason names the type, got: " + thrown.getMessage());
+    }
+
+    @Test
+    void aUniformOfABuiltinTypeIsStillHoistedIntoTheBlock() {
+        // The other side of the same rule: the refusal is about the type, not about being a uniform. A matrix, a
+        // colour and a float are the game's own post-processing uniforms and they all have to keep working.
+        String rewritten = GlslPreprocessor.forVulkan("""
+                #version 120
+                uniform mat4 ModelViewMat;
+                uniform vec4 ColorModulate;
+                uniform float Scale;
+                void main() { gl_FragColor = ColorModulate * Scale; }
+                """, GlslCompiler.Stage.FRAGMENT);
+
+        assertTrue(rewritten.contains("mat4 ModelViewMat;"), "the matrix is a block member now");
+        assertTrue(rewritten.contains("vec4 ColorModulate;"), "the colour is a block member now");
+        assertTrue(rewritten.contains("float Scale;"), "the float is a block member now");
+        assertTrue(rewritten.contains("outlandsUniforms.ColorModulate"),
+                "and the use goes through the block");
     }
 
     private static String gameShader(String name) throws IOException {

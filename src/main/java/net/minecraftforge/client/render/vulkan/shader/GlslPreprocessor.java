@@ -2,6 +2,7 @@ package net.minecraftforge.client.render.vulkan.shader;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 
 /**
  * Brings OpenGL-era GLSL forward to something shaderc can compile for Vulkan.
@@ -59,6 +60,23 @@ public final class GlslPreprocessor {
      * the sources this has to compile are listed.</p>
      */
     private static final List<String> RESERVED_SINCE_4X = List.of("sample");
+
+    /**
+     * The types a uniform block member may have.
+     *
+     * <p>A uniform whose type is not on this list is a uniform of a type the shader declared itself - a struct,
+     * almost always. The block is emitted at the top of the source, before the shader's own declarations, so such a
+     * member would name a type that does not exist yet and the compiler would answer with a syntax error about a
+     * name it has never heard of. The shader is refused by name instead.</p>
+     */
+    private static final Set<String> BUILTIN_TYPES = Set.of(
+            "float", "double", "bool", "int", "uint",
+            "vec2", "vec3", "vec4", "ivec2", "ivec3", "ivec4", "uvec2", "uvec3", "uvec4",
+            "bvec2", "bvec3", "bvec4", "dvec2", "dvec3", "dvec4",
+            "mat2", "mat3", "mat4", "mat2x2", "mat2x3", "mat2x4", "mat3x2", "mat3x3", "mat3x4",
+            "mat4x2", "mat4x3", "mat4x4",
+            "dmat2", "dmat3", "dmat4", "dmat2x2", "dmat2x3", "dmat2x4", "dmat3x2", "dmat3x3", "dmat3x4",
+            "dmat4x2", "dmat4x3", "dmat4x4");
 
     /** The block's type name, which has to differ from the instance name in a named block. */
     private static final String UNIFORM_BLOCK_TYPE = "OutlandsUniforms";
@@ -559,6 +577,17 @@ public final class GlslPreprocessor {
         String declarator = rest.substring(type.length()).trim();
         if (declarator.isEmpty() || !Character.isJavaIdentifierStart(declarator.charAt(0))) {
             return null;
+        }
+        if (!BUILTIN_TYPES.contains(type)) {
+            // A uniform of a type the shader declared itself - a struct, almost always. The block this uniform would
+            // go into is emitted at the top of the source, before the shader's own declarations, so the member would
+            // name a type that does not exist yet and the compiler's answer would be a syntax error about a name it
+            // has never heard of. The shader is refused by name here instead: the reason says which uniform and which
+            // type, and a shader that reads it can fix it.
+            throw new IllegalArgumentException("the uniform '" + declarator + "' has the type '" + type
+                    + "', which is not a type this renderer's uniform block can hold: the block is emitted before the"
+                    + " shader's own declarations, so a member of a type the shader declares itself would name a type"
+                    + " that does not exist yet");
         }
         return type + " " + declarator;
     }
