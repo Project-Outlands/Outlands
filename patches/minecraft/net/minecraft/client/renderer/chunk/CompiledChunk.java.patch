@@ -15,10 +15,11 @@
  
      public boolean isEmpty()
      {
-@@ -92,4 +100,28 @@
+@@ -91,5 +99,29 @@
+     public void setState(BufferBuilder.State stateIn)
      {
          this.state = stateIn;
-     }
++    }
 +
 +    /** Forge: the faces reachable when entered through {@code from}, as {@link net.minecraft.util.EnumFacing} ordinal bits. */
 +    public int outlandsVisibleOutOf(int from)
@@ -42,5 +43,5 @@
 +    public java.util.Set<net.minecraft.client.renderer.texture.TextureAtlasSprite> outlandsSprites()
 +    {
 +        return this.outlandsSprites;
-+    }
+     }
  }
