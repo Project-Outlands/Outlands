@@ -384,10 +384,14 @@ final class VulkanRenderTarget implements RenderTarget, FrameRenderTarget {
                         .dstAccessMask(org.lwjgl.vulkan.VK13.VK_ACCESS_2_SHADER_SAMPLED_READ_BIT)
                         .oldLayout(depthLayout)
                         .newLayout(readOnly)
-                        // DEPTH alone: the view is the sampled one, and a view claiming the stencil half could not
-                        // be sampled at all.
+                        // Both aspects, like every other barrier over a depth/stencil image: this device does not
+                        // enable separateDepthStencilLayouts, and the rule for that case is explicit - a barrier must
+                        // name the depth and the stencil aspect together, or the transition does not happen. The
+                        // *view* is the sampled one and asks for depth alone, which is a different question: a view
+                        // selects what is sampled, a barrier selects what is transitioned.
                         .image(depth.image())
-                        .subresourceRange(range(stack, org.lwjgl.vulkan.VK10.VK_IMAGE_ASPECT_DEPTH_BIT));
+                        .subresourceRange(range(stack, org.lwjgl.vulkan.VK10.VK_IMAGE_ASPECT_DEPTH_BIT
+                                | org.lwjgl.vulkan.VK10.VK_IMAGE_ASPECT_STENCIL_BIT));
                 depthLayout = readOnly;
             }
             vkCmdPipelineBarrier2(commandBuffer,
