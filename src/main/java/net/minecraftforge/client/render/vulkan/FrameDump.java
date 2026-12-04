@@ -321,6 +321,15 @@ public final class FrameDump {
             return;
         }
         frames++;
+        if (frames == 1) {
+            // This run's file, not every run's: the dump appends, and a file that only grows is a file nobody opens.
+            try {
+                java.nio.file.Files.writeString(Path.of("logs/outlands-frame-dump.txt"), "",
+                        StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING);
+            } catch (IOException e) {
+                throw new UncheckedIOException(e);
+            }
+        }
         boolean requested = false;
         if (ARMED.getAndSet(false) && armed < MAX_ARMED) {
             requested = true;
