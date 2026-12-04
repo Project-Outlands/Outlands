@@ -187,6 +187,12 @@ public final class FrameStates {
         if (state == null) {
             return false;
         }
+        // The world camera of this frame, for the render API. This is the one place that has the game's model-view,
+        // the game's projection and the viewpoint together, and it is the projection the terrain itself is about to
+        // be drawn with - which is the one a mod's world geometry has to depth-test against. The first layer of the
+        // frame is the frame's camera; the entity-outline pass and a mod's second view come later and are not.
+        net.minecraftforge.client.render.vertex.FrameViews.camera(viewX, viewY, viewZ, state.modelView(),
+                state.projection());
         SCRATCH_VIEW.set(state.modelView()).translate((float) -viewX, (float) -viewY, (float) -viewZ);
         SCRATCH_MVP.set(state.projection()).mul(SCRATCH_VIEW);
         float[] values = new float[16];

@@ -90,6 +90,16 @@ class RenderApisTest {
     }
 
     @Test
+    void readingTheFrameIsAnsweredRatherThanRefusedWhenNoBackendIsInstalled() {
+        FrameView view = RenderApi.get().frameView();
+
+        assertNotNull(view, "a mod that reads the frame - its number, its time, its camera - before it draws must"
+                + " not meet a null, and must not be told off for asking");
+        assertNotNull(view.viewport());
+        assertDoesNotThrow(() -> RenderApi.get().frameView());
+    }
+
+    @Test
     void installingABackendReplacesTheStandInAndUninstallingRestoresIt() {
         RenderApi real = new FakeApi("vulkan");
         RenderApi standIn = RenderApi.get();
@@ -147,6 +157,11 @@ class RenderApisTest {
         @Override
         public Caps caps() {
             return caps;
+        }
+
+        @Override
+        public FrameView frameView() {
+            throw new AssertionError("not used");
         }
 
         @Override

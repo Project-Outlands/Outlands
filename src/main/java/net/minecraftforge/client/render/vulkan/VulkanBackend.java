@@ -165,6 +165,13 @@ public final class VulkanBackend implements RenderBackend {
             net.minecraftforge.client.render.target.FrameRecordings.install(frameRecording);
             // Draws issued from here on belong to the next frame.
             net.minecraftforge.client.render.vertex.FrameDraws.beginCollecting();
+            // The render API's frame clock starts with them. The interpolation factor cannot be latched here - the
+            // game computes the next frame's after this point - so the clock is told where to read it when a mod
+            // asks, which is always later.
+            net.minecraftforge.client.render.vertex.FrameViews.partialTicksFrom(
+                    () -> net.minecraft.client.Minecraft.getMinecraft().getRenderPartialTicks());
+            net.minecraftforge.client.render.vertex.FrameViews.beginFrame(swapchain.extentWidth(),
+                    swapchain.extentHeight());
             // Only now, once the layer exists, does anything start capturing chunk meshes.
             // The consumer is the layer itself: it owns the buffers the meshes become.
             // Enable chunk mesh capture so VulkanTerrainLayer receives chunk meshes.
@@ -213,6 +220,10 @@ public final class VulkanBackend implements RenderBackend {
             } finally {
                 frameRecording.resetForNextFrame();
                 net.minecraftforge.client.render.vertex.FrameDraws.beginCollecting();
+                // The frame the game builds next is the next frame of the API's clock as well. This is after the
+                // swapchain drew, so the extent is the one that frame will be drawn at.
+                net.minecraftforge.client.render.vertex.FrameViews.beginFrame(swapchain.extentWidth(),
+                        swapchain.extentHeight());
             }
         } catch (RuntimeException e) {
             failed = true;

@@ -10,6 +10,7 @@ import net.minecraftforge.client.render.api.Depth;
 import net.minecraftforge.client.render.api.DispatchSize;
 import net.minecraftforge.client.render.api.DrawCall;
 import net.minecraftforge.client.render.api.DrawIndirect;
+import net.minecraftforge.client.render.api.FrameView;
 import net.minecraftforge.client.render.api.IndexType;
 import net.minecraftforge.client.render.api.SamplerDesc;
 import net.minecraftforge.client.render.api.Mesh;
@@ -37,6 +38,7 @@ import net.minecraftforge.client.render.stage.RenderStages;
 import net.minecraftforge.client.render.vertex.AnchoredPasses;
 import net.minecraftforge.client.render.vertex.AnchoredPasses.Bundle;
 import net.minecraftforge.client.render.vertex.FrameDraws;
+import net.minecraftforge.client.render.vertex.FrameViews;
 import net.minecraftforge.client.render.vertex.FullscreenTriangle;
 import net.minecraftforge.client.render.vertex.VertexLayout;
 
@@ -158,6 +160,14 @@ final class VulkanRenderApi implements RenderApi {
     @Override
     public Caps caps() {
         return caps;
+    }
+
+    @Override
+    public FrameView frameView() {
+        // The session's one frame clock: begun by the backend where it starts collecting a frame, fed with the
+        // world camera by the frame state where the world pass establishes it. Nothing about it is Vulkan's, which
+        // is what lets the rules be tested without a device.
+        return FrameViews.current();
     }
 
     /**

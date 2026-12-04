@@ -32,6 +32,18 @@ public interface RenderApi {
     /** What this backend can do. Never null; claims nothing when no API is installed. */
     Caps caps();
 
+    /**
+     * The frame being built: its number, when it began, the rectangle of its target, the world camera if the world
+     * pass has established one, and the camera of the frame before.
+     *
+     * <p>Never null, and never a refusal: every backend has a frame, and a backend that offers no API at all still
+     * answers with the frame's number and its time. What a backend without a world pass cannot answer is the
+     * camera, and {@link FrameView#camera()} is null there rather than a matrix that would put things somewhere
+     * wrong. See {@link FrameView} for what each value means and {@link Camera} for the conventions the matrices
+     * follow.</p>
+     */
+    FrameView frameView();
+
     /** A texture. Cached by description, so asking twice for the same one is the same texture. */
     Texture texture(TextureDesc desc);
 
@@ -100,6 +112,10 @@ public interface RenderApi {
      * <p><b>The call's mesh is not read.</b> Its program, uniforms, blend, depth, cull, instance count and scissor
      * are; the geometry is the backend's, and the program's topology has to be triangles, because a triangle is what
      * the backend draws.</p>
+     *
+     * <p><b>Where the triangle is.</b> In clip space: x and y cover the whole rectangle and z is the near plane, so
+     * a program that passes the position through draws at the nearest depth there is. The texture coordinates follow
+     * the position ({@code uv = (xy + 1) / 2}), which is what makes {@code v = 0} the bottom row of a target.</p>
      */
     void fullscreenPass(Pass pass, DrawCall call);
 }

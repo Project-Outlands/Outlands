@@ -1,5 +1,7 @@
 package net.minecraftforge.client.render.api;
 
+import net.minecraftforge.client.render.vertex.FrameViews;
+
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
@@ -83,6 +85,14 @@ public final class RenderApis {
         @Override
         public Caps caps() {
             return Caps.none();
+        }
+
+        @Override
+        public FrameView frameView() {
+            // Silent, like uniforms(): reading the frame is not a request for a backend, and what it answers with is
+            // still true - the session's frame number and time, and no camera, because nothing here draws a world
+            // through this API.
+            return FrameViews.current();
         }
 
         @Override

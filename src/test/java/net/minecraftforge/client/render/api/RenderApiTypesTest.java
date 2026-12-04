@@ -9,6 +9,7 @@ import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -210,6 +211,67 @@ class RenderApiTypesTest {
                 () -> new DrawCall(program, null, mesh, Blend.ALPHA, Depth.READ, Cull.BACK, 1, true, null),
                 "scissor enabled with no box would cut everything or nothing, and the two are indistinguishable");
         assertNotNull(pass);
+    }
+
+    @Test
+    void aCameraOwnsItsMatricesAndHandsOutCopies() {
+        float[] view = new float[16];
+        float[] projection = new float[16];
+        float[] viewProjection = new float[16];
+        float[] inverse = new float[16];
+        view[0] = 1F;
+        projection[5] = 1F;
+        viewProjection[0] = 1F;
+        inverse[0] = 1F;
+
+        Camera camera = new Camera(view, projection, viewProjection, inverse, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0);
+        view[0] = 99F;
+        projection[5] = 99F;
+        viewProjection[0] = 99F;
+        inverse[0] = 99F;
+
+        assertEquals(1F, camera.view()[0], "the caller's array is history");
+        assertEquals(1F, camera.projection()[5]);
+        assertEquals(1F, camera.viewProjection()[0]);
+        assertEquals(1F, camera.inverseViewProjection()[0]);
+
+        camera.view()[0] = 42F;
+        camera.projection()[5] = 42F;
+        camera.viewProjection()[0] = 42F;
+        camera.inverseViewProjection()[0] = 42F;
+        assertEquals(1F, camera.view()[0], "and reading hands out a copy: the same camera is the previous frame's"
+                + " camera in the next frame, so a mod writing into it would be rewriting history");
+        assertEquals(1F, camera.projection()[5]);
+        assertEquals(1F, camera.viewProjection()[0]);
+        assertEquals(1F, camera.inverseViewProjection()[0]);
+
+        assertEquals(new Camera(new float[16], new float[16], new float[16], new float[16], 0, 0, 0, 0, 0, 0),
+                new Camera(new float[16], new float[16], new float[16], new float[16], 0, 0, 0, 0, 0, 0),
+                "two cameras with the same values are the same camera, which arrays by identity would not say");
+        assertThrows(IllegalArgumentException.class,
+                () -> new Camera(null, new float[16], new float[16], new float[16], 0, 0, 0, 0, 0, 0));
+        assertThrows(IllegalArgumentException.class,
+                () -> new Camera(new float[16], new float[15], new float[16], new float[16], 0, 0, 0, 0, 0, 0),
+                "a matrix of fifteen floats is a typo, and a projection with one would put the whole frame in one place");
+    }
+
+    @Test
+    void aFrameViewRefusesWhatCannotBeAFrame() {
+        Rect viewport = new Rect(0, 0, 1920, 1080);
+
+        assertDoesNotThrow(() -> new FrameView(0, 0.0, 0.0F, 0.0F, new Rect(0, 0, 0, 0), null, null),
+                "no frame has begun is an answer, not an error");
+        assertThrows(IllegalArgumentException.class,
+                () -> new FrameView(-1, 0.0, 0.0F, 0.0F, viewport, null, null));
+        assertThrows(IllegalArgumentException.class,
+                () -> new FrameView(1, -0.5, 0.0F, 0.0F, viewport, null, null));
+        assertThrows(IllegalArgumentException.class,
+                () -> new FrameView(1, Double.NaN, 0.0F, 0.0F, viewport, null, null),
+                "a NaN time would go into a mod's shader and stay there");
+        assertThrows(IllegalArgumentException.class,
+                () -> new FrameView(1, 0.0, -0.001F, 0.0F, viewport, null, null));
+        assertThrows(IllegalArgumentException.class,
+                () -> new FrameView(1, 0.0, 0.0F, 0.0F, null, null, null));
     }
 
     @Test
