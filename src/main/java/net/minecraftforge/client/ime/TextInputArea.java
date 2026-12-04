@@ -49,11 +49,12 @@ public final class TextInputArea {
         final int caretIndex = Math.max(0, Math.min(field.getCursorPosition() - scroll, visible.length()));
         final int caretPixels = font.getStringWidth(visible.substring(0, caretIndex));
 
-        final int x = textX * scale;
-        final int y = (textY - 1) * scale;
-        final int width = field.width * scale;
-        final int height = Math.max(1, font.FONT_HEIGHT) * scale;
-        final int cursor = caretPixels * scale;
+        final float windowScale = scale / Display.getPixelScaleFactor();
+        final int x = Math.round(textX * windowScale);
+        final int y = Math.round((textY - 1) * windowScale);
+        final int width = Math.round(field.width * windowScale);
+        final int height = Math.round((font.FONT_HEIGHT + 2) * windowScale);
+        final int cursor = Math.round(caretPixels * windowScale);
 
         publishIfChanged(x, y, width, height, cursor);
     }
@@ -103,7 +104,9 @@ public final class TextInputArea {
             guiCursor = 0;
         }
 
-        publishIfChanged(guiX * scale, guiY * scale, guiWidth * scale, guiHeight * scale, guiCursor * scale);
+        final float windowScale = scale / Display.getPixelScaleFactor();
+        publishIfChanged(Math.round(guiX * windowScale), Math.round(guiY * windowScale),
+            Math.round(guiWidth * windowScale), Math.round(guiHeight * windowScale), Math.round(guiCursor * windowScale));
     }
 
     private static void publishIfChanged(int x, int y, int width, int height, int cursor) {
