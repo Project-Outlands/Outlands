@@ -3,11 +3,14 @@ package net.minecraftforge.client.render.vulkan.shader;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
 
+import net.minecraftforge.client.render.shader.GlShaders;
+
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * The render API's two shader stages share one uniform block, so they have to declare the same one.
@@ -82,6 +85,24 @@ class ApiUniformBlockTest {
                 "a stage that reads none of the program's uniforms has no block, so there is nothing to collide");
         SpirvReflection.Block vertex = reflect(GlslPreprocessor.forApi(VERTEX, GlslCompiler.Stage.VERTEX, shared));
         assertEquals(0, vertex.offsetOf("uViewProj"), "and the matrix is where the program says it is");
+    }
+
+    @Test
+    void settingTheSourceKeepsTheProgramsUniforms() {
+        // The shader's source is set after the shader is made, and setting it replaces what the registry holds: if
+        // that replacement drops the program's uniform list, the block goes back to this stage's own members and the
+        // collision comes back. It did, once.
+        List<String> shared = GlslPreprocessor.sharedUniforms(VERTEX, FRAGMENT);
+        int shader = GlShaders.createApiShader(GlShaders.VERTEX_SHADER, shared);
+        GlShaders.shaderSource(shader, VERTEX);
+        GlShaders.compileShader(shader);
+
+        byte[] module = GlShaders.shaderModule(shader);
+        assertNotNull(module, "the shader compiled");
+        SpirvReflection.Block block = SpirvReflection.reflect(module).block("outlandsUniforms");
+        assertNotNull(block, "the block is there");
+        assertTrue(block.offsetOf("uTint") >= 0,
+                "the fragment stage's member is in this stage's block too, got " + block.members());
     }
 
     private static SpirvReflection.Block reflect(String source) {

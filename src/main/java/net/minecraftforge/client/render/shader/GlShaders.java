@@ -395,7 +395,7 @@ public final class GlShaders {
             return;
         }
         SHADERS.put(shader, new Shader(shader, existing.glType(), text, null, "", false,
-                existing.glClipDepth()));
+                existing.glClipDepth(), existing.sharedUniforms()));
     }
 
     /**
@@ -482,6 +482,17 @@ public final class GlShaders {
         return log == null || log.isEmpty() ? 0 : log.length() + 1;
     }
 
+    /**
+     * The compiled module of a shader, for the tests that read what a shader says about itself.
+     *
+     * <p>Public because the tests live in another package: this class is the engine's own, not a mod's API, and the
+     * module it holds is the only way to ask what a shader actually became.</p>
+     */
+    public static byte[] shaderModule(int shader) {
+        Shader existing = SHADERS.get(shader);
+        return existing == null ? null : existing.spirv();
+    }
+
     public static String shaderLog(int shader) {
         Shader existing = SHADERS.get(shader);
         return existing == null ? "" : existing.log();
@@ -499,7 +510,7 @@ public final class GlShaders {
             return;
         }
         SHADERS.put(shader, new Shader(shader, existing.glType(), existing.source(), spirv, "",
-                existing.fixedFunctionMatrix(), existing.glClipDepth()));
+                existing.fixedFunctionMatrix(), existing.glClipDepth(), existing.sharedUniforms()));
     }
 
     /**
