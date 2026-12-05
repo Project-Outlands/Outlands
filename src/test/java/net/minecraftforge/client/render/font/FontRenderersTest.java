@@ -5,7 +5,6 @@ import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.Proxy;
-import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
@@ -21,16 +20,20 @@ import net.minecraft.client.resources.SimpleResource;
 import net.minecraft.client.settings.GameSettings;
 import net.minecraft.util.ResourceLocation;
 import net.minecraft.util.Session;
-import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
+import net.minecraftforge.fml.common.registry.ForgeTestRunner;
+import org.junit.Rule;
+import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
+import org.junit.runner.RunWith;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-class FontRenderersTest {
-    @TempDir Path directory;
+@RunWith(ForgeTestRunner.class)
+public class FontRenderersTest {
+    @Rule public TemporaryFolder directory = new TemporaryFolder();
 
-    @Test void switchesReloadsCancelsAndReleasesThroughPublicApi() {
-        TestClient client = new TestClient(directory.toFile());
+    @Test public void switchesReloadsCancelsAndReleasesThroughPublicApi() {
+        TestClient client = new TestClient(directory.getRoot());
         var created = new ArrayList<TestFont>();
         ResourceLocation custom = new ResourceLocation("test", "custom");
         ResourceLocation alternate = new ResourceLocation("test", "alternate");
