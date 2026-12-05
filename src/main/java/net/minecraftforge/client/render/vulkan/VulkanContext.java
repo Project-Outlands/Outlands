@@ -615,14 +615,15 @@ final class VulkanContext {
 
         // Enable only what the device reports. Asking for an unsupported feature fails device creation, and the
         // interesting case (a non-conformant implementation such as MoltenVK) should degrade with a named reason.
+        //
+        // And enable only what something uses. The 1.2 features below are not enabled: the descriptor set layouts
+        // this backend builds have no indexed or variable-count bindings, and the indirect draw it issues is the
+        // core one, whose count the host already knows. Enabling them would be a claim about the device that
+        // nothing reads - and descriptorIndexing in particular changes how a driver lays out its descriptor sets.
+        // The path that wants indexed descriptors re-enables it there, with the feature it needs.
         VkPhysicalDeviceVulkan12Features enable12 = VkPhysicalDeviceVulkan12Features.calloc(stack)
                 .sType$Default()
-                .bufferDeviceAddress(supported12.bufferDeviceAddress())
-                .descriptorIndexing(supported12.descriptorIndexing())
-                .shaderSampledImageArrayNonUniformIndexing(supported12.shaderSampledImageArrayNonUniformIndexing())
-                .descriptorBindingVariableDescriptorCount(supported12.descriptorBindingVariableDescriptorCount())
-                .runtimeDescriptorArray(supported12.runtimeDescriptorArray())
-                .drawIndirectCount(supported12.drawIndirectCount());
+                .bufferDeviceAddress(supported12.bufferDeviceAddress());
         VkPhysicalDeviceVulkan13Features enable13 = VkPhysicalDeviceVulkan13Features.calloc(stack)
                 .sType$Default()
                 .pNext(enable12.address())
@@ -675,7 +676,8 @@ final class VulkanContext {
         reportMissing("bufferDeviceAddress", supported12.bufferDeviceAddress());
         reportMissing("descriptorIndexing", supported12.descriptorIndexing());
         reportMissing("dynamicRendering", supported13.dynamicRendering());
-        reportMissing("synchronization2", supported13.synchronization2());
+        // synchronization2 is not reported: it is a core 1.3 feature and the backend rejects anything below 1.3
+        // before it gets here, so it cannot be false. A report that cannot fire is a lie about what is checked.
         reportMissing("shaderDemoteToHelperInvocation", supported13.shaderDemoteToHelperInvocation());
         VkDeviceQueueCreateInfo.Buffer queueCreateInfo = VkDeviceQueueCreateInfo.calloc(1, stack);
         queueCreateInfo.get(0)

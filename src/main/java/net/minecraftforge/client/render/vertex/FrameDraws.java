@@ -220,9 +220,24 @@ public final class FrameDraws {
      * <p>Its own operation because Vulkan forbids a dispatch inside a rendering instance: the replay has to end the
      * instance, dispatch, and open another one over the same attachments. That is a property of the command stream,
      * not of the caller, which is why the caller just says "dispatch here".</p>
+     *
+     * @param buffers the storage buffers this dispatch binds, with the access each declares. Resolved when the
+     *                dispatch was recorded rather than at replay, because that is when the declaration exists: the
+     *                shader names its blocks, and the {@link net.minecraftforge.client.render.api.StorageDesc} the mod
+     *                created says whether it reads or writes them. The replay needs both halves to derive the barrier
+     *                instead of flushing every stage
      */
     public record ApiDispatch(net.minecraftforge.client.render.api.Compute compute, int groupsX, int groupsY,
-                              int groupsZ, int stage) implements Operation {}
+                              int groupsZ, java.util.List<BufferUse> buffers, int stage) implements Operation {}
+
+    /**
+     * One storage buffer, and what a shader does to it.
+     *
+     * <p>A pair rather than a bare handle because the access is the half the barrier derivation cannot guess: a
+     * compute shader's writes have to be visible to whatever reads next, and no backend can read a shader's intent,
+     * so the mod declares it on the buffer it created.</p>
+     */
+    public record BufferUse(long buffer, net.minecraftforge.client.render.api.Access access) {}
 
     /**
      * One indirect draw issued through the render API: the parameters come from a buffer a compute pass may have

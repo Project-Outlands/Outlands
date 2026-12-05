@@ -465,6 +465,11 @@ final class VulkanStream implements AutoCloseable {
             boolean voidTarget = false;
             // What the instance is currently open over. A frame starts on the window's image and every switch moves it.
             FrameRenderTarget current = windowTarget;
+            // The last use of every buffer the API lane touched this frame, so a barrier can be derived from what
+            // actually read and wrote rather than flushing every stage. Cleared per frame on purpose: a use in the
+            // previous frame is not something this one can reason about, and treating it as unknown produces the
+            // conservative barrier, which is exactly right for the first use of a buffer in a frame.
+            java.util.Map<Long, BarrierPlan.Tracker> bufferUses = new java.util.HashMap<>();
             FrameDump.maybeDump(ops);
             for (FrameDraws.Operation op : ops) {
                 // A framebuffer with no render target: GL calls it incomplete, and a draw into an incomplete
@@ -642,6 +647,11 @@ final class VulkanStream implements AutoCloseable {
                     if (api == null) {
                         continue;
                     }
+                    // The command buffer is read by the indirect stage, and a compute pass may have written it earlier
+                    // in the same frame. Before this the only barrier was the dispatch's own, which flushed every
+                    // stage; declaring the read is what lets that be a move from one stage to another.
+                    barrierForBuffer(commandBuffer, stack, bufferUses, BarrierPlan.Use.read(indirectOp.commands(),
+                            DRAW_INDIRECT_STAGE, INDIRECT_COMMAND_READ));
                     applyLineWidth(commandBuffer, appliedLineWidth, null);
                     applyBlendConstants(commandBuffer, appliedBlendConstants, null);
                     api.recordIndirect(commandBuffer, slot, indirectOp, current);
@@ -660,9 +670,22 @@ final class VulkanStream implements AutoCloseable {
                     // Vulkan forbids a dispatch inside a rendering instance, so the instance is closed around it and
                     // reopened with LOAD - exactly what a copy needs, for a different reason.
                     vkCmdEndRendering(commandBuffer);
-                    computeBarrier(commandBuffer, stack);
+                    // The barrier before the dispatch, derived from what each buffer's declaration says the shader
+                    // does to it, and from what the frame last did to that buffer. The hand-written version of this
+                    // was ALL_COMMANDS on both sides, which is correct and flushes every stage.
+                    for (FrameDraws.BufferUse use : dispatchOp.buffers()) {
+                        barrierForBuffer(commandBuffer, stack, bufferUses, computeUse(use));
+                    }
                     api.recordDispatch(commandBuffer, slot, dispatchOp);
-                    computeBarrier(commandBuffer, stack);
+                    // What the dispatch wrote is recorded above and made visible to whatever reads it next, which is
+                    // the only place that dependency exists - the old symmetric ALL_COMMANDS here was covering a
+                    // reader it could not name, and the reader is named now.
+                    //
+                    // One dependency does survive, and it is not about the dispatch: the instance below reopens with
+                    // LOAD, so it reads the attachments the draws before the dispatch wrote. Ending an instance is
+                    // not a barrier, so that read needs one - and it can name the two stages that touch attachments
+                    // instead of every stage there is.
+                    attachmentBarrier(commandBuffer, stack);
                     current.beginRendering(commandBuffer);
                     appliedViewport[0] = Integer.MIN_VALUE;
                     appliedScissor[0] = Integer.MIN_VALUE;
@@ -891,26 +914,107 @@ final class VulkanStream implements AutoCloseable {
     }
 
     /**
-     * One memory barrier between the graphics work and a compute dispatch.
+     * Makes the attachment writes before a dispatch visible to the rendering instance that reopens after it.
      *
-     * <p>Deliberately conservative: every write made so far is made visible before the dispatch, and everything the
-     * dispatch writes is visible after it. The API promises that a backend derives synchronisation from the recorded
-     * operations, and this is the smallest honest version of that promise - a per-buffer read/write set is what a later
-     * version would compute, and it can only get cheaper.</p>
+     * <p>This is the one dependency the dispatch itself does not own. The instance is closed around the dispatch and
+     * reopened with {@code LOAD}, which reads the colour and depth attachments the earlier draws wrote - and ending an
+     * instance is not a barrier. The stages named are the two that touch attachments, rather than every stage there
+     * is: nothing else can be the source of an attachment write.</p>
      */
-    private static void computeBarrier(VkCommandBuffer commandBuffer,
-                                       org.lwjgl.system.MemoryStack stack) {
+    private static void attachmentBarrier(VkCommandBuffer commandBuffer,
+                                          org.lwjgl.system.MemoryStack stack) {
+        long attachmentStages = org.lwjgl.vulkan.VK13.VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT
+                | org.lwjgl.vulkan.VK13.VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT
+                | org.lwjgl.vulkan.VK13.VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT;
         org.lwjgl.vulkan.VkMemoryBarrier2.Buffer barrier =
                 org.lwjgl.vulkan.VkMemoryBarrier2.calloc(1, stack);
         barrier.get(0)
                 .sType$Default()
-                .srcStageMask(org.lwjgl.vulkan.VK13.VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT)
-                .srcAccessMask(org.lwjgl.vulkan.VK13.VK_ACCESS_2_MEMORY_WRITE_BIT)
-                .dstStageMask(org.lwjgl.vulkan.VK13.VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT)
-                .dstAccessMask(org.lwjgl.vulkan.VK13.VK_ACCESS_2_MEMORY_READ_BIT
-                        | org.lwjgl.vulkan.VK13.VK_ACCESS_2_MEMORY_WRITE_BIT);
+                .srcStageMask(attachmentStages)
+                .srcAccessMask(org.lwjgl.vulkan.VK13.VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT
+                        | org.lwjgl.vulkan.VK13.VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT)
+                .dstStageMask(attachmentStages)
+                .dstAccessMask(org.lwjgl.vulkan.VK13.VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT
+                        | org.lwjgl.vulkan.VK13.VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT
+                        | org.lwjgl.vulkan.VK13.VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT
+                        | org.lwjgl.vulkan.VK13.VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT);
         org.lwjgl.vulkan.VK13.vkCmdPipelineBarrier2(commandBuffer,
                 org.lwjgl.vulkan.VkDependencyInfo.calloc(stack).sType$Default().pMemoryBarriers(barrier));
+    }
+
+    /** The indirect stage that reads a draw's parameters out of a buffer. */    private static final long DRAW_INDIRECT_STAGE = org.lwjgl.vulkan.VK13.VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT;
+    private static final long INDIRECT_COMMAND_READ = org.lwjgl.vulkan.VK13.VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT;
+
+    /** The stage a dispatch reads and writes its storage buffers at. */
+    private static final long COMPUTE_STAGE = org.lwjgl.vulkan.VK13.VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+
+    /**
+     * The access bits a declared {@link net.minecraftforge.client.render.api.Access} implies for a compute shader.
+     *
+     * <p>Read and write are returned as one mask because the shader decides both: {@code READ} is a read at
+     * {@code SHADER_READ}, {@code WRITE} a write at {@code SHADER_WRITE}. Which of the two a barrier has to name is the
+     * derivation's question, not this mapping's - an {@code Access} describes the shader, not the barrier.</p>
+     */
+    private static long computeAccess(net.minecraftforge.client.render.api.Access access) {
+        return switch (access) {
+            case READ -> org.lwjgl.vulkan.VK13.VK_ACCESS_2_SHADER_READ_BIT;
+            case WRITE -> org.lwjgl.vulkan.VK13.VK_ACCESS_2_SHADER_WRITE_BIT;
+            case READ_WRITE -> org.lwjgl.vulkan.VK13.VK_ACCESS_2_SHADER_READ_BIT
+                    | org.lwjgl.vulkan.VK13.VK_ACCESS_2_SHADER_WRITE_BIT;
+        };
+    }
+
+    /**
+     * The use a dispatch makes of one buffer, as the derivation wants it.
+     *
+     * <p>Read and write are split apart from the declared {@code Access} because a barrier needs them separately: what
+     * has to be made available, and what is performed. A {@code READ_WRITE} buffer is both in the same command, which
+     * is the shape a compute pass that updates its input in place has.</p>
+     */
+    private static BarrierPlan.Use computeUse(FrameDraws.BufferUse use) {
+        long all = computeAccess(use.access());
+        long write = use.access() == net.minecraftforge.client.render.api.Access.READ
+                ? 0L
+                : org.lwjgl.vulkan.VK13.VK_ACCESS_2_SHADER_WRITE_BIT;
+        return new BarrierPlan.Use(use.buffer(), COMPUTE_STAGE, all & ~write, write);
+    }
+
+    /**
+     * Emits the barrier the derivation says this use needs, and records the use.
+     *
+     * <p>Nothing is emitted when the derivation says there is no hazard - two reads of the same buffer, or a second use
+     * at a stage the earlier barrier already covered. That is the whole point: the hand-written version emitted one
+     * {@code ALL_COMMANDS} barrier per dispatch regardless.</p>
+     *
+     * <p>One barrier per buffer rather than one batched call: a buffer's barrier names its own source stage, and the
+     * buffers a dispatch touches generally come from different places. Batching them would need a common source mask,
+     * which is the conservative answer this exists to avoid.</p>
+     */
+    private static void barrierForBuffer(VkCommandBuffer commandBuffer,
+                                          org.lwjgl.system.MemoryStack stack,
+                                          java.util.Map<Long, BarrierPlan.Tracker> trackers,
+                                          BarrierPlan.Use use) {
+        BarrierPlan.Barrier barrier = trackers
+                .computeIfAbsent(use.resource(), BarrierPlan.Tracker::new)
+                .before(use);
+        if (barrier == null) {
+            return;
+        }
+        org.lwjgl.vulkan.VkBufferMemoryBarrier2.Buffer imageBarrier =
+                org.lwjgl.vulkan.VkBufferMemoryBarrier2.calloc(1, stack);
+        imageBarrier.get(0)
+                .sType$Default()
+                .srcStageMask(barrier.srcStage())
+                .srcAccessMask(barrier.srcAccess())
+                .dstStageMask(barrier.dstStage())
+                .dstAccessMask(barrier.dstAccess())
+                .srcQueueFamilyIndex(org.lwjgl.vulkan.VK10.VK_QUEUE_FAMILY_IGNORED)
+                .dstQueueFamilyIndex(org.lwjgl.vulkan.VK10.VK_QUEUE_FAMILY_IGNORED)
+                .buffer(barrier.resource())
+                .offset(0L)
+                .size(org.lwjgl.vulkan.VK10.VK_WHOLE_SIZE);
+        org.lwjgl.vulkan.VK13.vkCmdPipelineBarrier2(commandBuffer, org.lwjgl.vulkan.VkDependencyInfo
+                .calloc(stack).sType$Default().pBufferMemoryBarriers(imageBarrier));
     }
 
     /**

@@ -35,6 +35,7 @@ import net.minecraftforge.client.render.api.Topology;
 import net.minecraftforge.client.render.api.Uniforms;
 import net.minecraftforge.client.render.api.UnsupportedCapability;
 import net.minecraftforge.client.render.shader.GlShaders;
+import net.minecraftforge.client.render.vulkan.shader.SpirvReflection;
 import net.minecraftforge.client.render.stage.FrameBoundaries;
 import net.minecraftforge.client.render.stage.RenderStages;
 import net.minecraftforge.client.render.vertex.AnchoredPasses;
@@ -476,8 +477,33 @@ final class VulkanRenderApi implements RenderApi {
                     + compute);
         }
         record(apiPass, new FrameDraws.ApiDispatch(apiCompute, groups.groupsX(), groups.groupsY(),
-                        groups.groupsZ(), RenderStages.current()),
+                        groups.groupsZ(), storageUses(apiCompute), RenderStages.current()),
                 "a dispatch was recorded outside a frame");
+    }
+
+    /**
+     * The storage buffers a dispatch binds, with each one's declared access.
+     *
+     * <p>Resolved here rather than in the replay because this is where the two halves meet: the pipeline lists the
+     * blocks its shader declares, and the mod's {@link StorageDesc} says whether it reads or writes each. The replay
+     * could look them up again, but then the declaration would be a second lookup that can disagree with the one the
+     * binding did - and the barrier is only as good as the declaration it was derived from.</p>
+     *
+     * <p>A block with no matching {@code Storage} is left out here and refused by the binding at replay, which is
+     * where the error can name the shader's block and the names it tried.</p>
+     */
+    private List<FrameDraws.BufferUse> storageUses(ApiCompute compute) {
+        List<FrameDraws.BufferUse> uses = new ArrayList<>();
+        for (SpirvReflection.Block block : compute.pipeline.blocks()) {
+            ApiStorage storage = storages.get(block.name());
+            if (storage == null) {
+                storage = storages.get(block.blockName());
+            }
+            if (storage != null) {
+                uses.add(new FrameDraws.BufferUse(storage.buffer.handle(), storage.desc.access()));
+            }
+        }
+        return uses;
     }
 
     @Override
