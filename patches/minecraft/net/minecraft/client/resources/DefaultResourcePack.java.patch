@@ -1,0 +1,27 @@
+--- before/net/minecraft/client/resources/DefaultResourcePack.java
++++ after/net/minecraft/client/resources/DefaultResourcePack.java
+@@ -67,7 +67,23 @@
+         try
+         {
+             URL url = DefaultResourcePack.class.getResource(s);
+-            return url != null && FolderResourcePack.validatePath(new File(url.getFile()), s) ? DefaultResourcePack.class.getResourceAsStream(s) : null;
++
++            if (url == null)
++            {
++                return null;
++            }
++
++            // Only a file: URL can leave the class path entry it came from. Validation costs a
++            // File.getCanonicalPath, which resolves every path component with a syscall; on a launch that serves the
++            // vanilla assets out of the client jar it was measured at 1.8 s, all of it spent on jar: URLs, where the
++            // check cannot fail - a jar entry is looked up by name, so a ".." in the path is just a name that matches
++            // nothing.
++            if (!"file".equals(url.getProtocol()))
++            {
++                return DefaultResourcePack.class.getResourceAsStream(s);
++            }
++
++            return FolderResourcePack.validatePath(new File(url.getFile()), s) ? DefaultResourcePack.class.getResourceAsStream(s) : null;
+         }
+         catch (IOException ioexception)
+         {
