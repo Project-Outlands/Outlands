@@ -15,9 +15,12 @@ import net.minecraft.util.ResourceLocation;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
-/** Client-thread registration and selection of Minecraft's shared fonts. */
+/**
+ * Client-thread registration and selection of Minecraft's shared fonts. Chat and text fields refresh
+ * their layout after a switch; screens with other cached measurements may need to be reopened.
+ */
 public final class FontRenderers {
-    private static final Logger LOG = LogManager.getLogger("Outlands Fonts");
+    static final Logger LOG = LogManager.getLogger("Outlands Fonts");
     private static final ResourceLocation VANILLA = new ResourceLocation("minecraft", "vanilla");
     private static final Map<FontRole, Map<ResourceLocation, Entry>> OPTIONS = new EnumMap<>(FontRole.class);
     private static final EnumMap<FontRole, SwitchingFontRenderer> FONTS = new EnumMap<>(FontRole.class);
@@ -152,11 +155,8 @@ public final class FontRenderers {
     }
 
     private static void apply(Map<FontRole, ResourceLocation> choices) throws IOException {
-        var staged = FontChange.prepare(choices, ACTIVE, SAVED, config(client()), FontRenderers::prepare, FontRenderers::release);
-        var old = new EnumMap<FontRole, FontRenderer>(FontRole.class);
-        staged.forEach((role, font) -> old.put(role, FONTS.get(role).replace(font)));
-        ACTIVE.putAll(choices);
-        old.values().forEach(FontRenderers::release);
+        var staged = FontChange.apply(choices, ACTIVE, SAVED, config(client()), FontRenderers::prepare,
+                (role, font) -> FONTS.get(role).replace(font), FontRenderers::release);
         if (staged.containsKey(FontRole.DEFAULT)) refreshChat();
     }
 
@@ -176,7 +176,7 @@ public final class FontRenderers {
 
     /** Releases active resources before Minecraft destroys the client graphics context. */
     public static void shutdown() {
-        FONTS.values().forEach(font -> release(font.current()));
+        FONTS.values().forEach(FontRenderers::release);
         FONTS.clear();
         while (!REQUESTS.isEmpty()) REQUESTS.removeFirst().result.cancel(false);
     }

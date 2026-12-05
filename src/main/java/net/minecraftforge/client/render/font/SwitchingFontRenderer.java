@@ -1,15 +1,16 @@
 package net.minecraftforge.client.render.font;
 
 import java.util.List;
+import java.util.Objects;
 import net.minecraft.client.gui.FontRenderer;
 import net.minecraft.client.renderer.texture.TextureManager;
 import net.minecraft.client.resources.IResourceManager;
 import net.minecraft.client.settings.GameSettings;
 import net.minecraft.util.ResourceLocation;
 
-final class SwitchingFontRenderer extends FontRenderer {
+final class SwitchingFontRenderer extends FontRenderer implements AutoCloseable {
     private FontRenderer current;
-    long version;
+    volatile long version;
 
     SwitchingFontRenderer(GameSettings settings, ResourceLocation texture, TextureManager textures, FontRenderer initial) {
         super(settings, texture, textures, false);
@@ -17,6 +18,7 @@ final class SwitchingFontRenderer extends FontRenderer {
     }
 
     FontRenderer replace(FontRenderer next) {
+        Objects.requireNonNull(next, "Replacement font");
         FontRenderer old = current;
         next.fontRandom = fontRandom;
         FONT_HEIGHT = next.FONT_HEIGHT;
@@ -27,8 +29,13 @@ final class SwitchingFontRenderer extends FontRenderer {
 
     FontRenderer current() {
         current.fontRandom = fontRandom;
-        current.FONT_HEIGHT = FONT_HEIGHT;
         return current;
+    }
+
+    @Override public void close() {
+        FontRenderer retired = current;
+        current = null;
+        FontRenderers.release(retired);
     }
 
     @Override public void onResourceManagerReload(IResourceManager resources) {

@@ -11,12 +11,8 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Properties;
 import net.minecraft.util.ResourceLocation;
-import org.apache.logging.log4j.LogManager;
-import org.apache.logging.log4j.Logger;
 
 final class FontPreferences {
-    private static final Logger LOG = LogManager.getLogger("Outlands Fonts");
-
     private FontPreferences() {}
 
     static Map<FontRole, ResourceLocation> load(Path file) {
@@ -26,7 +22,7 @@ final class FontPreferences {
         } catch (NoSuchFileException absent) {
             return Map.of();
         } catch (IOException | IllegalArgumentException failure) {
-            LOG.warn("Cannot read font selections from {}; using defaults", file, failure);
+            FontRenderers.LOG.warn("Cannot read font selections from {}; using defaults", file, failure);
             return Map.of();
         }
         var result = new EnumMap<FontRole, ResourceLocation>(FontRole.class);

@@ -2,6 +2,7 @@ package net.minecraftforge.client.render.font;
 
 import java.util.EnumMap;
 import java.util.List;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import net.minecraft.client.gui.FontRenderer;
@@ -9,7 +10,6 @@ import net.minecraft.client.gui.GuiButton;
 import net.minecraft.client.gui.GuiScreen;
 import net.minecraft.client.resources.I18n;
 import net.minecraft.util.ResourceLocation;
-import org.apache.logging.log4j.LogManager;
 import org.lwjgl.input.Keyboard;
 
 /** The client language menu's font chooser. Closing the screen discards its private previews. */
@@ -40,9 +40,23 @@ public final class FontSelectionScreen extends GuiScreen {
     }
 
     private String label(FontRole role) {
-        var option = FontRenderers.available(role).stream().filter(o -> o.id().equals(selection.get(role))).findFirst().orElseThrow();
+        List<FontRenderers.Option> options = FontRenderers.available(role);
+        int index = optionIndex(options, selection.get(role));
+        if (index < 0) {
+            index = 0;
+            selection.put(role, options.getFirst().id());
+            versions.remove(role);
+        }
+        var option = options.get(index);
         String key = role == FontRole.DEFAULT ? "outlands.font.default" : "outlands.font.enchanting";
         return fontRenderer.trimStringToWidth(I18n.format(key, I18n.format(option.translationKey())), 290);
+    }
+
+    private static int optionIndex(List<FontRenderers.Option> options, ResourceLocation id) {
+        for (int index = 0; index < options.size(); index++) {
+            if (options.get(index).id().equals(id)) return index;
+        }
+        return -1;
     }
 
     @Override protected void actionPerformed(GuiButton button) {
@@ -56,8 +70,7 @@ public final class FontSelectionScreen extends GuiScreen {
         } else {
             FontRole role = FontRole.values()[button.id];
             List<FontRenderers.Option> options = FontRenderers.available(role);
-            int index = 0;
-            while (!options.get(index).id().equals(selection.get(role))) index++;
+            int index = optionIndex(options, selection.get(role));
             selection.put(role, options.get((index + 1) % options.size()).id());
             button.displayString = label(role);
             applyError = null;
@@ -67,19 +80,21 @@ public final class FontSelectionScreen extends GuiScreen {
     }
 
     @Override public void updateScreen() {
+        // updateScreen runs while the game is paused, allowing pending requests to complete here.
         if (pending != null && pending.isDone()) {
             CompletableFuture<Void> completed = pending;
             pending = null;
+            try {
+                completed.join();
+            } catch (CompletionException failure) {
+                applyError = failure.getCause().getMessage();
+            } catch (CancellationException failure) {
+                applyError = failure.toString();
+                FontRenderers.LOG.warn("Font selection cancelled", failure);
+            }
             if (!completed.isCompletedExceptionally()) {
                 mc.displayGuiScreen(parent);
                 return;
-            }
-            if (!completed.isCancelled()) {
-                try {
-                    completed.join();
-                } catch (CompletionException failure) {
-                    applyError = failure.getCause().getMessage();
-                }
             }
         }
         updatePreviews();
@@ -125,7 +140,7 @@ public final class FontSelectionScreen extends GuiScreen {
     private void previewFailed(FontRole role, Throwable failure) {
         FontRenderers.release(previews.remove(role));
         errors.put(role, selection.get(role) + ": " + failure.getMessage());
-        LogManager.getLogger("Outlands Fonts").error("Preview failed for {}: {}", role, selection.get(role), failure);
+        FontRenderers.LOG.error("Preview failed for {}: {}", role, selection.get(role), failure);
     }
 
     @Override public void drawScreen(int mouseX, int mouseY, float partialTicks) {
@@ -136,8 +151,9 @@ public final class FontSelectionScreen extends GuiScreen {
         for (FontRole role : FontRole.values()) {
             try {
                 FontRenderer active = activeFont(role);
-                if (!errors.containsKey(role) && Long.valueOf(FontRenderers.layoutVersion(active)).equals(versions.get(role))) {
-                    FontRenderer sample = previews.getOrDefault(role, active);
+                if (!errors.containsKey(role)) {
+                    FontRenderer sample = Long.valueOf(FontRenderers.layoutVersion(active)).equals(versions.get(role))
+                            ? previews.getOrDefault(role, active) : active;
                     String text = I18n.format(role == FontRole.DEFAULT ? "outlands.font.sample" : "outlands.font.glyphs");
                     for (String line : sample.listFormattedStringToWidth(text, 288)) {
                         if (y + sample.FONT_HEIGHT > height - 64) break;
