@@ -341,7 +341,8 @@ public class EventBus implements IEventExceptionHandler
             Throwables.throwIfUnchecked(throwable);
             throw new RuntimeException(throwable);
         }
-        return event.isCancelable() && event.isCanceled();
+        // Same ordering as ASMEventHandler: and-ed terms, so the cheap field read first.
+        return event.isCanceled() && event.isCancelable();
     }
 
     public void shutdown()

@@ -190,6 +190,34 @@ public class EventBusTest {
     }
 
     @Test
+    public void canceledEventIsSkippedWhenReceiveCanceledIsFalse() {
+        // The dispatch checks !canceled, !cancelable and receiveCanceled in that order now. The three terms are
+        // or-ed, so the answer must not depend on the order - but the short circuit does, so pin the outcome.
+        var bus = new EventBus();
+        var listener = new CancelableEvents.SkipCanceled();
+        bus.register(listener);
+
+        var canceled = new CancelableEvents.CancelableEvent();
+        canceled.setCanceled(true);
+        bus.post(canceled);
+        Assertions.assertEquals(0, listener.calls, "a canceled event must not reach receiveCanceled = false");
+
+        bus.post(new CancelableEvents.CancelableEvent());
+        Assertions.assertEquals(1, listener.calls, "an uncanceled event must reach it");
+    }
+
+    @Test
+    public void nonCancelableEventReachesListenerWithReceiveCanceledFalse() {
+        // Nothing can cancel this class, so the cancelable lookup is never consulted and the listener always runs.
+        var bus = new EventBus();
+        var listener = new CancelableEvents.NonCancelableListener();
+        bus.register(listener);
+
+        bus.post(new CancelableEvents.NonCancelableEvent());
+        Assertions.assertEquals(1, listener.calls);
+    }
+
+    @Test
     public void handWrittenCancelableOverrideWins() {
         // A handwritten override must beat the annotation probe, which only answers for classes using the base impl.
         var event = new CancelableEvents.HandWritten();

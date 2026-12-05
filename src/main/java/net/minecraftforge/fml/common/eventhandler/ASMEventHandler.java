@@ -74,7 +74,11 @@ public class ASMEventHandler implements IEventListener
             ThreadContext.put("mod", owner == null ? "" : owner.getName());
         if (handler != null)
         {
-            if (!event.isCancelable() || !event.isCanceled() || subInfo.receiveCanceled())
+            // isCanceled() is a field read, isCancelable() resolves the event class through a
+            // ClassValue. An event that was never cancelled is dispatched either way, so asking the
+            // cheap one first keeps the lookup off the path every event takes. The three terms are
+            // ORed, so the order does not change the answer.
+            if (!event.isCanceled() || !event.isCancelable() || subInfo.receiveCanceled())
             {
                 handler.accept(event);
             }

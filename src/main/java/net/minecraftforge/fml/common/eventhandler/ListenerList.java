@@ -33,6 +33,10 @@ public class ListenerList
 
     @Nullable
     private final ListenerList parent;
+    /** Whether the event class carries {@code @Cancelable}; mirrors the annotation chain walk. */
+    private final boolean cancelable;
+    /** Whether the event class carries {@code @HasResult}, same rule. */
+    private final boolean hasResult;
     private ListenerListInst[] lists = new ListenerListInst[0];
 
     public ListenerList()
@@ -42,10 +46,27 @@ public class ListenerList
 
     public ListenerList(@Nullable ListenerList parent)
     {
+        this(parent, false, false);
+    }
+
+    public ListenerList(@Nullable ListenerList parent, boolean cancelable, boolean hasResult)
+    {
         // parent needs to be set before resize !
         this.parent = parent;
+        this.cancelable = cancelable;
+        this.hasResult = hasResult;
         extendMasterList(this);
         resizeLists(maxSize);
+    }
+
+    public boolean cancelable()
+    {
+        return cancelable;
+    }
+
+    public boolean hasResult()
+    {
+        return hasResult;
     }
 
     private synchronized static void extendMasterList(ListenerList inst)
