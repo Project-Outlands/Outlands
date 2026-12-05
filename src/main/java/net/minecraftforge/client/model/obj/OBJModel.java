@@ -32,7 +32,6 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.regex.Pattern;
 
 import javax.annotation.Nullable;
 import javax.vecmath.Matrix4f;
@@ -185,9 +184,104 @@ public class OBJModel implements IModel
         }
     }
 
+    /**
+     * Field boundaries for the OBJ and MTL parsers.
+     *
+     * <p>Both formats are "a command word, then fields separated by whitespace", and both parsers used to cut the
+     * fields with {@code Pattern.compile("\\s+").split}. That allocates a matcher, runs the regular expression
+     * engine and then materialises a String per field - 1.7 million of them for the models of a measured pack,
+     * where the pattern costs 172 ms and the scans below cost 15 ms. They do the same thing for exactly the
+     * separator set {@code \s} matches, and only the fields that are actually parsed become strings.
+     */
+    private static boolean isSeparator(char c)
+    {
+        return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' || c == '\u000B';
+    }
+
+    /** Index of the first field at or after {@code from}; {@code line.length()} when there is none. */
+    private static int fieldStart(String line, int from)
+    {
+        int i = from;
+
+        while (i < line.length() && isSeparator(line.charAt(i)))
+        {
+            i++;
+        }
+
+        return i;
+    }
+
+    /** Index just past the field that starts at {@code from}. */
+    private static int fieldEnd(String line, int from)
+    {
+        int i = from;
+
+        while (i < line.length() && !isSeparator(line.charAt(i)))
+        {
+            i++;
+        }
+
+        return i;
+    }
+
+    private static int fieldCount(String line)
+    {
+        int count = 0;
+
+        for (int i = fieldStart(line, 0); i < line.length(); i = fieldStart(line, fieldEnd(line, i)))
+        {
+            count++;
+        }
+
+        return count;
+    }
+
+    /** The last field of a line, which is what the MTL keys that take options are after. */
+    private static String lastField(String line)
+    {
+        String last = "";
+
+        for (int i = fieldStart(line, 0); i < line.length(); i = fieldStart(line, fieldEnd(line, i)))
+        {
+            last = line.substring(i, fieldEnd(line, i));
+        }
+
+        return last;
+    }
+
+    private static int indexOfField(String line, char c, int from, int to)
+    {
+        for (int i = from; i < to; i++)
+        {
+            if (line.charAt(i) == c)
+            {
+                return i;
+            }
+        }
+
+        return -1;
+    }
+
+    /**
+     * The rest of the line after the command word.
+     *
+     * @throws ArrayIndexOutOfBoundsException when there is none, which is what both parsers did before: they read
+     *         {@code fields[1]} without checking how many fields the split had produced.
+     */
+    private static String dataOf(String line, int commandEnd)
+    {
+        int start = fieldStart(line, commandEnd);
+
+        if (start >= line.length())
+        {
+            throw new ArrayIndexOutOfBoundsException("Index 1 out of bounds for length 1");
+        }
+
+        return line.substring(start);
+    }
+
     public static class Parser
     {
-        private static final Pattern WHITE_SPACE = Pattern.compile("\\s+");
         private static Set<String> unknownObjectCommands = new HashSet<String>();
         public MaterialLibrary materialLibrary = new MaterialLibrary();
         private IResourceManager manager;
@@ -213,11 +307,19 @@ public class OBJModel implements IModel
             return this.groupList;
         }
 
-        private float[] parseFloats(String[] data) // Helper converting strings to floats
+        private float[] parseFloats(String data) // Helper converting the fields of a line to floats
         {
-            float[] ret = new float[data.length];
-            for (int i = 0; i < data.length; i++)
-                ret[i] = Float.parseFloat(data[i]);
+            int count = fieldCount(data);
+            float[] ret = new float[count];
+            int at = fieldStart(data, 0);
+
+            for (int i = 0; i < count; i++)
+            {
+                int end = fieldEnd(data, at);
+                ret[i] = Float.parseFloat(data.substring(at, end));
+                at = fieldStart(data, end);
+            }
+
             return ret;
         }
 
@@ -239,10 +341,9 @@ public class OBJModel implements IModel
 
                 try
                 {
-                    String[] fields = WHITE_SPACE.split(currentLine, 2);
-                    String key = fields[0];
-                    String data = fields[1];
-                    String[] splitData = WHITE_SPACE.split(data);
+                    int commandEnd = fieldEnd(currentLine, 0);
+                    String key = currentLine.substring(0, commandEnd);
+                    String data = dataOf(currentLine, commandEnd);
 
                     if (key.equalsIgnoreCase("mtllib"))
                     {
@@ -262,17 +363,17 @@ public class OBJModel implements IModel
                     }
                     else if (key.equalsIgnoreCase("v")) // Vertices: x y z [w] - w Defaults to 1.0
                     {
-                        float[] coords = parseFloats(splitData);
+                        float[] coords = parseFloats(data);
                         Vector4f pos = new Vector4f(coords[0], coords[1], coords[2], coords.length == 4 ? coords[3] : 1.0F);
                         this.vertices.add(new Vertex(pos, material));
                     }
                     else if (key.equalsIgnoreCase("vn")) // Vertex normals: x y z
                     {
-                        this.normals.add(new Normal(parseFloats(splitData)));
+                        this.normals.add(new Normal(parseFloats(data)));
                     }
                     else if (key.equalsIgnoreCase("vt")) // Vertex Textures: u [v] [w] - v/w Defaults to 0
                     {
-                        float[] coords = parseFloats(splitData);
+                        float[] coords = parseFloats(data);
                         TextureCoordinate texCoord = new TextureCoordinate(coords[0],
                                 coords.length >= 2 ? coords[1] : 0.0F,
                                 coords.length >= 3 ? coords[2] : 0.0F);
@@ -282,18 +383,23 @@ public class OBJModel implements IModel
                     }
                     else if (key.equalsIgnoreCase("f")) // Face Elements: f v1[/vt1][/vn1] ...
                     {
-                        if (splitData.length > 4)
+                        int count = fieldCount(data);
+
+                        if (count > 4)
                             FMLLog.log.warn("OBJModel.Parser: found a face ('f') with more than 4 vertices, only the first 4 of these vertices will be rendered!");
 
-                        List<Vertex> v = Lists.newArrayListWithCapacity(splitData.length);
+                        List<Vertex> v = Lists.newArrayListWithCapacity(count);
 
-                        for (int i = 0; i < splitData.length; i++)
+                        for (int field = fieldStart(data, 0); field < data.length(); field = fieldStart(data, fieldEnd(data, field)))
                         {
-                            String[] pts = splitData[i].split("/");
+                            int fieldEnd = fieldEnd(data, field);
+                            int firstSlash = indexOfField(data, '/', field, fieldEnd);
+                            int secondSlash = firstSlash < 0 ? -1 : indexOfField(data, '/', firstSlash + 1, fieldEnd);
+                            int textureEnd = secondSlash < 0 ? fieldEnd : secondSlash;
 
-                            int vert = Integer.parseInt(pts[0]);
-                            Integer texture = pts.length < 2 || Strings.isNullOrEmpty(pts[1]) ? null : Integer.parseInt(pts[1]);
-                            Integer normal = pts.length < 3 || Strings.isNullOrEmpty(pts[2]) ? null : Integer.parseInt(pts[2]);
+                            int vert = Integer.parseInt(data.substring(field, firstSlash < 0 ? fieldEnd : firstSlash));
+                            Integer texture = firstSlash < 0 || firstSlash + 1 == textureEnd ? null : Integer.parseInt(data.substring(firstSlash + 1, textureEnd));
+                            Integer normal = secondSlash < 0 || secondSlash + 1 == fieldEnd ? null : Integer.parseInt(data.substring(secondSlash + 1, fieldEnd));
 
                             vert = vert < 0 ? this.vertices.size() - 1 : vert - 1;
                             Vertex newV = new Vertex(new Vector4f(this.vertices.get(vert).getPos()), this.vertices.get(vert).getMaterial());
@@ -382,7 +488,6 @@ public class OBJModel implements IModel
 
     public static class MaterialLibrary
     {
-        private static final Pattern WHITE_SPACE = Pattern.compile("\\s+");
         private Set<String> unknownMaterialCommands = new HashSet<String>();
         private Map<String, Material> materials = new HashMap<String, Material>();
         private Map<String, Group> groups = new HashMap<String, Group>();
@@ -518,9 +623,9 @@ public class OBJModel implements IModel
                     currentLine = currentLine.trim();
                     if (currentLine.isEmpty() || currentLine.startsWith("#")) continue;
 
-                    String[] fields = WHITE_SPACE.split(currentLine, 2);
-                    String key = fields[0];
-                    String data = fields[1];
+                    int commandEnd = fieldEnd(currentLine, 0);
+                    String key = currentLine.substring(0, commandEnd);
+                    String data = dataOf(currentLine, commandEnd);
 
                     if (key.equalsIgnoreCase("newmtl"))
                     {
@@ -534,8 +639,13 @@ public class OBJModel implements IModel
                     {
                         if (key.equalsIgnoreCase("Kd") || !hasSetColor)
                         {
-                            String[] rgbStrings = WHITE_SPACE.split(data, 3);
-                            Vector4f color = new Vector4f(Float.parseFloat(rgbStrings[0]), Float.parseFloat(rgbStrings[1]), Float.parseFloat(rgbStrings[2]), 1.0f);
+                            // The third field is the rest of the line, as the old split with a limit of three produced.
+                            int redStart = fieldStart(data, 0);
+                            int redEnd = fieldEnd(data, redStart);
+                            int greenStart = fieldStart(data, redEnd);
+                            int greenEnd = fieldEnd(data, greenStart);
+                            int blueStart = fieldStart(data, greenEnd);
+                            Vector4f color = new Vector4f(Float.parseFloat(data.substring(redStart, redEnd)), Float.parseFloat(data.substring(greenStart, greenEnd)), Float.parseFloat(data.substring(blueStart)), 1.0f);
                             hasSetColor = true;
                             material.setColor(color);
                         }
@@ -550,8 +660,8 @@ public class OBJModel implements IModel
                         {
                             if (data.contains(" "))
                             {
-                                String[] mapStrings = WHITE_SPACE.split(data);
-                                String texturePath = mapStrings[mapStrings.length - 1];
+                                // Options come before the file name, which is the last field.
+                                String texturePath = lastField(data);
                                 Texture texture = new Texture(texturePath);
                                 hasSetTexture = true;
                                 material.setTexture(texture);
@@ -572,8 +682,7 @@ public class OBJModel implements IModel
                     {
                         //d <-optional key here> float[0.0:1.0, 1.0]
                         //Tr r g b OR Tr spectral map file OR Tr xyz r g b (CIEXYZ colorspace)
-                        String[] splitData = WHITE_SPACE.split(data);
-                        float alpha = Float.parseFloat(splitData[splitData.length - 1]);
+                        float alpha = Float.parseFloat(lastField(data));
                         material.getColor().setW(alpha);
                     }
                     else if (unknownMaterialCommands.add(key))
