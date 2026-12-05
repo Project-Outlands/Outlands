@@ -1,7 +1,6 @@
 package net.minecraftforge.client.render.font;
 
 import java.io.IOException;
-import java.io.UncheckedIOException;
 import java.nio.file.Path;
 import java.util.ArrayDeque;
 import java.util.EnumMap;
@@ -80,16 +79,12 @@ public final class FontRenderers {
         return OPTIONS.get(role).containsKey(saved) ? null : saved;
     }
 
-    /** Called by Minecraft during initialization before registering the returned reload listener. */
+    /** Called before registering the returned reload listener. Unreadable or malformed preferences use defaults. */
     public static FontRenderer initialize(FontRole role) {
         Minecraft mc = client();
         if (!frozen) {
             frozen = true;
-            try {
-                SAVED.putAll(FontPreferences.load(config(mc)));
-            } catch (IOException e) {
-                throw new UncheckedIOException("Cannot read font selections", e);
-            }
+            SAVED.putAll(FontPreferences.load(config(mc)));
         }
         ResourceLocation id = SAVED.getOrDefault(role, VANILLA);
         if (!OPTIONS.get(role).containsKey(id)) {

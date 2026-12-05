@@ -3,6 +3,7 @@ package net.minecraftforge.client.render.font;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import net.minecraft.client.gui.FontRenderer;
 import net.minecraft.client.gui.GuiButton;
 import net.minecraft.client.gui.GuiScreen;
@@ -35,6 +36,7 @@ public final class FontSelectionScreen extends GuiScreen {
         }
         addButton(new GuiButton(2, x - 150, height - 26, 148, 20, I18n.format("outlands.font.apply")));
         addButton(new GuiButton(3, x + 2, height - 26, 148, 20, I18n.format("gui.cancel")));
+        updatePreviews();
     }
 
     private String label(FontRole role) {
@@ -48,13 +50,9 @@ public final class FontSelectionScreen extends GuiScreen {
         if (button.id == 3) {
             mc.displayGuiScreen(parent);
         } else if (button.id == 2) {
+            if (!errors.isEmpty()) return;
+            applyError = null;
             pending = FontRenderers.select(selection);
-            pending.whenComplete((ignored, error) -> {
-                pending = null;
-                if (mc.currentScreen != this) return;
-                if (error == null) mc.displayGuiScreen(parent);
-                else applyError = error.getMessage();
-            });
         } else {
             FontRole role = FontRole.values()[button.id];
             List<FontRenderers.Option> options = FontRenderers.available(role);
@@ -64,7 +62,27 @@ public final class FontSelectionScreen extends GuiScreen {
             button.displayString = label(role);
             applyError = null;
             versions.remove(role);
+            updatePreviews();
         }
+    }
+
+    @Override public void updateScreen() {
+        if (pending != null && pending.isDone()) {
+            CompletableFuture<Void> completed = pending;
+            pending = null;
+            if (!completed.isCompletedExceptionally()) {
+                mc.displayGuiScreen(parent);
+                return;
+            }
+            if (!completed.isCancelled()) {
+                try {
+                    completed.join();
+                } catch (CompletionException failure) {
+                    applyError = failure.getCause().getMessage();
+                }
+            }
+        }
+        updatePreviews();
     }
 
     @Override protected void keyTyped(char ch, int key) {
@@ -73,13 +91,28 @@ public final class FontSelectionScreen extends GuiScreen {
 
     @Override public void onGuiClosed() {
         if (pending != null) pending.cancel(false);
+        pending = null;
         previews.values().forEach(FontRenderers::release);
         previews.clear();
         versions.clear();
     }
 
-    private FontRenderer preview(FontRole role) {
-        FontRenderer active = role == FontRole.DEFAULT ? mc.fontRenderer : mc.standardGalacticFontRenderer;
+    private FontRenderer activeFont(FontRole role) {
+        return role == FontRole.DEFAULT ? mc.fontRenderer : mc.standardGalacticFontRenderer;
+    }
+
+    private void updatePreviews() {
+        for (FontRole role : FontRole.values()) {
+            try {
+                updatePreview(role);
+            } catch (RuntimeException | LinkageError failure) {
+                previewFailed(role, failure);
+            }
+        }
+    }
+
+    private void updatePreview(FontRole role) {
+        FontRenderer active = activeFont(role);
         long version = FontRenderers.layoutVersion(active);
         if (!Long.valueOf(version).equals(versions.put(role, version))) {
             FontRenderers.release(previews.remove(role));
@@ -87,7 +120,12 @@ public final class FontSelectionScreen extends GuiScreen {
             if (!selection.get(role).equals(FontRenderers.activeId(role)))
                 previews.put(role, FontRenderers.prepare(role, selection.get(role)));
         }
-        return previews.getOrDefault(role, active);
+    }
+
+    private void previewFailed(FontRole role, Throwable failure) {
+        FontRenderers.release(previews.remove(role));
+        errors.put(role, selection.get(role) + ": " + failure.getMessage());
+        LogManager.getLogger("Outlands Fonts").error("Preview failed for {}: {}", role, selection.get(role), failure);
     }
 
     @Override public void drawScreen(int mouseX, int mouseY, float partialTicks) {
@@ -97,8 +135,9 @@ public final class FontSelectionScreen extends GuiScreen {
         int y = 78;
         for (FontRole role : FontRole.values()) {
             try {
-                FontRenderer sample = preview(role);
-                if (!errors.containsKey(role)) {
+                FontRenderer active = activeFont(role);
+                if (!errors.containsKey(role) && Long.valueOf(FontRenderers.layoutVersion(active)).equals(versions.get(role))) {
+                    FontRenderer sample = previews.getOrDefault(role, active);
                     String text = I18n.format(role == FontRole.DEFAULT ? "outlands.font.sample" : "outlands.font.glyphs");
                     for (String line : sample.listFormattedStringToWidth(text, 288)) {
                         if (y + sample.FONT_HEIGHT > height - 64) break;
@@ -107,9 +146,7 @@ public final class FontSelectionScreen extends GuiScreen {
                     }
                 }
             } catch (RuntimeException | LinkageError failure) {
-                FontRenderers.release(previews.remove(role));
-                errors.put(role, selection.get(role) + ": " + failure.getMessage());
-                LogManager.getLogger("Outlands Fonts").error("Preview failed for {}: {}", role, selection.get(role), failure);
+                previewFailed(role, failure);
             }
             ResourceLocation missing = FontRenderers.missingId(role);
             if (missing != null) {
