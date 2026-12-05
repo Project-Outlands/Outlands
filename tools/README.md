@@ -49,6 +49,14 @@ names in a production launch, vanilla code does not (`Minecraft.runGameLoop` is
 the class name for vanilla classes. If a phase shows up as `other` or `unclassified` with real
 time in it, the top frames under it say which marker is missing.
 
+Read the totals, not the per-frame shares. JFR's method sampler takes its sample when the target
+thread reaches a safepoint poll, so short methods that are called very often collect more samples
+than the time they hold: `-XX:+DebugNonSafepoints` makes the *stack* accurate, it does not move the
+sample point. A measured example - removing `ClassValue` lookups from event dispatch deleted 3.4 s
+of sampled time (12.4% -> 0.6% of samples) while the startup's CPU time moved by 0.3 s and its wall
+clock by about 1 s. Per-frame numbers compare one build against another; the CPU total from
+`ThreadCPULoad` and the window clock are what a change is actually worth.
+
 Sampling: 5 ms for both the Java and the native method sampler. The two are complementary — a
 thread in Java produces `jdk.ExecutionSample`, a thread inside a native method produces
 `jdk.NativeMethodSample`, so `samples * period` per thread adds up to its lifetime. The period is
