@@ -116,11 +116,18 @@ final class VulkanContext {
      */
     private final float lineWidthMin;
     private final float lineWidthMax;
+    /**
+     * The device's pipeline cache, kept across runs.
+     *
+     * <p>Owned here rather than by a stream: it is a property of the device - created with it, saved before it is
+     * destroyed - and every pipeline the backend builds, on either lane, is created through it.</p>
+     */
+    private final VulkanPipelineCache pipelineCache;
 
     private VulkanContext(VkInstance instance, long debugMessenger, long surface, VkPhysicalDevice physicalDevice,
                           VkDevice device, VkQueue graphicsQueue, int graphicsFamily, String deviceName,
                           boolean multiDrawIndirect, boolean drawIndirectFirstInstance, boolean fillModeNonSolid,
-                          float lineWidthMin, float lineWidthMax) {
+                          float lineWidthMin, float lineWidthMax, VulkanPipelineCache pipelineCache) {
         this.instance = instance;
         this.debugMessenger = debugMessenger;
         this.surface = surface;
@@ -134,6 +141,7 @@ final class VulkanContext {
         this.fillModeNonSolid = fillModeNonSolid;
         this.lineWidthMin = lineWidthMin;
         this.lineWidthMax = lineWidthMax;
+        this.pipelineCache = pipelineCache;
     }
 
     /**
@@ -403,11 +411,18 @@ final class VulkanContext {
                             VulkanProbe.version(properties.apiVersion()),
                             deviceResult.multiDrawIndirect(), deviceResult.drawIndirectFirstInstance(),
                             deviceResult.fillModeNonSolid());
+                    // Created here rather than lazily: the first pipeline is built during the first frame, and a cache
+                    // made after that would miss the compilation it exists to avoid.
+                    VulkanPipelineCache pipelineCache = VulkanPipelineCache.create(device, properties,
+                            VulkanPipelineCache.file());
+                    VulkanPipeline.setPipelineCache(pipelineCache.handle());
+                    LOGGER.info("{}", pipelineCache.report());
                     return new VulkanContext(instance, debugMessenger, surface, physicalDevice, device, queue,
                             graphicsFamily, properties.deviceNameString(),
                             deviceResult.multiDrawIndirect(), deviceResult.drawIndirectFirstInstance(),
                             deviceResult.fillModeNonSolid(),
-                            properties.limits().lineWidthRange(0), properties.limits().lineWidthRange(1));
+                            properties.limits().lineWidthRange(0), properties.limits().lineWidthRange(1),
+                            pipelineCache);
                 } catch (RuntimeException e) {
                     vkDestroySurfaceKHR(instance, surface, null);
                     throw e;
@@ -424,6 +439,13 @@ final class VulkanContext {
 
     /** Destroys the device, surface and instance, in that order. */
     void close() {
+        // Before the device: the save asks the driver for the cache's bytes through the handle, and destroying the
+        // device first would either fail or hand back a handle the driver has already recycled.
+        VulkanPipeline.setPipelineCache(0L);
+        int written = pipelineCache.close();
+        if (written > 0) {
+            LOGGER.info("pipeline cache: wrote {} bytes to {}", written, VulkanPipelineCache.FILE);
+        }
         vkDestroyDevice(device, null);
         vkDestroySurfaceKHR(instance, surface, null);
         if (debugMessenger != 0L) {

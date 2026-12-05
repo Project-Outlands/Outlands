@@ -122,8 +122,9 @@ final class VulkanCompute implements AutoCloseable {
             VkComputePipelineCreateInfo.Buffer info = VkComputePipelineCreateInfo.calloc(1, stack);
             info.get(0).sType$Default().stage(stage.get(0)).layout(pipelineLayout);
             LongBuffer pipelineOut = stack.mallocLong(1);
-            VkCheck.check(vkCreateComputePipelines(device, org.lwjgl.vulkan.VK10.VK_NULL_HANDLE, info, null,
-                    pipelineOut), "vkCreateComputePipelines");
+            VkCheck.check(vkCreateComputePipelines(device,
+                    net.minecraftforge.client.render.vulkan.VulkanPipeline.pipelineCache(), info, null, pipelineOut),
+                    "vkCreateComputePipelines");
             pipeline = pipelineOut.get(0);
         } catch (RuntimeException e) {
             for (long layout : setLayouts) {

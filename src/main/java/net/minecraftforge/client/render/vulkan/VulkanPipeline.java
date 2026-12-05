@@ -150,6 +150,25 @@ final class VulkanPipeline implements AutoCloseable {
     }
 
     /**
+     * The device's pipeline cache, or {@code VK_NULL_HANDLE} for "create without one".
+     *
+     * <p>Static like the two flags above, and for the same reason: this class is a utility, the device is one per
+     * process, and every overload of {@code create} would otherwise have to carry a handle that none of them varies.
+     * A cache is optional by design - {@code vkCreateGraphicsPipelines} treats the null handle as "no cache", which is
+     * what the backend did before it had one.</p>
+     */
+    private static volatile long pipelineCache = VK_NULL_HANDLE;
+
+    static void setPipelineCache(long cache) {
+        pipelineCache = cache;
+    }
+
+    /** The cache the next pipeline is created with, which the compute builder asks for too. */
+    static long pipelineCache() {
+        return pipelineCache;
+    }
+
+    /**
      * The mode to use, given what the device says it supports.
      *
      * <p>Both halves are needed: the extension is what lets the mode be set at all, and the {@code rectangularLines}
@@ -638,7 +657,7 @@ final class VulkanPipeline implements AutoCloseable {
 
         LongBuffer pipelineOut = stack.mallocLong(1);
         IntBuffer result = stack.mallocInt(1);
-        int status = vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, pipelineInfo, null, pipelineOut);
+        int status = vkCreateGraphicsPipelines(device, pipelineCache, pipelineInfo, null, pipelineOut);
         result.put(0, status);
         if (status != VK_SUCCESS) {
             throw new VkCheck.VulkanException("vkCreateGraphicsPipelines returned " + status);
