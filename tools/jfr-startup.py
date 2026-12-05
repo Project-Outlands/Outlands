@@ -359,6 +359,9 @@ def main() -> int:
 
     # --- composition ---------------------------------------------------------------------------
     sampled_cpu = len(mine) * period / 1000
+    # Pacing samples are CPU time too (Display.sync spins in Thread.yield), so they stay in the
+    # phase split; they are reported separately because they are not work the launcher chose to do.
+    pacing = [e for e in mine if e["pacing"]]
     ncpu = cores(args.recording, args.cores)
     load = cpu_load(args.recording, main_thread, start, cut, ncpu)
     if load is not None:
@@ -386,6 +389,10 @@ def main() -> int:
         print(f"   {label:26} {value:6.2f} s {share:5.1f}% {'#' * int(share / 2)}{note}")
     print(f"   on-CPU time from {source} ({ncpu} CPUs); {len(mine)} samples = {sampled_cpu:.2f} s "
           f"(sampling yield {100 * sampled_cpu / max(on_cpu, 0.001):.0f}%)")
+    if pacing:
+        pace = len(pacing) * period / 1000 * (on_cpu / max(sampled_cpu, 0.001))
+        print(f"   {pace:.2f} s of that ({100 * pace / max(on_cpu, 0.001):.0f}%) is the frame "
+              f"limiter: Display.sync spins in Thread.yield")
     print(f"   the phase split below is scaled to the {on_cpu:.2f} s of CPU time")
     print()
 
