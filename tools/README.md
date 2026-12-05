@@ -24,11 +24,17 @@ tools/jfr-startup.py /tmp/startup.jfr --timeline 0   # no per-second timeline
 
 What the output means:
 
-* **composition** — the window is split into `on CPU` and the off-CPU states `sleeping` /
-  `parking` / `waiting` / `blocked`. On-CPU time comes from `jdk.ThreadCPULoad` (the OS's thread
-  clocks), which is why it is a real number and not `samples * period`: the method sampler drops
-  most of its ticks once several threads are runnable at once, so a raw sample count under-reports
-  by 20-30% on a real startup. The phase split is then scaled onto that measured CPU time.
+* **composition** — the window is split into `on CPU`, `GC pauses`, and the off-CPU states
+  `sleeping` / `parking` / `waiting` / `blocked`. On-CPU time comes from `jdk.ThreadCPULoad` (the
+  OS's thread clocks), which is why it is a real number and not `samples * period`: the method
+  sampler drops most of its ticks once several threads are runnable at once, so a raw sample
+  count under-reports by 20-30% on a real startup. The phase split is then scaled onto that
+  measured CPU time.
+
+  One trap: `ThreadCPULoad` reports load relative to the whole machine, not to one core — a
+  thread burning one core flat reports `8.3%` on a 12-core box — so the percentages are scaled by
+  the CPU count (from `jdk.CPUInformation`, or `--cores`). Without that the report claims the main
+  thread used 2 s of CPU across a 33 s startup.
 * **off-CPU, by label and site** — where the thread slept, parked, waited or blocked, with the
   leaf frame of each event, because "the main thread slept 12 s" is only useful with the call site.
 * **on-CPU time by phase** — `transform` is the share of that phase's CPU that was inside a class
