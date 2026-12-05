@@ -280,6 +280,27 @@ public class Keyboard {
         enqueue(new KeyEvent(KEY_NONE, c, KeyState.PRESS, Sys.getNanoTime()));
     }
 
+    /** Queues committed characters for the same GUI event path as key-less LWJGL2 input. */
+    public static void addCommittedText(String text, net.minecraft.client.gui.GuiTextField field,
+                                        net.minecraft.client.gui.GuiScreen screen) {
+        for (int i = 0; i < text.length(); i++) {
+            KeyEvent event = new KeyEvent(KEY_NONE, text.charAt(i), KeyState.PRESS, Sys.getNanoTime());
+            event.textTarget = field;
+            event.textScreen = screen;
+            enqueue(event);
+        }
+    }
+
+    /** Returns the target only for a queued input-method commit belonging to this screen. */
+    public static net.minecraft.client.gui.GuiTextField getCommittedTextTarget(net.minecraft.client.gui.GuiScreen screen) {
+        KeyEvent event = queue.peek();
+        return event.textScreen == screen ? event.textTarget : null;
+    }
+
+    public static boolean isCommittedTextEvent() {
+        return queue.peek().textTarget != null;
+    }
+
     private static void enqueue(KeyEvent event) {
         synchronized (queue) {
             while (!queue.offer(event)) {
