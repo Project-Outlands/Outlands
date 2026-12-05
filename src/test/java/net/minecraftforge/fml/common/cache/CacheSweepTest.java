@@ -1,0 +1,126 @@
+package net.minecraftforge.fml.common.cache;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Set;
+
+import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+public class CacheSweepTest {
+
+    private static Path touch(Path dir, String name, int bytes) throws IOException {
+        Files.createDirectories(dir);
+        Path file = dir.resolve(name);
+        Files.write(file, new byte[bytes]);
+        return file;
+    }
+
+    @Test
+    public void modelsOfJarsThatAreGoneAreDeleted(@TempDir Path gameDir) throws IOException {
+        CacheRoot cache = CacheRoot.of(gameDir.toFile());
+        cache.create();
+
+        Path live = touch(cache.models().resolve("1a2b"), "stone.bin", 100);
+        Path dead = touch(cache.models().resolve("9f9f"), "old.bin", 200);
+
+        CacheSweep.Result result = CacheSweep.sweep(cache, Set.of(0x1a2bL), null);
+
+        Assertions.assertTrue(Files.exists(live), "an installed jar keeps its models");
+        Assertions.assertFalse(Files.exists(dead.getParent()), "a removed jar loses its models");
+        Assertions.assertEquals(1, result.modelsRemoved());
+        Assertions.assertEquals(200, result.bytesFreed());
+    }
+
+    @Test
+    public void atlasKeepsTheCurrentGenerationAndOneBehind(@TempDir Path gameDir) throws IOException {
+        CacheRoot cache = CacheRoot.of(gameDir.toFile());
+        cache.create();
+        for (long key : new long[]{0xaaaa, 0xbbbb, 0xcccc}) {
+            touch(cache.atlas(), Long.toHexString(key) + ".png", 10);
+            touch(cache.atlas(), Long.toHexString(key) + ".bin", 5);
+        }
+
+        CacheSweep.sweep(cache, Set.of(), 0xccccL);
+
+        Assertions.assertTrue(Files.exists(cache.atlas().resolve("cccc.png")));
+        Assertions.assertTrue(Files.exists(cache.atlas().resolve("cccc.bin")));
+        Assertions.assertFalse(Files.exists(cache.atlas().resolve("aaaa.png")),
+                "with no previous generation recorded, only the current one survives");
+        Assertions.assertFalse(Files.exists(cache.atlas().resolve("bbbb.png")));
+    }
+
+    @Test
+    public void previousGenerationSurvivesTheNextSweep(@TempDir Path gameDir) throws IOException {
+        CacheRoot cache = CacheRoot.of(gameDir.toFile());
+        cache.create();
+        touch(cache.atlas(), "aaaa.png", 10);
+
+        CacheSweep.sweep(cache, Set.of(), 0xaaaaL);
+        touch(cache.atlas(), "cccc.png", 10);
+        CacheSweep.sweep(cache, Set.of(), 0xccccL);
+
+        Assertions.assertTrue(Files.exists(cache.atlas().resolve("aaaa.png")),
+                "the generation that was current one launch ago is kept");
+        Assertions.assertTrue(Files.exists(cache.atlas().resolve("cccc.png")));
+    }
+
+    @Test
+    public void unknownNamesAreLeftAlone(@TempDir Path gameDir) throws IOException {
+        CacheRoot cache = CacheRoot.of(gameDir.toFile());
+        cache.create();
+        Path foreign = touch(cache.models(), "README", 10);
+        Path nested = touch(cache.models().resolve("not-a-key").resolve("x"), "y.bin", 10);
+
+        CacheSweep.sweep(cache, Set.of(), null);
+
+        Assertions.assertTrue(Files.exists(foreign));
+        Assertions.assertTrue(Files.exists(nested));
+    }
+
+    @Test
+    public void aFormatThisBuildDoesNotKnowDropsEverything(@TempDir Path gameDir) throws IOException {
+        CacheRoot first = CacheRoot.of(gameDir.toFile());
+        first.create();
+        touch(first.models().resolve("1a2b"), "x.bin", 10);
+        new CacheManifest(CacheRoot.FORMAT + 1, CacheRoot.DEFAULT_LIMIT, List.of()).write(first.root());
+
+        CacheRoot second = CacheRoot.of(gameDir.toFile());
+
+        Assertions.assertFalse(Files.exists(second.models().resolve("1a2b")),
+                "a newer format must not be read as if it were this one");
+    }
+
+    @Test
+    public void overBudgetEvictsTheOldestModels(@TempDir Path gameDir) throws IOException {
+        CacheRoot cache = CacheRoot.of(gameDir.toFile());
+        cache.create();
+        Path older = touch(cache.models().resolve("1"), "a.bin", 600);
+        Path newer = touch(cache.models().resolve("2"), "b.bin", 600);
+        Files.setLastModifiedTime(older, java.nio.file.attribute.FileTime.fromMillis(1_000));
+        Files.setLastModifiedTime(newer, java.nio.file.attribute.FileTime.fromMillis(2_000));
+        new CacheManifest(CacheRoot.FORMAT, 700, List.of()).write(cache.root());
+
+        CacheRoot limited = CacheRoot.of(gameDir.toFile());
+        CacheSweep.Result result = CacheSweep.sweep(limited, Set.of(1L, 2L), null);
+
+        Assertions.assertEquals(1, result.evicted());
+        Assertions.assertFalse(Files.exists(older.getParent()), "the oldest entry goes first");
+        Assertions.assertTrue(Files.exists(newer.getParent()));
+        Assertions.assertTrue(result.remaining() <= 700);
+    }
+
+    @Test
+    public void deletionRefusesPathsOutsideTheCache(@TempDir Path gameDir) throws IOException {
+        Path outside = touch(gameDir.resolve("keep"), "file.bin", 10);
+        Path root = gameDir.resolve("cache");
+        Files.createDirectories(root);
+
+        Assertions.assertFalse(CacheRoot.deleteTree(outside, root));
+        Assertions.assertFalse(CacheRoot.deleteTree(root, root), "the cache root itself is not an entry");
+        Assertions.assertTrue(Files.exists(outside));
+    }
+}

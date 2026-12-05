@@ -502,6 +502,10 @@ public class Loader
         IdentifiedMods identifiedMods = discoverer.identifyMods(modClassLoader, injectedContainers, mods);
         // Discovery has written every cache entry for this launch; drop the ones whose jar is gone.
         RecordFile.sweep(Launch.minecraftHome);
+        // Same idea for the caches keyed by jar content (baked models, stitched atlases): an entry belongs to a
+        // fingerprint, so anything whose jar was removed replaced or rolled back is dropped here. Only when the
+        // fingerprint set is complete - sweeping with part of it would delete entries that are still live.
+        sweepAssetCaches();
         mods = identifiedMods.mods();
         identifyDuplicates(mods);
         namedMods = Maps.uniqueIndex(mods, ModContainer::getModId);
@@ -580,6 +584,32 @@ public class Loader
         }
 
         modController.transition(LoaderState.PREINITIALIZATION, false);
+    }
+
+    private void sweepAssetCaches()
+    {
+        if (discoverer == null || !discoverer.assetFingerprintsComplete())
+        {
+            return;
+        }
+
+        final net.minecraftforge.fml.common.cache.CacheRoot cache =
+            net.minecraftforge.fml.common.cache.CacheRoot.of(Launch.minecraftHome);
+
+        if (cache == null || !cache.hasContent())
+        {
+            // Nothing cached yet: no fingerprint pass was done either, and there is nothing to drop.
+            return;
+        }
+
+        final net.minecraftforge.fml.common.cache.CacheSweep.Result result =
+            net.minecraftforge.fml.common.cache.CacheSweep.sweep(cache, discoverer.assetFingerprints(), null);
+
+        if (result.modelsRemoved() + result.atlasRemoved() + result.evicted() > 0)
+        {
+            FMLLog.log.debug("Asset cache: dropped {} model and {} atlas entries, evicted {}, {} bytes freed, {} left",
+                result.modelsRemoved(), result.atlasRemoved(), result.evicted(), result.bytesFreed(), result.remaining());
+        }
     }
 
     public void preinitializeMods()

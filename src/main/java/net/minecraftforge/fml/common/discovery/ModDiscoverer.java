@@ -122,6 +122,38 @@ public final class ModDiscoverer {
     private final SetMultimap<File, String> fileToModIds = LinkedHashMultimap.create();
     private final Map<File, DiscoveredMod> discoveredFiles = new LinkedHashMap<>();
     private final Map<File, JarScanRecord> scanRecords = new HashMap<>();
+    /** Asset fingerprints of the jars seen this launch, for the caches keyed by jar content. */
+    private final java.util.Set<Long> assetFingerprints = new java.util.HashSet<>();
+    /** Whether every jar that could carry assets was fingerprinted; sweeping with a partial set would delete live entries. */
+    private boolean assetFingerprintsComplete = true;
+    private Boolean assetCachePresent;
+
+    /**
+     * @return whether a cache exists that would be worth sweeping. Fingerprinting the assets of every jar costs a
+     *         pass over the central directory, so it is only done once there is something the pass can keep or drop.
+     */
+    private boolean assetCachePresent()
+    {
+        if (assetCachePresent == null)
+        {
+            net.minecraftforge.fml.common.cache.CacheRoot root =
+                net.minecraftforge.fml.common.cache.CacheRoot.of(Launch.minecraftHome);
+            assetCachePresent = root != null && root.hasContent();
+        }
+        return assetCachePresent;
+    }
+
+    /** Asset fingerprints of the jars identified this launch; empty unless the cache needed them. */
+    public java.util.Set<Long> assetFingerprints()
+    {
+        return assetFingerprints;
+    }
+
+    /** Whether {@link #assetFingerprints()} covers every jar, which is what makes sweeping safe. */
+    public boolean assetFingerprintsComplete()
+    {
+        return assetFingerprintsComplete;
+    }
     private final Map<File, MetadataCollection> modMetadata = new HashMap<>();
     /** Mixin config name to the jar that declared it first, so two jars claiming one name can be reported. */
     private final Map<String, File> mixinConfigOwners = new HashMap<>();
@@ -431,6 +463,19 @@ public final class ModDiscoverer {
             boolean needClasses = readCache || modIds.isEmpty();
             List<JarEntry> entries = needClasses ? Collections.list(jarFile.entries()) : List.of();
             JarFingerprint fingerprint = readCache ? JarFingerprint.compute(entries) : null;
+            // Only worth the pass once something is cached; the sweep is the one caller that needs it.
+            if (needClasses && assetCachePresent())
+            {
+                JarFingerprint assets = JarFingerprint.compute(entries, net.minecraftforge.fml.common.cache.CacheAssets.ENTRIES);
+                if (assets.classEntryCount() > 0)
+                {
+                    assetFingerprints.add(assets.value());
+                }
+            }
+            else if (!needClasses)
+            {
+                assetFingerprintsComplete = false;
+            }
             JarScanRecord scan = readCache ? RecordFile.read(RecordFile.fileFor(Launch.minecraftHome, absolute), fingerprint) : null;
             if (scan == null && needClasses) {
                 List<ClassScanRecord> records = new ArrayList<>();
