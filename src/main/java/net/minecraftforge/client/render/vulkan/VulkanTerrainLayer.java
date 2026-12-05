@@ -1,6 +1,5 @@
 package net.minecraftforge.client.render.vulkan;
 
-import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
 import net.minecraft.util.math.BlockPos;
@@ -78,7 +77,6 @@ final class VulkanTerrainLayer implements AutoCloseable {
     /** Answers a slab's vertex buffer, so the batch class never has to know about the arena. */
     private final MeshBatches.Slabs slabSource;
 
-    private IntArrayList[] slabBuckets;
 
     /**
      * Bumped whenever a chunk mesh in that layer changes, which is half of the cache key the batch ring compares.
@@ -158,6 +156,51 @@ final class VulkanTerrainLayer implements AutoCloseable {
 
     int activeSliceCount() {
         return activeSlices.size();
+    }
+
+    /**
+     * One indirect draw's worth: the slab whose vertex buffer it reads, and the half-open range of the ordered list it
+     * covers.
+     */
+    record DrawRun(int slab, int from, int to) {}
+
+    /**
+     * Splits an ordered list of slab indices into the runs a draw can issue.
+     *
+     * <p><b>The contract is the whole function.</b> A draw binds one vertex buffer, so the commands that read
+     * different slabs cannot be one draw - but nothing about that constraint says the batches may be reordered. Laid
+     * end to end, the returned runs must reproduce the input, in order. That is the property this renderer lost: it
+     * grouped by slab (every slab's entries, then the next slab's), which is a permutation, and for the translucent
+     * layer - where nothing writes depth and the last surface drawn wins - a permutation is a different picture.
+     *
+     * <p>Pure and static so the property can be asserted without a device; {@code DrawOrderTest} does exactly that.
+     *
+     * @param slabs the slab index of each entry, in draw order
+     * @param count how many entries of {@code slabs} are in use
+     */
+    static java.util.List<DrawRun> drawRuns(int[] slabs, int count) {
+        java.util.List<DrawRun> runs = new java.util.ArrayList<>();
+        int from = 0;
+        while (from < count) {
+            int slab = slabs[from];
+            int to = from + 1;
+            while (to < count && slabs[to] == slab) {
+                to++;
+            }
+            runs.add(new DrawRun(slab, from, to));
+            from = to;
+        }
+        return runs;
+    }
+
+    private int[] runPositions = new int[0];
+    private int[] runSlabs = new int[0];
+
+    private void ensureRunScratch(int count) {
+        if (runPositions.length < count) {
+            runPositions = new int[count];
+            runSlabs = new int[count];
+        }
     }
 
     static VulkanTerrainLayer create(VulkanContext context, int colorFormat, int depthFormat,
@@ -391,19 +434,6 @@ final class VulkanTerrainLayer implements AutoCloseable {
         invalidateLayerCache(slice.layer());
     }
 
-    private void ensureSlabBuckets(int count) {
-        if (slabBuckets == null || slabBuckets.length < count) {
-            IntArrayList[] newBuckets = new IntArrayList[count];
-            if (slabBuckets != null) {
-                System.arraycopy(slabBuckets, 0, newBuckets, 0, slabBuckets.length);
-            }
-            for (int i = slabBuckets == null ? 0 : slabBuckets.length; i < count; i++) {
-                newBuckets[i] = new IntArrayList();
-            }
-            slabBuckets = newBuckets;
-        }
-    }
-
     /**
      * Prepares terrain for the frame in flight. Called right after the fence for {@code slot} has signaled.
      *
@@ -612,7 +642,15 @@ final class VulkanTerrainLayer implements AutoCloseable {
                 int count = visibleChunks.size();
                 int found = 0;
                 var map = layerSliceMaps[layer];
-                for (int i = 0; i < count; i++) {
+                // The order the game's own renderer uses for this layer. For the translucent layer that is the list
+                // returned to front, because vanilla walks `renderInfos` backwards for it - and since the translucent
+                // pass writes no depth, this order alone decides which translucent surface covers which. Sorting by
+                // distance here instead was close enough to look right until a water surface crossed a portal, at
+                // which point "close enough" is a different picture from the one OpenGL draws.
+                int start = isTranslucent ? count - 1 : 0;
+                int end = isTranslucent ? -1 : count;
+                int step = isTranslucent ? -1 : 1;
+                for (int i = start; i != end; i += step) {
                     TerrainSlice slice = map.get(visibleChunks.getLong(i));
                     if (slice != null) {
                         found++;
@@ -645,12 +683,8 @@ final class VulkanTerrainLayer implements AutoCloseable {
                         renderSlicesCount = translucentSortedList.size();
                     }
                 } else {
-                    if (isTranslucent) {
-                        this.cameraX = viewX;
-                        this.cameraY = viewY;
-                        this.cameraZ = viewZ;
-                        translucentSortedList.sort(translucentComparator);
-                    }
+                    // No sort: the list is already in the game's order, and reordering it is how this renderer came
+                    // to disagree with OpenGL about a translucent surface it should have drawn behind another.
                     renderSlices = translucentSortedList;
                     renderSlicesCount = renderSlices.size();
                     bypassFrustum = true;
@@ -690,10 +724,10 @@ final class VulkanTerrainLayer implements AutoCloseable {
             }
 
             MeshBatches.Writer writer = batches.writer(layer);
+            int layerDrawn = 0;
             if (slabCount <= 1) {
                 // Fast path: every slice lives in slab 0, which is the typical case - one vertex buffer, one draw.
                 writer.beginBatch(0);
-                int layerDrawn = 0;
                 for (int i = 0; i < renderSlicesCount; i++) {
                     TerrainSlice slice = renderSlices.get(i);
                     if (!bypassFrustum && !isTranslucent && !isSliceInFrustum(slice)) {
@@ -702,56 +736,50 @@ final class VulkanTerrainLayer implements AutoCloseable {
                     }
                     // The writer refuses past the layer's share of the ring and says so, rather than wrapping into the
                     // next layer's commands.
-                    if (!writer.add(slice.indexCount(), slice.vertexOffset(),
+                    if (!writer.add(0, slice.indexCount(), slice.vertexOffset(),
                             slice.originX(), slice.originY(), slice.originZ())) {
                         break;
                     }
                     layerDrawn++;
                 }
-                drawn = layerDrawn;
             } else {
-                // Multi-slab: one indirect draw per slab, because a draw binds one vertex buffer.
-                ensureSlabBuckets(slabCount);
+                // Multi-slab: a draw binds one vertex buffer, so the commands split into runs that each read one slab.
+                // drawRuns() decides where the splits go, and its contract is the one this renderer got wrong: the
+                // runs, laid end to end, are the input order. Grouping by slab instead - every slab's slices, then the
+                // next slab's - is a different permutation, and for the translucent layer that permutation IS the
+                // picture: it writes no depth, so whichever surface is drawn last covers the others. It also hid,
+                // because which slab a chunk lands in depends on how the arena was fragmented - the same chunk was
+                // right in one session and wrong in the next.
+                ensureRunScratch(renderSlicesCount);
+                int surviving = 0;
                 for (int i = 0; i < renderSlicesCount; i++) {
                     TerrainSlice slice = renderSlices.get(i);
                     if (!bypassFrustum && !isTranslucent && !isSliceInFrustum(slice)) {
                         culled++;
                         continue;
                     }
-                    slabBuckets[slice.slabIndex()].add(i);
+                    runPositions[surviving] = i;
+                    runSlabs[surviving] = slice.slabIndex();
+                    surviving++;
                 }
-
-                int layerDrawn = 0;
-                for (int slab = 0; slab < slabCount; slab++) {
-                    IntArrayList bucket = slabBuckets[slab];
-                    if (bucket.isEmpty()) {
-                        continue;
-                    }
-                    writer.beginBatch(slab);
-                    int bucketSize = bucket.size();
-                    int before = layerDrawn;
-                    for (int k = 0; k < bucketSize; k++) {
-                        TerrainSlice slice = renderSlices.get(bucket.getInt(k));
-                        if (!writer.add(slice.indexCount(), slice.vertexOffset(),
+                boolean full = false;
+                for (DrawRun run : drawRuns(runSlabs, surviving)) {
+                    writer.beginBatch(run.slab());
+                    for (int p = run.from(); p < run.to(); p++) {
+                        TerrainSlice slice = renderSlices.get(runPositions[p]);
+                        if (!writer.add(run.slab(), slice.indexCount(), slice.vertexOffset(),
                                 slice.originX(), slice.originY(), slice.originZ())) {
+                            full = true;
                             break;
                         }
                         layerDrawn++;
                     }
-                    bucket.clear();
-                    if (layerDrawn == before) {
-                        // Nothing fit: drop the empty batch rather than issuing a zero-count draw.
-                        writer.discardLastBatch();
-                    }
-                    if (writer.overflowed()) {
-                        for (int remaining = slab + 1; remaining < slabCount; remaining++) {
-                            slabBuckets[remaining].clear();
-                        }
+                    if (full) {
                         break;
                     }
                 }
-                drawn = layerDrawn;
             }
+            drawn = layerDrawn;
 
             if (writer.overflowed()) {
                 LOGGER.warn("Layer indirect buffer capacity ({}) reached in layer {}; skipping remaining slices",

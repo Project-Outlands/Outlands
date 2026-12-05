@@ -410,6 +410,8 @@ public final class MeshBatches implements AutoCloseable {
         private final Batches batches = new Batches();
         private int drawn;
         private boolean overflowed;
+        /** The slab the open batch reads, which every command added to it has to agree with. */
+        private int currentSlab = Integer.MIN_VALUE;
 
         private Writer(int layer) {
             this.layer = layer;
@@ -422,16 +424,28 @@ public final class MeshBatches implements AutoCloseable {
             if (overflowed) {
                 return;
             }
+            currentSlab = slab;
             batches.add(slab, firstCommand + drawn, 0);
         }
 
         /**
-         * Adds one indexed draw.
+         * Adds one indexed draw, which reads the slab its batch declared.
+         *
+         * <p>The slab is passed in rather than inferred so that a command added to a batch reading a different buffer is
+         * refused here instead of being drawn from the wrong memory. That is not a hypothetical: the translucent
+         * layer's fault was exactly a command sequence whose grouping did not match the slabs the slices live in, and
+         * it looked like a picture with the wrong surfaces in front. A batch is a claim about one vertex buffer, and
+         * this is the check that the claim holds.</p>
          *
          * @return {@code false} when the layer's capacity is reached, in which case the caller should stop adding and
          *         the frame draws what it has
          */
-        public boolean add(int indexCount, int vertexOffset, int originX, int originY, int originZ) {
+        public boolean add(int slab, int indexCount, int vertexOffset, int originX, int originY, int originZ) {
+            if (currentSlab != slab) {
+                throw new IllegalStateException("a command reading slab " + slab + " was added to a batch reading slab "
+                        + currentSlab + ": one batch is one vertex buffer, and a batch that mixes them draws from the"
+                        + " wrong memory. The runs come from drawRuns(), which cannot produce this.");
+            }
             if (overflowed || drawn >= LAYER_CAPACITY) {
                 overflowed = true;
                 return false;
@@ -476,13 +490,6 @@ public final class MeshBatches implements AutoCloseable {
          * command - and an indirect draw of zero commands is a wasted command in the stream with a bind in front
          * of it.</p>
          */
-        public void discardLastBatch() {
-            int last = batches.size() - 1;
-            if (last >= 0 && batches.commandCount(last) == 0) {
-                batches.removeLast();
-            }
-        }
-
         /** Whether the layer's capacity was reached, so the caller can say so once. */
         public boolean overflowed() {
             return overflowed;
