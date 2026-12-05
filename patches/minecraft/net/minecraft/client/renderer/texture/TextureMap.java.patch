@@ -25,7 +25,7 @@
          iconCreatorIn.registerSprites(this);
          this.initMissingImage();
          this.deleteGlTexture();
-@@ -84,29 +95,74 @@
+@@ -84,29 +95,93 @@
          this.listAnimatedSprites.clear();
          int j = Integer.MAX_VALUE;
          int k = 1 << this.mipmapLevels;
@@ -40,13 +40,32 @@
 +        net.minecraftforge.fml.common.ProgressManager.ProgressBar bar = net.minecraftforge.fml.common.ProgressManager.push("Texture stitching", this.mapRegisteredSprites.size());
 +        loadedSprites.clear();
 +
-+        for (Entry<String, TextureAtlasSprite> entry : Maps.newHashMap(this.mapRegisteredSprites).entrySet())
++        // The same map copy the loop walks, so the sprites are decoded in the order they will be asked for.
++        Map<String, TextureAtlasSprite> registered = Maps.newHashMap(this.mapRegisteredSprites);
++        java.util.List<ResourceLocation> order = new java.util.ArrayList<>(registered.size());
++
++        for (String name : registered.keySet())
 +        {
-+            final ResourceLocation location = new ResourceLocation(entry.getKey());
-+            bar.step(location.toString());
-+            j = loadTexture(stitcher, resourceManager, location, entry.getValue(), bar, j, k);
++            order.add(new ResourceLocation(name));
 +        }
-+        finishLoading(stitcher, bar, j, k);
++
++        SpritePrefetch.start(resourceManager, order);
++
++        try
++        {
++            for (Entry<String, TextureAtlasSprite> entry : registered.entrySet())
++            {
++                final ResourceLocation location = new ResourceLocation(entry.getKey());
++                bar.step(location.toString());
++                j = loadTexture(stitcher, resourceManager, location, entry.getValue(), bar, j, k);
++            }
++
++            finishLoading(stitcher, bar, j, k);
++        }
++        finally
++        {
++            SpritePrefetch.stop();
++        }
 +    }
 +
 +    private int loadTexture(Stitcher stitcher, IResourceManager resourceManager, ResourceLocation location, TextureAtlasSprite textureatlassprite, net.minecraftforge.fml.common.ProgressManager.ProgressBar bar, int j, int k)
@@ -111,7 +130,7 @@
              }
              finally
              {
-@@ -118,23 +174,36 @@
+@@ -118,23 +193,36 @@
  
              if (j1 < k)
              {
@@ -151,7 +170,7 @@
          if (i1 < this.mipmapLevels)
          {
              LOGGER.warn("{}: dropping miplevel from {} to {}, because of minimum power of two: {}", this.basePath, this.mipmapLevels, i1, l);
-@@ -143,9 +212,11 @@
+@@ -143,9 +231,11 @@
  
          this.missingImage.generateMipmaps(this.mipmapLevels);
          stitcher.addSprite(this.missingImage);
@@ -163,7 +182,7 @@
              stitcher.doStitch();
          }
          catch (StitcherException stitcherexception)
-@@ -154,12 +225,16 @@
+@@ -154,12 +244,16 @@
          }
  
          LOGGER.info("Created: {}x{} {}-atlas", stitcher.getCurrentWidth(), stitcher.getCurrentHeight(), this.basePath);
@@ -181,7 +200,7 @@
              {
                  String s = textureatlassprite1.getIconName();
                  map.remove(s);
-@@ -197,31 +272,40 @@
+@@ -197,31 +291,40 @@
          {
              textureatlassprite2.copyFrom(this.missingImage);
          }
@@ -240,7 +259,7 @@
          }
  
          try
-@@ -295,7 +379,7 @@
+@@ -295,7 +398,7 @@
          }
          else
          {
@@ -249,7 +268,7 @@
  
              if (textureatlassprite == null)
              {
-@@ -321,5 +405,53 @@
+@@ -321,5 +424,53 @@
      public TextureAtlasSprite getMissingSprite()
      {
          return this.missingImage;

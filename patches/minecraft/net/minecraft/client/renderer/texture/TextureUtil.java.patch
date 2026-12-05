@@ -91,3 +91,22 @@
          setTextureBlurred(p_110993_3_);
          setTextureClamped(p_110993_4_);
  
+@@ -334,6 +368,18 @@
+         {
+             IOUtils.closeQuietly(iresource);
+         }
++    }
++
++    /**
++     * Decodes a PNG into the ARGB array the uploaders want, from bytes that were read by the caller.
++     *
++     * <p>Bytes rather than a stream because the callers that matter decode off the main thread while the
++     * resource stack stays on it; and ARGB rather than a {@link BufferedImage} because every consumer here
++     * immediately converts, so the conversion is done once, where the image is already in cache.
++     */
++    public static int[] readImageArgb(byte[] png) throws IOException
++    {
++        return PngDecoder.decode(png).pixels();
+     }
+ 
+     public static BufferedImage readBufferedImage(InputStream imageStream) throws IOException
