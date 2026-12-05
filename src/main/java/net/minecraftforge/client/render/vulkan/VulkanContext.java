@@ -14,6 +14,7 @@ import org.lwjgl.vulkan.VkInstanceCreateInfo;
 import org.lwjgl.vulkan.VkLayerProperties;
 import org.lwjgl.vulkan.VkPhysicalDevice;
 import org.lwjgl.vulkan.VkPhysicalDeviceFeatures2;
+import org.lwjgl.vulkan.VkPhysicalDeviceLineRasterizationFeatures;
 import org.lwjgl.vulkan.VkPhysicalDeviceLimits;
 import org.lwjgl.vulkan.VkPhysicalDeviceProperties;
 import org.lwjgl.vulkan.VkPhysicalDeviceVulkan12Features;
@@ -39,6 +40,8 @@ import static org.lwjgl.opengl.GL30.GL_MAX_ARRAY_TEXTURE_LAYERS;
 import static org.lwjgl.opengl.GL11.GL_MAX_TEXTURE_SIZE;
 import static org.lwjgl.opengl.GL20.GL_MAX_COMBINED_TEXTURE_IMAGE_UNITS;
 import static org.lwjgl.vulkan.EXTDebugUtils.VK_EXT_DEBUG_UTILS_EXTENSION_NAME;
+import static org.lwjgl.vulkan.EXTLineRasterization.VK_EXT_LINE_RASTERIZATION_EXTENSION_NAME;
+import static org.lwjgl.vulkan.KHRLineRasterization.VK_KHR_LINE_RASTERIZATION_EXTENSION_NAME;
 import static org.lwjgl.vulkan.KHRPortabilityEnumeration.VK_INSTANCE_CREATE_ENUMERATE_PORTABILITY_BIT_KHR;
 import static org.lwjgl.vulkan.KHRPortabilityEnumeration.VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME;
 import static org.lwjgl.vulkan.KHRSurface.VK_KHR_SURFACE_EXTENSION_NAME;
@@ -569,6 +572,29 @@ final class VulkanContext {
                     + "off. Nothing uses them yet; the paths that will check the flag when they do.");
         }
 
+        // The rule for a line wider than one pixel. GL rasterises a wide line as a rectangle; Vulkan leaves the shape
+        // to the driver, which is why the line rasterization extension exists: the drivers differ, and the ones on
+        // this machine differ from each other (RADV draws non-strict wide lines as parallelograms, llvmpipe draws
+        // squares). The extension is what allows the mode to be set, and the "rectangularLines" feature bit is the
+        // device saying it can rasterise that shape. Both are needed; either one alone leaves the driver's own shape.
+        String lineRasterizationExtension = null;
+        if (hasDeviceExtension(physicalDevice, VK_KHR_LINE_RASTERIZATION_EXTENSION_NAME)) {
+            lineRasterizationExtension = VK_KHR_LINE_RASTERIZATION_EXTENSION_NAME;
+        } else if (hasDeviceExtension(physicalDevice, VK_EXT_LINE_RASTERIZATION_EXTENSION_NAME)) {
+            lineRasterizationExtension = VK_EXT_LINE_RASTERIZATION_EXTENSION_NAME;
+        }
+        boolean rectangularLines = false;
+        if (lineRasterizationExtension != null) {
+            // Asked of the device that has the extension only: on a device without it the struct's sType is unknown,
+            // the query is legal, and every bit comes back false for a reason that has nothing to do with the shape.
+            VkPhysicalDeviceLineRasterizationFeatures supportedLine = VkPhysicalDeviceLineRasterizationFeatures
+                    .calloc(stack)
+                    .sType$Default();
+            vkGetPhysicalDeviceFeatures2(physicalDevice,
+                    VkPhysicalDeviceFeatures2.calloc(stack).sType$Default().pNext(supportedLine.address()));
+            rectangularLines = supportedLine.rectangularLines();
+        }
+
         boolean mdi = supported10.multiDrawIndirect();
         boolean firstInstance = supported10.drawIndirectFirstInstance();
         // GL's glLineWidth is real state with a real effect (Immersive Engineering's Tesla coil and its fractal
@@ -610,8 +636,31 @@ final class VulkanContext {
         if (enable14 != null) {
             enable14.pNext(enable13.address());
         }
+        // The line rasterization feature goes into the same chain, between the 1.3 struct and the 1.2 one. The chain
+        // is a linked list, so it is inserted rather than appended: putting it anywhere else drops one of the others
+        // out of the chain, and a struct that falls out is silently not enabled.
+        VkPhysicalDeviceLineRasterizationFeatures enableLine = null;
+        if (lineRasterizationExtension != null && rectangularLines) {
+            enableLine = VkPhysicalDeviceLineRasterizationFeatures.calloc(stack)
+                    .sType$Default()
+                    .rectangularLines(true);
+            enable13.pNext(enableLine.address());
+            enableLine.pNext(enable12.address());
+        }
 
         VulkanPipeline.setNonSolidFill(fillModeNonSolid);
+        VulkanPipeline.setLineRasterizationMode(VulkanPipeline.lineRasterizationMode(
+                lineRasterizationExtension != null, rectangularLines));
+        if (lineRasterizationExtension == null) {
+            LOGGER.info("This device has no line rasterization extension: a wide line keeps the driver's own shape,"
+                    + " which is not necessarily the rectangle GL draws");
+        } else if (rectangularLines) {
+            LOGGER.info("Line rasterization: RECTANGULAR, the rule GL uses for a wide line ({} asked for)",
+                    lineRasterizationExtension);
+        } else {
+            LOGGER.info("{} is present but this device does not support the RECTANGULAR mode: a wide line keeps"
+                    + " the driver's own shape", lineRasterizationExtension);
+        }
         reportMissing("multiDrawIndirect", mdi);
         reportMissing("drawIndirectFirstInstance", firstInstance);
         if (!wideLines) {
@@ -634,7 +683,12 @@ final class VulkanContext {
                 .queueFamilyIndex(family)
                 .pQueuePriorities(stack.floats(1.0f));
 
-        PointerBuffer extensionNames = stack.pointers(stack.UTF8(VK_KHR_SWAPCHAIN_EXTENSION_NAME));
+        // The extension is enabled only when it is used: enabling one and not asking for the mode would leave a
+        // feature enabled that nothing reads, which is the kind of thing that later looks like a bug.
+        PointerBuffer extensionNames = enableLine == null
+                ? stack.pointers(stack.UTF8(VK_KHR_SWAPCHAIN_EXTENSION_NAME))
+                : stack.pointers(stack.UTF8(VK_KHR_SWAPCHAIN_EXTENSION_NAME),
+                        stack.UTF8(lineRasterizationExtension));
 
         VkDeviceCreateInfo createInfo = VkDeviceCreateInfo.calloc(stack)
                 .sType$Default()

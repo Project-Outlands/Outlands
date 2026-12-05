@@ -11,6 +11,7 @@ import org.lwjgl.vulkan.VkPipelineDynamicStateCreateInfo;
 import org.lwjgl.vulkan.VkPipelineInputAssemblyStateCreateInfo;
 import org.lwjgl.vulkan.VkPipelineLayoutCreateInfo;
 import org.lwjgl.vulkan.VkPipelineMultisampleStateCreateInfo;
+import org.lwjgl.vulkan.VkPipelineRasterizationLineStateCreateInfo;
 import org.lwjgl.vulkan.VkPipelineRasterizationStateCreateInfo;
 import org.lwjgl.vulkan.VkPipelineRenderingCreateInfo;
 import org.lwjgl.vulkan.VkPipelineShaderStageCreateInfo;
@@ -19,6 +20,7 @@ import org.lwjgl.vulkan.VkPipelineViewportStateCreateInfo;
 import org.lwjgl.vulkan.VkPushConstantRange;
 import org.lwjgl.vulkan.VkVertexInputAttributeDescription;
 import org.lwjgl.vulkan.VkVertexInputBindingDescription;
+import org.lwjgl.vulkan.VK14;
 
 import java.nio.IntBuffer;
 import java.nio.LongBuffer;
@@ -128,6 +130,37 @@ final class VulkanPipeline implements AutoCloseable {
 
     static void setNonSolidFill(boolean supported) {
         nonSolidFill = supported;
+    }
+
+    /**
+     * The rule this device uses to rasterise a line wider than one pixel.
+     *
+     * <p>GL rasterises a wide line as a rectangle. Vulkan does not promise that: without the line rasterization
+     * extension the shape is the driver's own, and the extension exists precisely because implementations differed -
+     * RADV draws non-strict wide lines as parallelograms with slanted ends, llvmpipe draws squares. The mode is a
+     * pipeline state, but the permission to use it is a device feature, so the decision is made once when the device
+     * is created and every pipeline inherits it.</p>
+     *
+     * <p>{@code VK_LINE_RASTERIZATION_MODE_DEFAULT} is the honest answer for a device that cannot be asked.</p>
+     */
+    private static volatile int lineRasterizationMode = VK14.VK_LINE_RASTERIZATION_MODE_DEFAULT;
+
+    static void setLineRasterizationMode(int mode) {
+        lineRasterizationMode = mode;
+    }
+
+    /**
+     * The mode to use, given what the device says it supports.
+     *
+     * <p>Both halves are needed: the extension is what lets the mode be set at all, and the {@code rectangularLines}
+     * feature bit is the device saying it can rasterise that particular shape. A device with the extension but not
+     * the bit keeps its own shape, which is the same answer as a device without the extension.</p>
+     */
+    static int lineRasterizationMode(boolean extensionPresent, boolean rectangularSupported) {
+        if (!extensionPresent || !rectangularSupported) {
+            return VK14.VK_LINE_RASTERIZATION_MODE_DEFAULT;
+        }
+        return VK14.VK_LINE_RASTERIZATION_MODE_RECTANGULAR;
     }
 
     /**
@@ -499,6 +532,17 @@ final class VulkanPipeline implements AutoCloseable {
                         ? org.lwjgl.vulkan.VK10.VK_FRONT_FACE_CLOCKWISE
                         : VK_FRONT_FACE_COUNTER_CLOCKWISE)
                 .lineWidth(1.0f);
+
+        // The rule for a line wider than one pixel is a pNext struct, not a field of the rasterization state, and
+        // it may only be set when the device enabled the extension and the matching feature bit. Leaving it off
+        // altogether is the same as DEFAULT, which is what a device that cannot be asked gets.
+        if (lineRasterizationMode != VK14.VK_LINE_RASTERIZATION_MODE_DEFAULT) {
+            VkPipelineRasterizationLineStateCreateInfo lineState = VkPipelineRasterizationLineStateCreateInfo
+                    .calloc(stack)
+                    .sType$Default()
+                    .lineRasterizationMode(lineRasterizationMode);
+            rasterization.pNext(lineState.address());
+        }
 
         VkPipelineMultisampleStateCreateInfo multisample = VkPipelineMultisampleStateCreateInfo.calloc(stack)
                 .sType$Default()
