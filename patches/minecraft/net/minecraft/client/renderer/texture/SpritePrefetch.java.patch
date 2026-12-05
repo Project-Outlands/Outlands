@@ -1,6 +1,6 @@
 --- /dev/null
 +++ after/net/minecraft/client/renderer/texture/SpritePrefetch.java
-@@ -1,0 +1,247 @@
+@@ -1,0 +1,261 @@
 +package net.minecraft.client.renderer.texture;
 +
 +import java.io.IOException;
@@ -21,6 +21,7 @@
 +
 +import net.minecraft.client.resources.IResource;
 +import net.minecraft.client.resources.IResourceManager;
++import net.minecraftforge.fml.common.FMLLog;
 +import net.minecraft.util.ResourceLocation;
 +import net.minecraftforge.fml.relauncher.Side;
 +import net.minecraftforge.fml.relauncher.SideOnly;
@@ -62,6 +63,9 @@
 +    private final ExecutorService pool;
 +    private int cursor;
 +    private long inFlightPixels;
++    private int submitted;
++    private int unreadable;
++    private int failed;
 +
 +    private SpritePrefetch(IResourceManager manager, Collection<ResourceLocation> order)
 +    {
@@ -100,6 +104,13 @@
 +        if (previous != null)
 +        {
 +            previous.close();
++            // Worth one line: a prefetch that read nothing looks exactly like a prefetch that helped and is far
++            // harder to explain from the outside.
++            if (!previous.order.isEmpty())
++            {
++                FMLLog.log.debug("Sprite prefetch: {} of {} sprites decoded ahead, {} unreadable, {} failed",
++                    previous.submitted, previous.order.size(), previous.unreadable, previous.failed);
++            }
 +        }
 +    }
 +
@@ -142,6 +153,7 @@
 +        }
 +        catch (ExecutionException e)
 +        {
++            this.failed++;
 +            return null;
 +        }
 +    }
@@ -164,6 +176,7 @@
 +            if (png == null)
 +            {
 +                this.cursor++;
++                this.unreadable++;
 +                continue; // the synchronous path will read it again and report whatever went wrong
 +            }
 +
@@ -177,6 +190,7 @@
 +            }
 +
 +            this.cursor++;
++            this.submitted++;
 +            this.inFlightPixels += pixels;
 +            this.inFlight.put(location, new Pending(this.pool.submit(() -> PngDecoder.decode(png)),
 +                (int) Math.min(pixels, Integer.MAX_VALUE)));

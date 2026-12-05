@@ -25,7 +25,7 @@
          iconCreatorIn.registerSprites(this);
          this.initMissingImage();
          this.deleteGlTexture();
-@@ -84,29 +95,93 @@
+@@ -84,29 +95,95 @@
          this.listAnimatedSprites.clear();
          int j = Integer.MAX_VALUE;
          int k = 1 << this.mipmapLevels;
@@ -40,13 +40,15 @@
 +        net.minecraftforge.fml.common.ProgressManager.ProgressBar bar = net.minecraftforge.fml.common.ProgressManager.push("Texture stitching", this.mapRegisteredSprites.size());
 +        loadedSprites.clear();
 +
-+        // The same map copy the loop walks, so the sprites are decoded in the order they will be asked for.
++        // The same map copy the loop walks, so the sprites are decoded in the order they will be asked for. The
++        // locations are the ones the loop will read - the map is keyed by icon name, and the file is that name
++        // below basePath with a .png suffix - because those are what a prefetch can look up.
 +        Map<String, TextureAtlasSprite> registered = Maps.newHashMap(this.mapRegisteredSprites);
 +        java.util.List<ResourceLocation> order = new java.util.ArrayList<>(registered.size());
 +
-+        for (String name : registered.keySet())
++        for (TextureAtlasSprite sprite : registered.values())
 +        {
-+            order.add(new ResourceLocation(name));
++            order.add(this.getResourceLocation(sprite));
 +        }
 +
 +        SpritePrefetch.start(resourceManager, order);
@@ -130,7 +132,7 @@
              }
              finally
              {
-@@ -118,23 +193,36 @@
+@@ -118,23 +195,36 @@
  
              if (j1 < k)
              {
@@ -170,7 +172,7 @@
          if (i1 < this.mipmapLevels)
          {
              LOGGER.warn("{}: dropping miplevel from {} to {}, because of minimum power of two: {}", this.basePath, this.mipmapLevels, i1, l);
-@@ -143,9 +231,11 @@
+@@ -143,9 +233,11 @@
  
          this.missingImage.generateMipmaps(this.mipmapLevels);
          stitcher.addSprite(this.missingImage);
@@ -182,7 +184,7 @@
              stitcher.doStitch();
          }
          catch (StitcherException stitcherexception)
-@@ -154,12 +244,16 @@
+@@ -154,12 +246,16 @@
          }
  
          LOGGER.info("Created: {}x{} {}-atlas", stitcher.getCurrentWidth(), stitcher.getCurrentHeight(), this.basePath);
@@ -200,7 +202,7 @@
              {
                  String s = textureatlassprite1.getIconName();
                  map.remove(s);
-@@ -197,31 +291,40 @@
+@@ -197,31 +293,40 @@
          {
              textureatlassprite2.copyFrom(this.missingImage);
          }
@@ -259,7 +261,7 @@
          }
  
          try
-@@ -295,7 +398,7 @@
+@@ -295,7 +400,7 @@
          }
          else
          {
@@ -268,7 +270,7 @@
  
              if (textureatlassprite == null)
              {
-@@ -321,5 +424,53 @@
+@@ -321,5 +426,53 @@
      public TextureAtlasSprite getMissingSprite()
      {
          return this.missingImage;
