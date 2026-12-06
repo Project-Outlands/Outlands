@@ -148,8 +148,6 @@ public final class ModelLoader extends ModelBakery
             return bakedRegistry;
 
         isLoading = true;
-        // Armature lookups are remembered for the length of a reload, and this is where a reload starts.
-        ModelBlockAnimation.clearVanillaAnimationCache();
         loadBlocks();
         loadVariantItemModels();
         missingModel = ModelLoaderRegistry.getMissingModel();

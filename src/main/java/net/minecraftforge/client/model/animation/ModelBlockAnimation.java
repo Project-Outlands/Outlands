@@ -547,70 +547,21 @@ public class ModelBlockAnimation
     }
 
     /**
-     * Armatures read since the last reload, and the locations that turned out to have none.
-     *
-     * <p>The lookup below runs once per model, and almost every answer is "there is no armature for this model":
-     * the resource does not exist, so the answer is a walk through every resource pack and the Java class path.
-     * A measured start spent 0.15 s of its model loading in that walk alone, plus the share of the class path
-     * lookups it caused. Remembering the answer for the length of a reload removes all but one of them.
-     *
-     * <p>Cleared when model loading starts, because a reload may add the pack that has the armature.
-     */
-    private static final Map<ResourceLocation, ModelBlockAnimation> loadedAnimations = new java.util.HashMap<>();
-    private static final java.util.Set<ResourceLocation> missingAnimations = new java.util.HashSet<>();
-
-    /** Forgets every answer, so a reload can find armatures that were not there before it. */
-    public static void clearVanillaAnimationCache()
-    {
-        synchronized (loadedAnimations)
-        {
-            loadedAnimations.clear();
-            missingAnimations.clear();
-        }
-    }
-
-    /**
      * Load armature associated with a vanilla model.
      */
     public static ModelBlockAnimation loadVanillaAnimation(IResourceManager manager, ResourceLocation armatureLocation)
     {
-        synchronized (loadedAnimations)
-        {
-            if (missingAnimations.contains(armatureLocation))
-            {
-                return defaultModelBlockAnimation;
-            }
-
-            ModelBlockAnimation cached = loadedAnimations.get(armatureLocation);
-
-            if (cached != null)
-            {
-                return cached;
-            }
-        }
-
         try
         {
             try (IResource resource = manager.getResource(armatureLocation))
             {
                 ModelBlockAnimation mba = mbaGson.fromJson(new InputStreamReader(resource.getInputStream(), StandardCharsets.UTF_8), ModelBlockAnimation.class);
                 //String json = mbaGson.toJson(mba);
-
-                synchronized (loadedAnimations)
-                {
-                    loadedAnimations.put(armatureLocation, mba);
-                }
-
                 return mba;
             }
             catch(FileNotFoundException e)
             {
-                // this is normal: most models have no armature, and the lookup above already proved it
-                synchronized (loadedAnimations)
-                {
-                    missingAnimations.add(armatureLocation);
-                }
-
+                // this is normal. FIXME: error reporting?
                 return defaultModelBlockAnimation;
             }
         }
