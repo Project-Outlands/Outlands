@@ -103,6 +103,48 @@ public class SearchCorpusBuilderTest {
     }
 
     @Test
+    public void schedulingTheSameCorpusAgainKeepsTheProgressThereIs(@TempDir Path dir) {
+        Path file = dir.resolve(SearchCorpus.FILE);
+        List<String> elements = List.of("a", "b", "c");
+
+        SearchCorpusBuilder.schedule(file, 9L, elements, index -> List.of(elements.get(index)),
+            () -> { }, () -> true, () -> 0L);
+        SearchCorpusBuilder.tick(0L);
+        Assertions.assertTrue(SearchCorpusBuilder.progress() > 0.0F, "one element is in");
+
+        // The client registers its trees twice; the second call must not throw the work away.
+        SearchCorpusBuilder.schedule(file, 9L, elements, index -> List.of(elements.get(index)),
+            () -> { }, () -> true, () -> 0L);
+        Assertions.assertTrue(SearchCorpusBuilder.progress() > 0.0F);
+
+        SearchCorpusBuilder.tick(0L);
+        SearchCorpusBuilder.tick(0L);
+
+        Assertions.assertFalse(SearchCorpusBuilder.isPending());
+        Assertions.assertEquals(java.util.Map.of("a", List.of("a"), "b", List.of("b"), "c", List.of("c")),
+            SearchCorpus.load(file, 9L));
+    }
+
+    @Test
+    public void anotherCorpusStartsOver(@TempDir Path dir) {
+        Path file = dir.resolve(SearchCorpus.FILE);
+
+        SearchCorpusBuilder.schedule(file, 1L, List.of("a", "b"), index -> List.of("old"),
+            () -> { }, () -> true, () -> 0L);
+        SearchCorpusBuilder.tick(0L);
+
+        SearchCorpusBuilder.schedule(file, 2L, List.of("a", "b"), index -> List.of("new"),
+            () -> { }, () -> true, () -> 0L);
+
+        Assertions.assertEquals(0.0F, SearchCorpusBuilder.progress());
+        SearchCorpusBuilder.tick(0L);
+        SearchCorpusBuilder.tick(0L);
+
+        Assertions.assertEquals(java.util.Map.of("a", List.of("new"), "b", List.of("new")),
+            SearchCorpus.load(file, 2L));
+    }
+
+    @Test
     public void anEmptyCorpusIsWrittenRatherThanLeftPending(@TempDir Path dir) {
         Path file = dir.resolve(SearchCorpus.FILE);
         AtomicBoolean done = new AtomicBoolean();

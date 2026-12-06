@@ -693,9 +693,13 @@ public class ForgeModContainer extends DummyModContainer implements WorldAccessC
     @SubscribeEvent
     public void buildSearchCorpus(net.minecraftforge.fml.common.gameevent.TickEvent.ClientTickEvent event)
     {
-        if (event.phase == net.minecraftforge.fml.common.gameevent.TickEvent.Phase.END)
+        if (event.phase == net.minecraftforge.fml.common.gameevent.TickEvent.Phase.END
+            && net.minecraftforge.fml.common.cache.SearchCorpusBuilder.isPending())
         {
-            net.minecraftforge.fml.common.cache.SearchCorpusBuilder.tick(1_000_000L);
+            // In the menus there is nothing else to do; in a world the slice is a twentieth of the budget, which
+            // over a few minutes is still enough to finish - and small enough that no tick can be felt.
+            boolean menus = net.minecraft.client.Minecraft.getMinecraft().world == null;
+            net.minecraftforge.fml.common.cache.SearchCorpusBuilder.tick(menus ? 3_000_000L : 150_000L);
         }
     }
 

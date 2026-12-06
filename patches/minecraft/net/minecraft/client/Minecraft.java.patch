@@ -224,7 +224,7 @@
 +                    recipes.get().recalculate();
 +                    recipes.get().prepareAsync();
 +                },
-+                () -> Minecraft.getMinecraft().world == null,
++                () -> true,
 +                System::nanoTime);
 +        }
 +    }
