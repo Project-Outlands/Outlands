@@ -6,9 +6,12 @@ import java.nio.file.Path;
 import java.nio.file.attribute.FileTime;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 import javax.annotation.Nullable;
 
@@ -60,23 +63,18 @@ public final class CacheSweep {
             }
         }
 
-        CacheManifest manifest = cache.manifest();
+        // The caller almost never knows which generation is current yet - the atlas is loaded much later than this
+        // sweep - so what is on disk decides: the newest ones are the ones this launch may read. The manifest is not
+        // consulted, because it records what was swept, and a key it remembers but that no longer matches the files
+        // would delete the very layout the next run needs.
         List<Long> keep = new ArrayList<>(CacheManifest.ATLAS_GENERATIONS);
         if (atlasKey != null) {
             keep.add(atlasKey);
         }
-        if (manifest != null) {
-            for (Long key : manifest.atlasKeys()) {
-                if (!keep.contains(key) && keep.size() < CacheManifest.ATLAS_GENERATIONS) {
-                    keep.add(key);
-                }
+        for (Long newest : newestAtlasKeys(cache.atlas(), CacheManifest.ATLAS_GENERATIONS)) {
+            if (!keep.contains(newest) && keep.size() < CacheManifest.ATLAS_GENERATIONS) {
+                keep.add(newest);
             }
-        }
-        if (atlasKey == null && keep.isEmpty()) {
-            // The caller does not know which generation is current yet - the atlas is loaded much later than this
-            // sweep - so the newest ones are the ones to keep. Anything else would drop the layout this launch
-            // is about to read.
-            keep.addAll(newestAtlasKeys(cache.atlas(), CacheManifest.ATLAS_GENERATIONS));
         }
 
         int atlasRemoved = 0;
@@ -137,23 +135,21 @@ public final class CacheSweep {
         return new Result(modelsRemoved, atlasRemoved, evicted, bytesFreed, remaining);
     }
 
+    /** The newest {@code limit} generations below {@code dir}, by the newest file each one holds. A generation is
+     *  several files, so listing the newest files would count one generation as several. */
     private static List<Long> newestAtlasKeys(Path dir, int limit) {
-        List<Path> entries = new ArrayList<>();
+        Map<Long, Long> newest = new HashMap<>();
         for (Path entry : list(dir)) {
             Long key = parseKey(entry.getFileName().toString());
             if (key != null) {
-                entries.add(entry);
+                newest.merge(key, lastModified(entry), Math::max);
             }
         }
-        entries.sort((a, b) -> Long.compare(lastModified(b), lastModified(a)));
-        List<Long> keys = new ArrayList<>(limit);
-        for (Path entry : entries) {
-            if (keys.size() == limit) {
-                break;
-            }
-            keys.add(parseKey(entry.getFileName().toString()));
-        }
-        return keys;
+        return newest.entrySet().stream()
+                .sorted((a, b) -> Long.compare(b.getValue(), a.getValue()))
+                .limit(limit)
+                .map(Map.Entry::getKey)
+                .collect(Collectors.toList());
     }
 
     private static List<Path> list(Path dir) {

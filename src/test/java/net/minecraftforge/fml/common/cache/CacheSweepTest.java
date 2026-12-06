@@ -19,6 +19,12 @@ public class CacheSweepTest {
         return file;
     }
 
+    private static Path touchAt(Path dir, String name, int bytes, long millis) throws IOException {
+        Path file = touch(dir, name, bytes);
+        Files.setLastModifiedTime(file, java.nio.file.attribute.FileTime.fromMillis(millis));
+        return file;
+    }
+
     @Test
     public void modelsOfJarsThatAreGoneAreDeleted(@TempDir Path gameDir) throws IOException {
         CacheRoot cache = CacheRoot.of(gameDir.toFile());
@@ -36,21 +42,37 @@ public class CacheSweepTest {
     }
 
     @Test
-    public void atlasKeepsTheCurrentGenerationAndOneBehind(@TempDir Path gameDir) throws IOException {
+    public void atlasKeepsTheNewestGenerations(@TempDir Path gameDir) throws IOException {
         CacheRoot cache = CacheRoot.of(gameDir.toFile());
         cache.create();
+        long time = 1_000;
         for (long key : new long[]{0xaaaa, 0xbbbb, 0xcccc}) {
-            touch(cache.atlas(), Long.toHexString(key) + ".png", 10);
-            touch(cache.atlas(), Long.toHexString(key) + ".bin", 5);
+            touchAt(cache.atlas(), Long.toHexString(key) + ".png", 10, time);
+            touchAt(cache.atlas(), Long.toHexString(key) + ".bin", 5, time);
+            time += 1_000;
         }
 
         CacheSweep.sweep(cache, Set.of(), 0xccccL);
 
         Assertions.assertTrue(Files.exists(cache.atlas().resolve("cccc.png")));
         Assertions.assertTrue(Files.exists(cache.atlas().resolve("cccc.bin")));
-        Assertions.assertFalse(Files.exists(cache.atlas().resolve("aaaa.png")),
-                "with no previous generation recorded, only the current one survives");
-        Assertions.assertFalse(Files.exists(cache.atlas().resolve("bbbb.png")));
+        Assertions.assertTrue(Files.exists(cache.atlas().resolve("bbbb.png")), "the generation behind the current one stays");
+        Assertions.assertFalse(Files.exists(cache.atlas().resolve("aaaa.png")), "older than that goes");
+    }
+
+    @Test
+    public void aStaleManifestKeyDoesNotDeleteTheCurrentLayout(@TempDir Path gameDir) throws IOException {
+        CacheRoot cache = CacheRoot.of(gameDir.toFile());
+        cache.create();
+        // What a launch that stitched a different sprite set recorded; that run wrote 0x320e, and the next one
+        // wrote 0x1111 and never got its key into the manifest. Sweeping by the manifest deleted the layout the
+        // following launch needed, which is how the cache ended up repacking on every start.
+        new CacheManifest(CacheRoot.FORMAT, CacheRoot.DEFAULT_LIMIT, List.of(0x320eL)).write(cache.root());
+        Path layout = touchAt(cache.atlas(), "1111.layout", 64, 2_000);
+
+        CacheSweep.sweep(cache, Set.of(), null);
+
+        Assertions.assertTrue(Files.exists(layout), "the newest layout survives a manifest that names another one");
     }
 
     @Test

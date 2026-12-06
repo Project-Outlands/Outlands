@@ -103,6 +103,15 @@ public final class CacheRoot {
         return CacheManifest.read(root);
     }
 
+    /** Records {@code key} as the newest atlas generation, so the manifest says what the files below are. */
+    public void rememberAtlas(long key) {
+        CacheManifest manifest = manifest();
+        CacheManifest updated = manifest == null
+            ? new CacheManifest(FORMAT, limit, List.of(key))
+            : manifest.withAtlas(key);
+        updated.write(root);
+    }
+
     public void writeManifest(List<Long> atlasKeys) {
         new CacheManifest(FORMAT, limit, List.copyOf(atlasKeys)).write(root);
     }

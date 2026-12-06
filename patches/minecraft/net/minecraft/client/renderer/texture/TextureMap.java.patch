@@ -180,7 +180,7 @@
          if (i1 < this.mipmapLevels)
          {
              LOGGER.warn("{}: dropping miplevel from {} to {}, because of minimum power of two: {}", this.basePath, this.mipmapLevels, i1, l);
-@@ -143,23 +241,61 @@
+@@ -143,23 +241,76 @@
  
          this.missingImage.generateMipmaps(this.mipmapLevels);
          stitcher.addSprite(this.missingImage);
@@ -200,16 +200,31 @@
 +
 +        if (layoutDir != null)
 +        {
-+            for (java.nio.file.Path candidate : SpriteLayout.candidates(layoutDir))
++            java.util.List<java.nio.file.Path> candidates = SpriteLayout.candidates(layoutDir);
++
++            for (java.nio.file.Path candidate : candidates)
 +            {
 +                SpriteLayout loaded = SpriteLayout.load(candidate);
 +
-+                if (loaded != null && stitcher.applyLayout(loaded.positions(), loaded.width(), loaded.height()))
++                if (loaded == null)
++                {
++                    LOGGER.debug("Sprite layout {} is unreadable", candidate.getFileName());
++                    continue;
++                }
++
++                if (stitcher.applyLayout(loaded.positions(), loaded.width(), loaded.height()))
 +                {
 +                    appliedKey = SpriteLayout.keyOf(candidate);
 +                    layoutApplied = true;
 +                    break;
 +                }
++
++                LOGGER.debug("Sprite layout {} does not describe this run's sprites", candidate.getFileName());
++            }
++
++            if (candidates.isEmpty())
++            {
++                LOGGER.debug("No sprite layout to reuse for {}-atlas", this.basePath);
 +            }
 +        }
  
@@ -245,7 +260,7 @@
              {
                  String s = textureatlassprite1.getIconName();
                  map.remove(s);
-@@ -193,35 +329,59 @@
+@@ -193,35 +344,60 @@
              }
          }
  
@@ -262,6 +277,7 @@
 +            }
 +
 +            SpriteLayout.store(layoutDir, layoutKey, stitcher.getCurrentWidth(), stitcher.getCurrentHeight(), positions);
++            cache.rememberAtlas(layoutKey);
 +        }
 +
          for (TextureAtlasSprite textureatlassprite2 : map.values())
@@ -323,7 +339,7 @@
          }
  
          try
-@@ -295,7 +455,7 @@
+@@ -295,7 +471,7 @@
          }
          else
          {
@@ -332,7 +348,7 @@
  
              if (textureatlassprite == null)
              {
-@@ -321,5 +481,53 @@
+@@ -321,5 +497,53 @@
      public TextureAtlasSprite getMissingSprite()
      {
          return this.missingImage;
