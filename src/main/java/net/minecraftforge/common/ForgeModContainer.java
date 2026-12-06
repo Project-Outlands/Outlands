@@ -396,8 +396,10 @@ public class ForgeModContainer extends DummyModContainer implements WorldAccessC
         prop.setLanguageKey("forge.configgui.maxTooltipNBTListLength");
         propOrder.add(prop.getName());
         
-        prop = config.get(Configuration.CATEGORY_CLIENT, "displayAdvancedTooltips", false,
-            "Whether to disable advanced tooltips (will also disable NBT data in tooltips).)");
+        prop = config.get(Configuration.CATEGORY_CLIENT, "displayAdvancedTooltips", true,
+            "Whether to show the extra tooltip lines Forge adds: burn time, ore dictionary names, the translation key"
+                + " and, with control held, the item's NBT. They only appear when the game is showing advanced"
+                + " tooltips (F3+H), and the values that cost something to look up are cached per item.");
         displayAdvancedTooltips = prop.getBoolean();
         prop.setLanguageKey("forge.configgui.displayAdvancedTooltips");
         propOrder.add(prop.getName());
@@ -701,6 +703,7 @@ public class ForgeModContainer extends DummyModContainer implements WorldAccessC
     public void mappingChanged(FMLModIdMappingEvent evt)
     {
         OreDictionary.rebakeMap();
+        net.minecraftforge.client.AdvancedTooltipCache.invalidate();
         StatList.reinit();
         Ingredient.invalidateAll();
         FMLCommonHandler.instance().resetClientRecipeBook();
