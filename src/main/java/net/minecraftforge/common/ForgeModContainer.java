@@ -682,6 +682,21 @@ public class ForgeModContainer extends DummyModContainer implements WorldAccessC
         FluidRegistry.loadFluidDefaults(tag);
     }
 
+    /**
+     * Runs a slice of the search corpus build, when one is pending.
+     *
+     * <p>The builder is asked every tick and does nothing when it has no work: the search strings come from
+     * tooltips, which run mod code and so have to be on this thread, and doing them in one go is a freeze.
+     */
+    @SubscribeEvent
+    public void buildSearchCorpus(net.minecraftforge.fml.common.gameevent.TickEvent.ClientTickEvent event)
+    {
+        if (event.phase == net.minecraftforge.fml.common.gameevent.TickEvent.Phase.END)
+        {
+            net.minecraftforge.fml.common.cache.SearchCorpusBuilder.tick(1_000_000L);
+        }
+    }
+
     @Subscribe
     public void mappingChanged(FMLModIdMappingEvent evt)
     {

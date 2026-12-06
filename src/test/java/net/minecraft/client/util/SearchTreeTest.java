@@ -86,6 +86,38 @@ public class SearchTreeTest
     }
 
     @Test
+    public void aBackgroundBuildIsWaitedForByTheFirstSearch()
+    {
+        this.names.put("stone", List.of("stone", "a block of stone"));
+
+        SearchTree<String> tree = tree("stone");
+        tree.prepareAsync();
+
+        Assertions.assertEquals(List.of("stone"), tree.search("stone"));
+        Assertions.assertFalse(tree.isStale());
+    }
+
+    @Test
+    public void aBackgroundBuildIndexesEachElementOnce()
+    {
+        List<String> namesAsked = new ArrayList<>();
+        SearchTree<String> tree = new SearchTree<>(
+            element -> {
+                namesAsked.add(element);
+                return List.of(element);
+            },
+            element -> Collections.singletonList(new ResourceLocation(element)));
+
+        tree.add("a");
+        tree.add("b");
+        tree.prepareAsync();
+        tree.search("a");
+        tree.search("b");
+
+        Assertions.assertEquals(2, namesAsked.size(), "the tree was built once, off the main thread");
+    }
+
+    @Test
     public void aRebuildIsNotRepeatedForEverySearch()
     {
         List<String> namesAsked = new ArrayList<>();

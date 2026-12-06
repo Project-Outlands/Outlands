@@ -1,17 +1,19 @@
 --- before/net/minecraft/client/util/SearchTree.java
 +++ after/net/minecraft/client/util/SearchTree.java
-@@ -21,6 +21,7 @@
+@@ -21,6 +21,8 @@
      private final Function<T, Iterable<ResourceLocation>> idFunc;
      private final List<T> contents = Lists.newArrayList();
      private Object2IntMap<T> numericContents = new Object2IntOpenHashMap<>();
 +    private boolean stale = true;
++    private Thread builder;
  
      public SearchTree(Function<T, Iterable<String>> nameFuncIn, Function<T, Iterable<ResourceLocation>> idFuncIn)
      {
-@@ -28,8 +29,33 @@
+@@ -28,7 +30,67 @@
          this.idFunc = idFuncIn;
      }
  
+-    public void recalculate()
 +    /**
 +     * Marks the tree as out of date; the arrays are built when something searches.
 +     *
@@ -19,16 +21,51 @@
 +     * mods - and both callers run during startup (a resource reload, and the registry freeze, which fires a remap
 +     * event with no remaps in it). Nobody is searching then, so the work is deferred to the first search.
 +     */
-     public void recalculate()
-     {
++    public synchronized void recalculate()
++    {
 +        this.stale = true;
 +    }
 +
-+    public void add(T element)
++    public synchronized void add(T element)
 +    {
 +        this.numericContents.put(element, this.contents.size());
 +        this.contents.add(element);
 +        this.stale = true;
++    }
++
++    /**
++     * Builds the arrays on a background thread, for the case where indexing an element is free (the strings come out
++     * of a cache): the suffix sort is pure, and a second of it is worth keeping off the main thread.
++     *
++     * <p>The next {@link #search} waits for it, which is the only place a player could notice - and by then the sort
++     * has usually finished, because it starts as soon as the tree is populated and a search needs someone to type.
++     */
++    public void prepareAsync()
++    {
++        synchronized (this)
++        {
++            if (!this.stale || this.builder != null)
++            {
++                return;
++            }
++
++            Thread thread = new Thread(this::prepare, "Search tree index");
++            thread.setDaemon(true);
++            thread.setPriority(Thread.MIN_PRIORITY);
++            this.builder = thread;
++            thread.start();
++        }
++    }
++
++    private void prepare()
++    {
++        synchronized (this)
++        {
++            if (this.stale)
++            {
++                this.rebuild();
++            }
++        }
 +    }
 +
 +    /** Whether the arrays still describe the contents, i.e. whether a search would have to build them. */
@@ -37,12 +74,11 @@
 +        return this.stale;
 +    }
 +
-+    private void rebuild()
-+    {
++    private synchronized void rebuild()
+     {
          this.byName = new SuffixArray<>();
          this.byId = new SuffixArray<>();
- 
-@@ -40,13 +66,7 @@
+@@ -40,13 +102,7 @@
  
          this.byName.generate();
          this.byId.generate();
@@ -57,10 +93,28 @@
      }
  
      private void index(T element)
-@@ -60,6 +80,11 @@
+@@ -60,6 +116,29 @@
      @Override
      public List<T> search(String searchText)
      {
++        Thread background = this.builder;
++
++        if (background != null)
++        {
++            try
++            {
++                background.join();
++            }
++            catch (InterruptedException e)
++            {
++                Thread.currentThread().interrupt();
++            }
++            finally
++            {
++                this.builder = null;
++            }
++        }
++
 +        if (this.stale)
 +        {
 +            this.rebuild();

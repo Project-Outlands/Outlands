@@ -1,0 +1,106 @@
+package net.minecraftforge.fml.common.cache;
+
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.function.BooleanSupplier;
+import java.util.function.IntFunction;
+import java.util.function.LongSupplier;
+
+import javax.annotation.Nullable;
+
+/**
+ * Produces the {@link SearchCorpus} a little at a time.
+ *
+ * <p>The strings come from tooltips, and a tooltip can run arbitrary mod code ({@code ItemTooltipEvent}), so this has
+ * to happen on the main thread. Doing it in one go is a one to two second freeze, and doing it at startup is a
+ * startup regression; so it runs a slice per tick, in the menus only, and the corpus it produces is used from the
+ * next launch on.
+ *
+ * <p>Slices are budgeted in nanoseconds rather than counted per element, because what one element costs is up to the
+ * mods: on a measured pack a single tooltip ran a recipe scan.
+ */
+public final class SearchCorpusBuilder {
+
+    /** The strings for element {@code index}, in the order the corpus keys are given. */
+    public interface Strings {
+        List<String> of(int index);
+    }
+
+    private record Job(Path file, long key, List<String> elements, Strings strings, Runnable done,
+                       BooleanSupplier canRun, LongSupplier clock) {
+    }
+
+    @Nullable
+    private static Job job;
+    private static Map<String, List<String>> corpus;
+    private static int next;
+
+    private SearchCorpusBuilder() {
+    }
+
+    /**
+     * Starts building, replacing any build that is already waiting.
+     *
+     * @param done   run on the main thread once the corpus is complete and stored
+     * @param canRun whether a slice may run now; the builder is polled, so this is how a caller keeps it out of the
+     *               way of gameplay
+     */
+    public static void schedule(Path file, long key, List<String> elements, Strings strings, Runnable done,
+                                BooleanSupplier canRun, LongSupplier clock) {
+        job = new Job(file, key, List.copyOf(elements), strings, done, canRun, clock);
+        corpus = new HashMap<>(elements.size() * 2);
+        next = 0;
+    }
+
+    public static boolean isPending() {
+        return job != null;
+    }
+
+    @Nullable
+    public static Map<String, List<String>> corpus() {
+        return corpus;
+    }
+
+    public static void cancel() {
+        job = null;
+        corpus = null;
+        next = 0;
+    }
+
+    /** Runs slices for at most {@code budgetNanos} each, as many as fit in one call. */
+    public static void tick(long budgetNanos) {
+        Job current = job;
+
+        if (current == null || !current.canRun().getAsBoolean()) {
+            return;
+        }
+
+        long start = current.clock().getAsLong();
+
+        while (next < current.elements().size()) {
+            int index = next++;
+            List<String> lines = current.strings().of(index);
+
+            if (lines != null && !lines.isEmpty()) {
+                corpus.merge(current.elements().get(index), lines, (existing, added) -> {
+                    List<String> merged = new ArrayList<>(existing);
+                    merged.addAll(added);
+                    return merged;
+                });
+            }
+
+            // The budget is checked before giving up the tick, but never before the last element: finishing here is
+            // cheaper than finishing on the next one.
+            if (next < current.elements().size() && current.clock().getAsLong() - start >= budgetNanos) {
+                return;
+            }
+        }
+
+        SearchCorpus.store(current.file(), current.key(), corpus);
+        job = null;
+        current.done().run();
+    }
+}
