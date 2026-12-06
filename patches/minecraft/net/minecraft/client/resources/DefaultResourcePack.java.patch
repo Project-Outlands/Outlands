@@ -179,13 +179,17 @@
          }
          catch (IOException ioexception)
          {
-@@ -78,7 +224,8 @@
+@@ -78,7 +224,12 @@
      @Override
      public boolean resourceExists(ResourceLocation location)
      {
 -        return this.getResourceStream(location) != null || this.resourceIndex.isFileExisting(location);
 +        String s = "/assets/" + location.getNamespace() + "/" + location.getPath();
-+        return classpathResource(s) != null || this.resourceIndex.isFileExisting(location);
++
++        // The index answers for the assets the launcher downloaded - the sounds and languages, which are most of
++        // the early lookups of a start - and asking it costs one file check. Asking the class path first meant
++        // walking every entry for those, and every one of them is a miss there.
++        return this.resourceIndex.isFileExisting(location) || classpathResource(s) != null;
      }
  
      @Override
