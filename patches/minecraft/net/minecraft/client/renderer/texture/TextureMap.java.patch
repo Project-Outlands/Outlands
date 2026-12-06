@@ -260,7 +260,7 @@
              {
                  String s = textureatlassprite1.getIconName();
                  map.remove(s);
-@@ -193,35 +344,60 @@
+@@ -193,35 +344,56 @@
              }
          }
  
@@ -268,13 +268,9 @@
 +        // next run should hit without checking every older file first.
 +        if (layoutDir != null && (!layoutApplied || appliedKey != layoutKey))
 +        {
-+            java.util.Map<String, int[]> positions = new java.util.HashMap<>(this.mapUploadedSprites.size() * 2);
-+
-+            for (TextureAtlasSprite stitched : this.mapUploadedSprites.values())
-+            {
-+                positions.put(stitched.getIconName(),
-+                    new int[]{stitched.getOriginX(), stitched.getOriginY(), stitched.getIconWidth(), stitched.getIconHeight()});
-+            }
++            // The stitcher's own slots, not the sprites' icon sizes: with mipmaps those differ, and the layout has to
++            // be in the pixels applyLayout will compare against.
++            java.util.Map<String, int[]> positions = stitcher.layout();
 +
 +            SpriteLayout.store(layoutDir, layoutKey, stitcher.getCurrentWidth(), stitcher.getCurrentHeight(), positions);
 +            cache.rememberAtlas(layoutKey);
@@ -339,7 +335,7 @@
          }
  
          try
-@@ -295,7 +471,7 @@
+@@ -295,7 +467,7 @@
          }
          else
          {
@@ -348,7 +344,7 @@
  
              if (textureatlassprite == null)
              {
-@@ -321,5 +497,53 @@
+@@ -321,5 +493,53 @@
      public TextureAtlasSprite getMissingSprite()
      {
          return this.missingImage;

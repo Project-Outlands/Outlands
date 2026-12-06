@@ -1,9 +1,36 @@
 --- before/net/minecraft/client/renderer/texture/Stitcher.java
 +++ after/net/minecraft/client/renderer/texture/Stitcher.java
-@@ -52,13 +52,122 @@
+@@ -52,13 +52,161 @@
          this.setStitchHolders.add(stitcher$holder);
      }
  
++    /**
++     * Where this run put each sprite: name to {x, y, width, height}, in the pixels the packing worked in.
++     *
++     * <p>Those are the slot's pixels, not the sprite's: with mipmaps a sprite is padded up to a whole mipmap edge
++     * (20x12 with four levels becomes 32x16), and a layout that records the unpadded size is refused by
++     * {@link #applyLayout} on the next run - which is a repack every launch.
++     */
++    public java.util.Map<String, int[]> layout()
++    {
++        java.util.Map<String, int[]> positions = new java.util.HashMap<>(this.setStitchHolders.size() * 2);
++        java.util.List<Stitcher.Slot> leaves = Lists.newArrayListWithCapacity(this.setStitchHolders.size());
++
++        for (Stitcher.Slot slot : this.stitchSlots)
++        {
++            leaves.clear();
++            slot.getAllStitchSlots(leaves);
++
++            for (Stitcher.Slot leaf : leaves)
++            {
++                positions.put(leaf.getStitchHolder().getAtlasSprite().getIconName(),
++                    new int[]{leaf.originX, leaf.originY, leaf.width, leaf.height});
++            }
++        }
++
++        return positions;
++    }
++
 +    /** The sprites this stitcher holds, in no particular order. */
 +    public java.util.Collection<TextureAtlasSprite> getSprites()
 +    {
@@ -24,6 +51,9 @@
 +     * free rectangle of its own size inside the atlas draws the same picture. What it does need is to describe
 +     * exactly this set - every sprite once, at the size the sprite has now, inside the atlas - because a layout that
 +     * half fits would upload sprites on top of each other.
++     *
++     * <p>The rectangles are in the pixels of the packing, which with mipmaps are the sprite's size padded up to a
++     * whole mipmap edge; a turned sprite's rectangle is the turned one.
 +     *
 +     * <p>A layout may hold more sprites than this run has: mods that register a different number of sprites from
 +     * one launch to the next (Immersive Engineering fetches a list of revolver skins over the network) would
@@ -64,7 +94,16 @@
 +
 +            if (spriteWidth != holder.getWidth() || spriteHeight != holder.getHeight())
 +            {
-+                return false;
++                // Packing turns a sprite on its side when that is what fits, and the slot then holds the turned
++                // rectangle. The holder is rebuilt from the sprite every run, so the turn has to come from the layout.
++                if (spriteWidth == holder.getHeight() && spriteHeight == holder.getWidth())
++                {
++                    holder.rotate();
++                }
++                else
++                {
++                    return false;
++                }
 +            }
 +
 +            if (x < 0 || y < 0 || x + spriteWidth > width || y + spriteHeight > height)
@@ -124,7 +163,7 @@
              if (!this.allocateSlot(stitcher$holder))
              {
                  String s = String.format(
-@@ -67,12 +176,16 @@
+@@ -67,12 +215,16 @@
                                 stitcher$holder.getAtlasSprite().getIconWidth(),
                                 stitcher$holder.getAtlasSprite().getIconHeight()
                             );
@@ -141,7 +180,7 @@
      }
  
      public List<TextureAtlasSprite> getStichSlots()
-@@ -155,7 +268,7 @@
+@@ -155,7 +307,7 @@
  
              if (flag3 ^ flag4)
              {
@@ -150,7 +189,7 @@
              }
              else
              {
-@@ -248,7 +361,7 @@
+@@ -248,7 +400,7 @@
              @Override
              public String toString()
              {

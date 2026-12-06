@@ -59,6 +59,30 @@ public class StitcherLayoutTest
     }
 
     @Test
+    public void whatStitchingRecordsCanBeAppliedAgainWithMipmaps()
+    {
+        // Sizes that are not a whole mipmap edge: the packing pads 20x12 up to 32x16 at four levels. Recording the
+        // sprite's own size here made every launch repack, because applyLayout compared the padded size.
+        Stitcher first = new Stitcher(128, 128, 0, 4);
+        first.addSprite(new TestSprite("odd", 20, 12));
+        first.addSprite(new TestSprite("even", 16, 16));
+        first.doStitch();
+
+        Map<String, int[]> recorded = first.layout();
+        Assertions.assertEquals(2, recorded.size());
+        Assertions.assertTrue(recorded.get("odd")[2] == 32 || recorded.get("odd")[3] == 32,
+                "the recorded rectangle is the padded one");
+        Assertions.assertTrue(recorded.get("even")[2] == 16 || recorded.get("even")[3] == 16);
+
+        Stitcher second = new Stitcher(128, 128, 0, 4);
+        second.addSprite(new TestSprite("odd", 20, 12));
+        second.addSprite(new TestSprite("even", 16, 16));
+
+        Assertions.assertTrue(second.applyLayout(recorded, first.getCurrentWidth(), first.getCurrentHeight()),
+                "the layout a stitched atlas records has to describe that atlas");
+    }
+
+    @Test
     public void aLayoutForOtherSpritesIsRefused()
     {
         Map<String, int[]> wrongSize = layout();

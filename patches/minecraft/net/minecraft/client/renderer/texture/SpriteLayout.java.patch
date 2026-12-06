@@ -1,6 +1,6 @@
 --- /dev/null
 +++ after/net/minecraft/client/renderer/texture/SpriteLayout.java
-@@ -1,0 +1,286 @@
+@@ -1,0 +1,287 @@
 +package net.minecraft.client.renderer.texture;
 +
 +import java.io.ByteArrayOutputStream;
@@ -39,7 +39,8 @@
 +final class SpriteLayout
 +{
 +    private static final int MAGIC = 0x534C; // 'SL'
-+    private static final int REV = 1;
++    // 2: rectangles are the packed (mipmap padded, possibly turned) ones, not the sprite's own size
++    private static final int REV = 2;
 +
 +    private final int width;
 +    private final int height;
