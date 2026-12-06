@@ -10,7 +10,7 @@
  import javax.annotation.Nullable;
  import net.minecraft.client.renderer.texture.TextureUtil;
  import net.minecraft.client.resources.data.IMetadataSection;
-@@ -59,15 +61,69 @@
+@@ -59,15 +61,120 @@
          return file1 != null && file1.isFile() ? new FileInputStream(file1) : null;
      }
  
@@ -25,6 +25,49 @@
 +    private static final Object ABSENT = new Object();
 +    private static final int CLASSPATH_RESOURCE_LIMIT = 1 << 16;
 +
++    /** The jar the class path resolved the vanilla assets to, once one has been seen. */
++    private static volatile ClasspathJar assetsJar;
++
++    private static final Object ASSETS_JAR_LOCK = new Object();
++
++    /** Jars that were already looked at and did not carry the vanilla assets, so they are not opened again. */
++    private static final Set<String> REJECTED_JARS = new java.util.HashSet<>();
++
++    /**
++     * Remembers the jar the class path answered from, when it turns out to be the one that carries the vanilla
++     * assets, so later lookups can be answered by a plain zip instead of another class path walk.
++     */
++    private static void adoptAssetsJar(@Nullable URL url)
++    {
++        if (url == null || !"jar".equals(url.getProtocol()))
++        {
++            return;
++        }
++
++        String descriptor = url.getPath();
++        int end = descriptor.indexOf("!/");
++        String jar = end < 0 ? descriptor : descriptor.substring(0, end);
++
++        synchronized (ASSETS_JAR_LOCK)
++        {
++            if (assetsJar != null || !REJECTED_JARS.add(jar))
++            {
++                return;
++            }
++
++            ClasspathJar candidate = ClasspathJar.of(url);
++
++            if (candidate != null && candidate.hasEntry(ClasspathJar.MARKER))
++            {
++                assetsJar = candidate;
++            }
++            else if (candidate != null)
++            {
++                candidate.close();
++            }
++        }
++    }
++
 +    @Nullable
 +    private static URL classpathResource(String path)
 +    {
@@ -32,7 +75,15 @@
 +
 +        if (cached == null)
 +        {
-+            URL found = DefaultResourcePack.class.getResource(path);
++            ClasspathJar jar = assetsJar;
++            URL found = jar == null ? null : jar.urlFor(path);
++
++            if (found == null)
++            {
++                found = DefaultResourcePack.class.getResource(path);
++                adoptAssetsJar(found);
++            }
++
 +            cached = found == null ? ABSENT : found;
 +
 +            if (CLASSPATH_RESOURCES.size() < CLASSPATH_RESOURCE_LIMIT)
@@ -82,7 +133,7 @@
          }
          catch (IOException ioexception)
          {
-@@ -78,7 +134,8 @@
+@@ -78,7 +185,8 @@
      @Override
      public boolean resourceExists(ResourceLocation location)
      {
