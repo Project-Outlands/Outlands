@@ -19,7 +19,7 @@
      private final ResourceIndex resourceIndex;
  
      public DefaultResourcePack(ResourceIndex resourceIndexIn)
-@@ -59,15 +63,151 @@
+@@ -59,15 +63,157 @@
          return file1 != null && file1.isFile() ? new FileInputStream(file1) : null;
      }
  
@@ -45,16 +45,22 @@
 +    /** How the asset lookups were answered, reported once so the worth of the zip path is not a guess. */
 +    private static final java.util.concurrent.atomic.AtomicInteger JAR_ANSWERS = new java.util.concurrent.atomic.AtomicInteger();
 +    private static final java.util.concurrent.atomic.AtomicInteger CLASSPATH_ANSWERS = new java.util.concurrent.atomic.AtomicInteger();
-+    private static final java.util.concurrent.atomic.AtomicBoolean ANSWER_COUNTS_REPORTED = new java.util.concurrent.atomic.AtomicBoolean();
++    private static final java.util.concurrent.atomic.AtomicInteger ANSWER_COUNTS_REPORTED = new java.util.concurrent.atomic.AtomicInteger();
 +
-+    /** One line, once there are enough answers to mean something; startup only asks a few thousand assets. */
++    /**
++     * One line per few thousand answers: the first lookups of a start are sounds and languages, which come from the
++     * asset index and are misses here, while the textures that the zip answers are read later - a single early line
++     * reads like a ratio and is not one.
++     */
 +    private static void reportAnswerCounts()
 +    {
 +        int total = JAR_ANSWERS.get() + CLASSPATH_ANSWERS.get();
++        int step = total / 4000;
 +
-+        if (total >= 2000 && ANSWER_COUNTS_REPORTED.compareAndSet(false, true))
++        if (step >= 1 && ANSWER_COUNTS_REPORTED.getAndSet(step) < step)
 +        {
-+            LOGGER.info("Vanilla assets: {} from the client jar as a zip, {} from the class path", JAR_ANSWERS.get(), CLASSPATH_ANSWERS.get());
++            LOGGER.info("Vanilla assets after {} lookups: {} from the client jar as a zip, {} from the class path",
++                total, JAR_ANSWERS.get(), CLASSPATH_ANSWERS.get());
 +        }
 +    }
 +
@@ -173,7 +179,7 @@
          }
          catch (IOException ioexception)
          {
-@@ -78,7 +218,8 @@
+@@ -78,7 +224,8 @@
      @Override
      public boolean resourceExists(ResourceLocation location)
      {
