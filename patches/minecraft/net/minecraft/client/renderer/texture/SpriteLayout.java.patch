@@ -1,0 +1,228 @@
+--- /dev/null
++++ after/net/minecraft/client/renderer/texture/SpriteLayout.java
+@@ -1,0 +1,225 @@
++package net.minecraft.client.renderer.texture;
++
++import java.io.ByteArrayOutputStream;
++import java.io.DataInputStream;
++import java.io.DataOutputStream;
++import java.io.File;
++import java.io.IOException;
++import java.nio.file.Files;
++import java.nio.file.Path;
++import java.nio.file.StandardCopyOption;
++import java.util.Arrays;
++import java.util.Collection;
++import java.util.HashMap;
++import java.util.Map;
++import java.util.zip.CRC32C;
++
++import javax.annotation.Nullable;
++
++import net.minecraftforge.fml.relauncher.Side;
++import net.minecraftforge.fml.relauncher.SideOnly;
++
++/**
++ * Where a previous run put the sprites of an atlas, so this run does not have to pack them again.
++ *
++ * <p>Packing is the expensive half of stitching: {@code Stitcher.Slot.addSlot} marks every cell of every sprite in
++ * a grid, and on a measured pack that was 2.3 s of a 48 s start. The result it computes is not special - any
++ * assignment that gives every sprite a free rectangle of its own size inside the atlas draws the same picture - so
++ * the assignment is worth keeping.
++ *
++ * <p>The key covers exactly what the packing depends on: the atlas, the sprites and their sizes, and the two limits
++ * they were packed under. Two runs with the same sprites in a different order produce different layouts, and both are
++ * correct, so the key is order independent: what has to match is the set.
++ */
++@SideOnly(Side.CLIENT)
++final class SpriteLayout
++{
++    private static final int MAGIC = 0x534C; // 'SL'
++    private static final int REV = 1;
++
++    private final int width;
++    private final int height;
++    private final Map<String, int[]> positions;
++
++    private SpriteLayout(int width, int height, Map<String, int[]> positions)
++    {
++        this.width = width;
++        this.height = height;
++        this.positions = positions;
++    }
++
++    int width()
++    {
++        return this.width;
++    }
++
++    int height()
++    {
++        return this.height;
++    }
++
++    /** sprite name to {x, y, width, height}. */
++    Map<String, int[]> positions()
++    {
++        return this.positions;
++    }
++
++    /**
++     * A fingerprint of what the packing depends on: the atlas, the sprites with their sizes, and the limits.
++     *
++     * <p>Not cryptographic on purpose - a collision can only produce a layout that {@link Stitcher#applyLayout}
++     * rejects, because that checks every name and size again.
++     */
++    static long key(String atlas, Collection<TextureAtlasSprite> sprites, int maxWidth, int maxHeight, int mipmapLevels)
++    {
++        String[] entries = new String[sprites.size()];
++        int at = 0;
++
++        for (TextureAtlasSprite sprite : sprites)
++        {
++            entries[at++] = sprite.getIconName() + '|' + sprite.getIconWidth() + 'x' + sprite.getIconHeight();
++        }
++
++        Arrays.sort(entries);
++
++        // FNV-1a, 64 bit: nothing here needs to resist an adversary, and a collision only produces a layout that
++        // Stitcher.applyLayout rejects after checking every name and size again.
++        long hash = 0xCBF29CE484222325L;
++        hash = fnv(hash, Integer.toString(maxWidth));
++        hash = fnv(hash, "x");
++        hash = fnv(hash, Integer.toString(maxHeight));
++        hash = fnv(hash, "|");
++        hash = fnv(hash, Integer.toString(mipmapLevels));
++        hash = fnv(hash, "|");
++        hash = fnv(hash, atlas);
++
++        for (String entry : entries)
++        {
++            hash = fnv(hash, "|");
++            hash = fnv(hash, entry);
++        }
++
++        return hash;
++    }
++
++    private static long fnv(long hash, String text)
++    {
++        for (int i = 0; i < text.length(); i++)
++        {
++            char c = text.charAt(i);
++            hash = fnv(hash, (byte) (c >>> 8));
++            hash = fnv(hash, (byte) c);
++        }
++
++        return hash;
++    }
++
++    private static long fnv(long hash, byte b)
++    {
++        return (hash ^ (b & 0xFF)) * 0x100000001B3L;
++    }
++
++    @Nullable
++    static SpriteLayout load(File dir, long key)
++    {
++        Path file = dir.toPath().resolve(Long.toHexString(key) + ".layout");
++
++        if (!Files.isRegularFile(file))
++        {
++            return null;
++        }
++
++        try
++        {
++            byte[] bytes = Files.readAllBytes(file);
++
++            if (bytes.length < 12)
++            {
++                return null;
++            }
++
++            CRC32C crc = new CRC32C();
++            crc.update(bytes, 0, bytes.length - 4);
++            int stored = (bytes[bytes.length - 4] & 0xFF) << 24 | (bytes[bytes.length - 3] & 0xFF) << 16
++                | (bytes[bytes.length - 2] & 0xFF) << 8 | (bytes[bytes.length - 1] & 0xFF);
++
++            if ((int) crc.getValue() != stored)
++            {
++                return null;
++            }
++
++            try (DataInputStream in = new DataInputStream(new java.io.ByteArrayInputStream(bytes, 0, bytes.length - 4)))
++            {
++                if (in.readUnsignedShort() != MAGIC || in.readUnsignedByte() != REV)
++                {
++                    return null;
++                }
++
++                int width = in.readUnsignedShort();
++                int height = in.readUnsignedShort();
++                int count = in.readUnsignedShort();
++                Map<String, int[]> positions = new HashMap<>(count * 2);
++
++                for (int i = 0; i < count; i++)
++                {
++                    String name = in.readUTF();
++                    positions.put(name, new int[]{in.readUnsignedShort(), in.readUnsignedShort(), in.readUnsignedShort(), in.readUnsignedShort()});
++                }
++
++                return new SpriteLayout(width, height, positions);
++            }
++        }
++        catch (IOException | RuntimeException e)
++        {
++            return null;
++        }
++    }
++
++    static void store(File dir, long key, int width, int height, Map<String, int[]> positions)
++    {
++        try
++        {
++            ByteArrayOutputStream bytes = new ByteArrayOutputStream(positions.size() * 32 + 64);
++
++            try (DataOutputStream out = new DataOutputStream(bytes))
++            {
++                out.writeShort(MAGIC);
++                out.writeByte(REV);
++                out.writeShort(width);
++                out.writeShort(height);
++                out.writeShort(positions.size());
++
++                for (Map.Entry<String, int[]> entry : positions.entrySet())
++                {
++                    int[] position = entry.getValue();
++                    out.writeUTF(entry.getKey());
++                    out.writeShort(position[0]);
++                    out.writeShort(position[1]);
++                    out.writeShort(position[2]);
++                    out.writeShort(position[3]);
++                }
++            }
++
++            byte[] body = bytes.toByteArray();
++            CRC32C crc = new CRC32C();
++            crc.update(body, 0, body.length);
++
++            Files.createDirectories(dir.toPath());
++            Path file = dir.toPath().resolve(Long.toHexString(key) + ".layout");
++            Path temp = dir.toPath().resolve(Long.toHexString(key) + ".layout.tmp");
++
++            try (java.io.OutputStream out = Files.newOutputStream(temp))
++            {
++                out.write(body);
++                int value = (int) crc.getValue();
++                out.write(new byte[]{(byte) (value >>> 24), (byte) (value >>> 16), (byte) (value >>> 8), (byte) value});
++            }
++
++            Files.move(temp, file, StandardCopyOption.REPLACE_EXISTING);
++        }
++        catch (IOException | RuntimeException e)
++        {
++            // A cache that cannot be written is not a reason to fail a launch.
++        }
++    }
++}

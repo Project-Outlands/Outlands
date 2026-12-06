@@ -72,6 +72,12 @@ public final class CacheSweep {
                 }
             }
         }
+        if (atlasKey == null && keep.isEmpty()) {
+            // The caller does not know which generation is current yet - the atlas is loaded much later than this
+            // sweep - so the newest ones are the ones to keep. Anything else would drop the layout this launch
+            // is about to read.
+            keep.addAll(newestAtlasKeys(cache.atlas(), CacheManifest.ATLAS_GENERATIONS));
+        }
 
         int atlasRemoved = 0;
         for (Path entry : list(cache.atlas())) {
@@ -129,6 +135,25 @@ public final class CacheSweep {
         }
 
         return new Result(modelsRemoved, atlasRemoved, evicted, bytesFreed, remaining);
+    }
+
+    private static List<Long> newestAtlasKeys(Path dir, int limit) {
+        List<Path> entries = new ArrayList<>();
+        for (Path entry : list(dir)) {
+            Long key = parseKey(entry.getFileName().toString());
+            if (key != null) {
+                entries.add(entry);
+            }
+        }
+        entries.sort((a, b) -> Long.compare(lastModified(b), lastModified(a)));
+        List<Long> keys = new ArrayList<>(limit);
+        for (Path entry : entries) {
+            if (keys.size() == limit) {
+                break;
+            }
+            keys.add(parseKey(entry.getFileName().toString()));
+        }
+        return keys;
     }
 
     private static List<Path> list(Path dir) {

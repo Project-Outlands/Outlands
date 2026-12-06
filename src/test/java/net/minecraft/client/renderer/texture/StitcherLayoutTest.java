@@ -1,0 +1,91 @@
+package net.minecraft.client.renderer.texture;
+
+import java.util.HashMap;
+import java.util.Map;
+
+import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.Test;
+
+/**
+ * Applying a cached layout has to be stricter than producing one: a layout that does not describe
+ * this exact set of sprites must be refused, because half a match means sprites drawn over each
+ * other.
+ */
+public class StitcherLayoutTest
+{
+    private static final class TestSprite extends TextureAtlasSprite
+    {
+        TestSprite(String name, int width, int height)
+        {
+            super(name);
+            this.setIconWidth(width);
+            this.setIconHeight(height);
+        }
+    }
+
+    private static Map<String, int[]> layout()
+    {
+        Map<String, int[]> positions = new HashMap<>();
+        positions.put("a", new int[]{0, 0, 16, 16});
+        positions.put("b", new int[]{16, 0, 32, 32});
+        return positions;
+    }
+
+    private static Stitcher stitcher()
+    {
+        Stitcher stitcher = new Stitcher(128, 128, 0, 0);
+        stitcher.addSprite(new TestSprite("a", 16, 16));
+        stitcher.addSprite(new TestSprite("b", 32, 32));
+        return stitcher;
+    }
+
+    @Test
+    public void aMatchingLayoutIsApplied()
+    {
+        Stitcher stitcher = stitcher();
+
+        Assertions.assertTrue(stitcher.applyLayout(layout(), 64, 64));
+        Assertions.assertEquals(64, stitcher.getCurrentWidth());
+        Assertions.assertEquals(64, stitcher.getCurrentHeight());
+
+        Map<String, int[]> placed = new HashMap<>();
+        for (TextureAtlasSprite sprite : stitcher.getStichSlots())
+        {
+            placed.put(sprite.getIconName(), new int[]{sprite.getOriginX(), sprite.getOriginY()});
+        }
+
+        Assertions.assertArrayEquals(new int[]{0, 0}, placed.get("a"));
+        Assertions.assertArrayEquals(new int[]{16, 0}, placed.get("b"));
+    }
+
+    @Test
+    public void aLayoutForOtherSpritesIsRefused()
+    {
+        Map<String, int[]> wrongSize = layout();
+        wrongSize.put("b", new int[]{16, 0, 16, 16});
+        Assertions.assertFalse(stitcher().applyLayout(wrongSize, 64, 64), "a sprite changed size");
+
+        Map<String, int[]> missing = layout();
+        missing.remove("b");
+        Assertions.assertFalse(stitcher().applyLayout(missing, 64, 64), "a sprite is missing");
+
+        Map<String, int[]> extra = layout();
+        extra.put("c", new int[]{48, 0, 16, 16});
+        Assertions.assertFalse(stitcher().applyLayout(extra, 64, 64), "the layout has a sprite this run does not have");
+    }
+
+    @Test
+    public void aLayoutThatDoesNotFitIsRefused()
+    {
+        Map<String, int[]> outside = layout();
+        outside.put("b", new int[]{48, 0, 32, 32});
+        Assertions.assertFalse(stitcher().applyLayout(outside, 64, 64), "the sprite ends past the atlas");
+
+        Map<String, int[]> negative = layout();
+        negative.put("a", new int[]{-1, 0, 16, 16});
+        Assertions.assertFalse(stitcher().applyLayout(negative, 64, 64));
+
+        Assertions.assertFalse(stitcher().applyLayout(layout(), 48, 64), "the atlas is not a power of two");
+        Assertions.assertFalse(stitcher().applyLayout(layout(), 0, 64));
+    }
+}

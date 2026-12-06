@@ -1,6 +1,95 @@
 --- before/net/minecraft/client/renderer/texture/Stitcher.java
 +++ after/net/minecraft/client/renderer/texture/Stitcher.java
-@@ -55,10 +55,12 @@
+@@ -52,13 +52,101 @@
+         this.setStitchHolders.add(stitcher$holder);
+     }
+ 
++    /** The sprites this stitcher holds, in no particular order. */
++    public java.util.Collection<TextureAtlasSprite> getSprites()
++    {
++        java.util.List<TextureAtlasSprite> sprites = Lists.newArrayListWithCapacity(this.setStitchHolders.size());
++
++        for (Stitcher.Holder holder : this.setStitchHolders)
++        {
++            sprites.add(holder.getAtlasSprite());
++        }
++
++        return sprites;
++    }
++
++    /**
++     * Places the sprites where a previous run placed them instead of packing them again.
++     *
++     * <p>The layout needs no relation to what this run would produce: any assignment that puts every sprite in a
++     * free rectangle of its own size inside the atlas draws the same picture. What it does need is to describe
++     * exactly this set - every sprite once, at the size the sprite has now, inside the atlas - because a layout that
++     * half fits would upload sprites on top of each other.
++     *
++     * @param positions sprite name to {x, y, width, height}
++     * @return whether the layout described this set of sprites and was applied
++     */
++    public boolean applyLayout(java.util.Map<String, int[]> positions, int width, int height)
++    {
++        if (width <= 0 || height <= 0 || (width & (width - 1)) != 0 || (height & (height - 1)) != 0)
++        {
++            return false;
++        }
++
++        if (positions.size() != this.setStitchHolders.size())
++        {
++            return false;
++        }
++
++        long area = 0;
++
++        for (Stitcher.Holder holder : this.setStitchHolders)
++        {
++            int[] position = positions.get(holder.getAtlasSprite().getIconName());
++
++            if (position == null || position.length != 4)
++            {
++                return false;
++            }
++
++            int x = position[0];
++            int y = position[1];
++            int spriteWidth = position[2];
++            int spriteHeight = position[3];
++
++            if (spriteWidth != holder.getWidth() || spriteHeight != holder.getHeight())
++            {
++                return false;
++            }
++
++            if (x < 0 || y < 0 || x + spriteWidth > width || y + spriteHeight > height)
++            {
++                return false;
++            }
++
++            area += (long) spriteWidth * spriteHeight;
++        }
++
++        if (area > (long) width * height)
++        {
++            return false;
++        }
++
++        this.currentWidth = width;
++        this.currentHeight = height;
++        // The slot tree of this run does not exist yet; one slot per sprite is all getStichSlots needs.
++        this.stitchSlots.clear();
++
++        for (Stitcher.Holder holder : this.setStitchHolders)
++        {
++            int[] position = positions.get(holder.getAtlasSprite().getIconName());
++            Stitcher.Slot slot = new Stitcher.Slot(position[0], position[1], position[2], position[3]);
++            slot.holder = holder;
++            this.stitchSlots.add(slot);
++        }
++
++        return true;
++    }
++
      public void doStitch()
      {
          Stitcher.Holder[] astitcher$holder = this.setStitchHolders.toArray(new Stitcher.Holder[this.setStitchHolders.size()]);
@@ -14,7 +103,7 @@
              if (!this.allocateSlot(stitcher$holder))
              {
                  String s = String.format(
-@@ -67,12 +69,16 @@
+@@ -67,12 +155,16 @@
                                 stitcher$holder.getAtlasSprite().getIconWidth(),
                                 stitcher$holder.getAtlasSprite().getIconHeight()
                             );
@@ -31,7 +120,7 @@
      }
  
      public List<TextureAtlasSprite> getStichSlots()
-@@ -155,7 +161,7 @@
+@@ -155,7 +247,7 @@
  
              if (flag3 ^ flag4)
              {
@@ -40,7 +129,7 @@
              }
              else
              {
-@@ -248,7 +254,7 @@
+@@ -248,7 +340,7 @@
              @Override
              public String toString()
              {

@@ -70,7 +70,7 @@
 +                j = loadTexture(stitcher, resourceManager, location, entry.getValue(), bar, j, k);
 +            }
 +
-+            finishLoading(stitcher, bar, j, k);
++            finishLoading(stitcher, bar, j, k, i);
 +        }
 +        finally
 +        {
@@ -170,7 +170,7 @@
 +        }
 +    }
  
-+    private void finishLoading(Stitcher stitcher, net.minecraftforge.fml.common.ProgressManager.ProgressBar bar, int j, int k)
++    private void finishLoading(Stitcher stitcher, net.minecraftforge.fml.common.ProgressManager.ProgressBar bar, int j, int k, int maxTextureSize)
 +    {
 +        net.minecraftforge.fml.common.ProgressManager.pop(bar);
          int l = Math.min(j, k);
@@ -180,22 +180,41 @@
          if (i1 < this.mipmapLevels)
          {
              LOGGER.warn("{}: dropping miplevel from {} to {}, because of minimum power of two: {}", this.basePath, this.mipmapLevels, i1, l);
-@@ -143,9 +241,11 @@
+@@ -143,23 +241,45 @@
  
          this.missingImage.generateMipmaps(this.mipmapLevels);
          stitcher.addSprite(this.missingImage);
 +        bar = net.minecraftforge.fml.common.ProgressManager.push("Texture creation", 2);
++
++        // A layout from a previous run, when this one stitches the same sprites at the same sizes: packing is the
++        // expensive half of stitching and its result only has to be a correct assignment, not this run's.
++        final net.minecraftforge.fml.common.cache.CacheRoot cache =
++            net.minecraftforge.fml.common.cache.CacheRoot.of(net.minecraft.launchwrapper.Launch.minecraftHome);
++        final java.io.File layoutDir = cache == null ? null : cache.atlas().toFile();
++        final long layoutKey = layoutDir == null ? 0
++            : SpriteLayout.key(this.basePath, stitcher.getSprites(), maxTextureSize, maxTextureSize, this.mipmapLevels);
++        SpriteLayout layout = layoutDir == null ? null : SpriteLayout.load(layoutDir, layoutKey);
++        boolean layoutApplied = layout != null
++            && stitcher.applyLayout(layout.positions(), layout.width(), layout.height());
  
          try
          {
+-            stitcher.doStitch();
 +            bar.step("Stitching");
-             stitcher.doStitch();
++
++            if (!layoutApplied)
++            {
++                stitcher.doStitch();
++            }
          }
          catch (StitcherException stitcherexception)
-@@ -154,12 +254,16 @@
+         {
+             throw stitcherexception;
          }
  
-         LOGGER.info("Created: {}x{} {}-atlas", stitcher.getCurrentWidth(), stitcher.getCurrentHeight(), this.basePath);
+-        LOGGER.info("Created: {}x{} {}-atlas", stitcher.getCurrentWidth(), stitcher.getCurrentHeight(), this.basePath);
++        LOGGER.info("Created: {}x{} {}-atlas{}", stitcher.getCurrentWidth(), stitcher.getCurrentHeight(), this.basePath,
++            layoutApplied ? " (layout from the previous run)" : "");
 +        bar.step("Allocating GL texture");
          TextureUtil.allocateTextureImpl(this.getGlTextureId(), this.mipmapLevels, stitcher.getCurrentWidth(), stitcher.getCurrentHeight());
          Map<String, TextureAtlasSprite> map = Maps.newHashMap(this.mapRegisteredSprites);
@@ -210,7 +229,24 @@
              {
                  String s = textureatlassprite1.getIconName();
                  map.remove(s);
-@@ -197,31 +301,40 @@
+@@ -193,35 +313,57 @@
+             }
+         }
+ 
++        if (layoutDir != null && !layoutApplied)
++        {
++            java.util.Map<String, int[]> positions = new java.util.HashMap<>(this.mapUploadedSprites.size() * 2);
++
++            for (TextureAtlasSprite stitched : this.mapUploadedSprites.values())
++            {
++                positions.put(stitched.getIconName(),
++                    new int[]{stitched.getOriginX(), stitched.getOriginY(), stitched.getIconWidth(), stitched.getIconHeight()});
++            }
++
++            SpriteLayout.store(layoutDir, layoutKey, stitcher.getCurrentWidth(), stitcher.getCurrentHeight(), positions);
++        }
++
+         for (TextureAtlasSprite textureatlassprite2 : map.values())
          {
              textureatlassprite2.copyFrom(this.missingImage);
          }
@@ -269,7 +305,7 @@
          }
  
          try
-@@ -295,7 +408,7 @@
+@@ -295,7 +437,7 @@
          }
          else
          {
@@ -278,7 +314,7 @@
  
              if (textureatlassprite == null)
              {
-@@ -321,5 +434,53 @@
+@@ -321,5 +463,53 @@
      public TextureAtlasSprite getMissingSprite()
      {
          return this.missingImage;
