@@ -1,0 +1,71 @@
+--- before/net/minecraft/client/util/SearchTree.java
++++ after/net/minecraft/client/util/SearchTree.java
+@@ -21,6 +21,7 @@
+     private final Function<T, Iterable<ResourceLocation>> idFunc;
+     private final List<T> contents = Lists.newArrayList();
+     private Object2IntMap<T> numericContents = new Object2IntOpenHashMap<>();
++    private boolean stale = true;
+ 
+     public SearchTree(Function<T, Iterable<String>> nameFuncIn, Function<T, Iterable<ResourceLocation>> idFuncIn)
+     {
+@@ -28,8 +29,33 @@
+         this.idFunc = idFuncIn;
+     }
+ 
++    /**
++     * Marks the tree as out of date; the arrays are built when something searches.
++     *
++     * <p>Building costs a tooltip pass over every element and then a suffix sort - 2.4 s on a pack with thirty
++     * mods - and both callers run during startup (a resource reload, and the registry freeze, which fires a remap
++     * event with no remaps in it). Nobody is searching then, so the work is deferred to the first search.
++     */
+     public void recalculate()
+     {
++        this.stale = true;
++    }
++
++    public void add(T element)
++    {
++        this.numericContents.put(element, this.contents.size());
++        this.contents.add(element);
++        this.stale = true;
++    }
++
++    /** Whether the arrays still describe the contents, i.e. whether a search would have to build them. */
++    public boolean isStale()
++    {
++        return this.stale;
++    }
++
++    private void rebuild()
++    {
+         this.byName = new SuffixArray<>();
+         this.byId = new SuffixArray<>();
+ 
+@@ -40,13 +66,7 @@
+ 
+         this.byName.generate();
+         this.byId.generate();
+-    }
+-
+-    public void add(T element)
+-    {
+-        this.numericContents.put(element, this.contents.size());
+-        this.contents.add(element);
+-        this.index(element);
++        this.stale = false;
+     }
+ 
+     private void index(T element)
+@@ -60,6 +80,11 @@
+     @Override
+     public List<T> search(String searchText)
+     {
++        if (this.stale)
++        {
++            this.rebuild();
++        }
++
+         List<T> list = this.byName.search(searchText);
+ 
+         if (searchText.indexOf(58) < 0)
