@@ -1,6 +1,6 @@
 --- /dev/null
 +++ after/net/minecraft/client/renderer/texture/SpritePrefetch.java
-@@ -1,0 +1,263 @@
+@@ -1,0 +1,265 @@
 +package net.minecraft.client.renderer.texture;
 +
 +import java.io.IOException;
@@ -21,12 +21,13 @@
 +
 +import net.minecraft.client.resources.IResource;
 +import net.minecraft.client.resources.IResourceManager;
-+import net.minecraftforge.fml.common.FMLLog;
 +import net.minecraft.util.ResourceLocation;
 +import net.minecraftforge.fml.relauncher.Side;
 +import net.minecraftforge.fml.relauncher.SideOnly;
 +
 +import org.apache.commons.io.IOUtils;
++import org.apache.logging.log4j.LogManager;
++import org.apache.logging.log4j.Logger;
 +
 +/**
 + * Turns sprite PNGs into ARGB arrays on worker threads while the main thread does the rest of the
@@ -52,6 +53,9 @@
 +
 +    /** Set while an atlas is loading; the sprite code asks this for its pixels. */
 +    private static SpritePrefetch current;
++
++    /** Not FML's logger: its lines stop once log4j is reconfigured, which is before the atlas loads. */
++    private static final Logger LOGGER = LogManager.getLogger();
 +
 +    private record Pending(Future<PngDecoder.Decoded> future, int pixels)
 +    {
@@ -108,9 +112,7 @@
 +            // harder to explain from the outside.
 +            if (!previous.order.isEmpty())
 +            {
-+                // Info, not debug: FML's own debug lines stop once log4j is reconfigured, which is exactly when
-+                // the atlas loads.
-+                FMLLog.log.info("Sprite prefetch: {} of {} sprites decoded ahead, {} unreadable, {} failed",
++                LOGGER.info("Sprite prefetch: {} of {} sprites decoded ahead, {} unreadable, {} failed",
 +                    previous.submitted, previous.order.size(), previous.unreadable, previous.failed);
 +            }
 +        }
