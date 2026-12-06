@@ -180,7 +180,7 @@
          if (i1 < this.mipmapLevels)
          {
              LOGGER.warn("{}: dropping miplevel from {} to {}, because of minimum power of two: {}", this.basePath, this.mipmapLevels, i1, l);
-@@ -143,23 +241,45 @@
+@@ -143,23 +241,61 @@
  
          this.missingImage.generateMipmaps(this.mipmapLevels);
          stitcher.addSprite(this.missingImage);
@@ -193,9 +193,25 @@
 +        final java.io.File layoutDir = cache == null ? null : cache.atlas().toFile();
 +        final long layoutKey = layoutDir == null ? 0
 +            : SpriteLayout.key(this.basePath, stitcher.getSprites(), maxTextureSize, maxTextureSize, this.mipmapLevels);
-+        SpriteLayout layout = layoutDir == null ? null : SpriteLayout.load(layoutDir, layoutKey);
-+        boolean layoutApplied = layout != null
-+            && stitcher.applyLayout(layout.positions(), layout.width(), layout.height());
++        // The newest layouts are tried in order, not by key: a run whose sprite set changed by a few sprites can
++        // still use the previous layout, and a layout that does not cover every sprite is refused by the stitcher.
++        boolean layoutApplied = false;
++        long appliedKey = -1;
++
++        if (layoutDir != null)
++        {
++            for (java.nio.file.Path candidate : SpriteLayout.candidates(layoutDir))
++            {
++                SpriteLayout loaded = SpriteLayout.load(candidate);
++
++                if (loaded != null && stitcher.applyLayout(loaded.positions(), loaded.width(), loaded.height()))
++                {
++                    appliedKey = SpriteLayout.keyOf(candidate);
++                    layoutApplied = true;
++                    break;
++                }
++            }
++        }
  
          try
          {
@@ -229,11 +245,13 @@
              {
                  String s = textureatlassprite1.getIconName();
                  map.remove(s);
-@@ -193,35 +313,57 @@
+@@ -193,35 +329,59 @@
              }
          }
  
-+        if (layoutDir != null && !layoutApplied)
++        // Stored when this run packed, and also when a layout that did not describe this set exactly was used: the
++        // next run should hit without checking every older file first.
++        if (layoutDir != null && (!layoutApplied || appliedKey != layoutKey))
 +        {
 +            java.util.Map<String, int[]> positions = new java.util.HashMap<>(this.mapUploadedSprites.size() * 2);
 +
@@ -305,7 +323,7 @@
          }
  
          try
-@@ -295,7 +437,7 @@
+@@ -295,7 +455,7 @@
          }
          else
          {
@@ -314,7 +332,7 @@
  
              if (textureatlassprite == null)
              {
-@@ -321,5 +463,53 @@
+@@ -321,5 +481,53 @@
      public TextureAtlasSprite getMissingSprite()
      {
          return this.missingImage;

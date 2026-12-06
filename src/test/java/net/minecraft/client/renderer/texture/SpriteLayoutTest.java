@@ -86,6 +86,22 @@ public class SpriteLayoutTest
     }
 
     @Test
+    public void candidatesComeNewestFirstAndKnowTheirKey(@TempDir Path dir) throws IOException
+    {
+        SpriteLayout.store(dir.toFile(), 1L, 64, 64, positions());
+        SpriteLayout.store(dir.toFile(), 2L, 64, 64, positions());
+        Files.setLastModifiedTime(dir.resolve(Long.toHexString(1L) + ".layout"), java.nio.file.attribute.FileTime.fromMillis(1_000));
+        Files.setLastModifiedTime(dir.resolve(Long.toHexString(2L) + ".layout"), java.nio.file.attribute.FileTime.fromMillis(2_000));
+
+        List<Path> candidates = SpriteLayout.candidates(dir.toFile());
+
+        Assertions.assertEquals(2, candidates.size());
+        Assertions.assertEquals(2L, SpriteLayout.keyOf(candidates.get(0)), "the newest layout is tried first");
+        Assertions.assertEquals(1L, SpriteLayout.keyOf(candidates.get(1)));
+        Assertions.assertEquals(-1L, SpriteLayout.keyOf(dir.resolve("not-a-layout.txt")));
+    }
+
+    @Test
     public void aMissingOrDamagedFileIsAMiss(@TempDir Path dir) throws IOException
     {
         Assertions.assertNull(SpriteLayout.load(dir.toFile(), 7L), "nothing was stored for this key");

@@ -1,6 +1,6 @@
 --- /dev/null
 +++ after/net/minecraft/client/renderer/texture/SpriteLayout.java
-@@ -1,0 +1,225 @@
+@@ -1,0 +1,286 @@
 +package net.minecraft.client.renderer.texture;
 +
 +import java.io.ByteArrayOutputStream;
@@ -14,6 +14,7 @@
 +import java.util.Arrays;
 +import java.util.Collection;
 +import java.util.HashMap;
++import java.util.List;
 +import java.util.Map;
 +import java.util.zip.CRC32C;
 +
@@ -125,8 +126,68 @@
 +    @Nullable
 +    static SpriteLayout load(File dir, long key)
 +    {
-+        Path file = dir.toPath().resolve(Long.toHexString(key) + ".layout");
++        return load(dir.toPath().resolve(Long.toHexString(key) + ".layout"));
++    }
 +
++    /**
++     * The layouts that are still around, newest first. A run whose sprites changed only slightly can use the
++     * previous one, so the caller tries them in order instead of looking up one key.
++     */
++    static List<Path> candidates(File dir)
++    {
++        File[] files = dir.listFiles((d, name) -> name.endsWith(".layout"));
++
++        if (files == null)
++        {
++            return List.of();
++        }
++
++        List<Path> paths = new java.util.ArrayList<>(files.length);
++
++        for (File file : files)
++        {
++            paths.add(file.toPath());
++        }
++
++        paths.sort((a, b) -> Long.compare(lastModified(b), lastModified(a)));
++        return paths;
++    }
++
++    private static long lastModified(Path path)
++    {
++        try
++        {
++            return Files.getLastModifiedTime(path).toMillis();
++        }
++        catch (IOException e)
++        {
++            return Long.MAX_VALUE;
++        }
++    }
++
++    /** The key a stored layout was written under, or -1 when the name is not one this code wrote. */
++    static long keyOf(Path file)
++    {
++        String name = file.getFileName().toString();
++
++        if (!name.endsWith(".layout"))
++        {
++            return -1;
++        }
++
++        try
++        {
++            return Long.parseUnsignedLong(name.substring(0, name.length() - ".layout".length()), 16);
++        }
++        catch (NumberFormatException e)
++        {
++            return -1;
++        }
++    }
++
++    @Nullable
++    static SpriteLayout load(Path file)
++    {
 +        if (!Files.isRegularFile(file))
 +        {
 +            return null;

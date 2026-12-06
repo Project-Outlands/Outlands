@@ -68,10 +68,23 @@ public class StitcherLayoutTest
         Map<String, int[]> missing = layout();
         missing.remove("b");
         Assertions.assertFalse(stitcher().applyLayout(missing, 64, 64), "a sprite is missing");
+    }
 
+    @Test
+    public void aLayoutWithSpritesThatAreGoneLeavesHoles()
+    {
+        // A mod that registered a sprite last launch and not this one: the holes are wasted space, not a reason
+        // to pack everything again, as long as the waste is bounded.
         Map<String, int[]> extra = layout();
         extra.put("c", new int[]{48, 0, 16, 16});
-        Assertions.assertFalse(stitcher().applyLayout(extra, 64, 64), "the layout has a sprite this run does not have");
+        Assertions.assertTrue(stitcher().applyLayout(extra, 64, 64));
+
+        Map<String, int[]> mostlyWaste = layout();
+        mostlyWaste.put("c", new int[]{48, 0, 16, 16});
+        mostlyWaste.put("d", new int[]{32, 32, 32, 32});
+        mostlyWaste.put("e", new int[]{0, 32, 32, 32});
+        Assertions.assertFalse(stitcher().applyLayout(mostlyWaste, 64, 64),
+            "a layout that wastes most of the atlas keeps a bigger atlas than this run needs");
     }
 
     @Test
