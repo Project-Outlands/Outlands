@@ -84,8 +84,8 @@
 +
 +        if (this.isFocused)
 +        {
-+            // Keeps the OS IME windows anchored to the caret as it moves.
-+            TextInputArea.update(this);
++            // Pass the same flag used to position the text; overridden getters may draw a background.
++            TextInputArea.update(this, this.enableBackgroundDrawing);
 +        }
      }
  
