@@ -596,11 +596,13 @@ public class Loader
         final net.minecraftforge.fml.common.cache.CacheRoot cache =
             net.minecraftforge.fml.common.cache.CacheRoot.of(Launch.minecraftHome);
 
-        if (cache == null || !cache.hasContent())
+        if (cache == null)
         {
-            // Nothing cached yet: no fingerprint pass was done either, and there is nothing to drop.
             return;
         }
+
+        // Run even when nothing is cached yet: the sweep is also what writes the manifest, and a cache whose
+        // entries were written without one is dropped as unreadable on the next start.
 
         final net.minecraftforge.fml.common.cache.CacheSweep.Result result =
             net.minecraftforge.fml.common.cache.CacheSweep.sweep(cache, discoverer.assetFingerprints(), null);
