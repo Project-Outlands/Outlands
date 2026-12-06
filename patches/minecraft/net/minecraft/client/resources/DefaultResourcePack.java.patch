@@ -10,7 +10,16 @@
  import javax.annotation.Nullable;
  import net.minecraft.client.renderer.texture.TextureUtil;
  import net.minecraft.client.resources.data.IMetadataSection;
-@@ -59,15 +61,120 @@
+@@ -21,6 +23,8 @@
+ public class DefaultResourcePack implements IResourcePack
+ {
+     public static final Set<String> DEFAULT_RESOURCE_DOMAINS = ImmutableSet.of("minecraft", "realms");
++
++    private static final org.apache.logging.log4j.Logger LOGGER = org.apache.logging.log4j.LogManager.getLogger();
+     private final ResourceIndex resourceIndex;
+ 
+     public DefaultResourcePack(ResourceIndex resourceIndexIn)
+@@ -59,15 +63,151 @@
          return file1 != null && file1.isFile() ? new FileInputStream(file1) : null;
      }
  
@@ -32,6 +41,22 @@
 +
 +    /** Jars that were already looked at and did not carry the vanilla assets, so they are not opened again. */
 +    private static final Set<String> REJECTED_JARS = new java.util.HashSet<>();
++
++    /** How the asset lookups were answered, reported once so the worth of the zip path is not a guess. */
++    private static final java.util.concurrent.atomic.AtomicInteger JAR_ANSWERS = new java.util.concurrent.atomic.AtomicInteger();
++    private static final java.util.concurrent.atomic.AtomicInteger CLASSPATH_ANSWERS = new java.util.concurrent.atomic.AtomicInteger();
++    private static final java.util.concurrent.atomic.AtomicBoolean ANSWER_COUNTS_REPORTED = new java.util.concurrent.atomic.AtomicBoolean();
++
++    /** One line, once there are enough answers to mean something; startup only asks a few thousand assets. */
++    private static void reportAnswerCounts()
++    {
++        int total = JAR_ANSWERS.get() + CLASSPATH_ANSWERS.get();
++
++        if (total >= 2000 && ANSWER_COUNTS_REPORTED.compareAndSet(false, true))
++        {
++            LOGGER.info("Vanilla assets: {} from the client jar as a zip, {} from the class path", JAR_ANSWERS.get(), CLASSPATH_ANSWERS.get());
++        }
++    }
 +
 +    /**
 +     * Remembers the jar the class path answered from, when it turns out to be the one that carries the vanilla
@@ -60,10 +85,18 @@
 +            if (candidate != null && candidate.hasEntry(ClasspathJar.MARKER))
 +            {
 +                assetsJar = candidate;
++                // One line, once: whether the assets are served from a zip or from the class path is otherwise
++                // impossible to tell from the outside.
++                LOGGER.info("Serving vanilla assets from {}", jar);
 +            }
 +            else if (candidate != null)
 +            {
 +                candidate.close();
++                LOGGER.info("Not the vanilla jar, leaving its assets on the class path: {}", jar);
++            }
++            else
++            {
++                LOGGER.info("Could not read {} as a jar, leaving vanilla assets on the class path", url);
 +            }
 +        }
 +    }
@@ -82,7 +115,14 @@
 +            {
 +                found = DefaultResourcePack.class.getResource(path);
 +                adoptAssetsJar(found);
++                CLASSPATH_ANSWERS.incrementAndGet();
 +            }
++            else
++            {
++                JAR_ANSWERS.incrementAndGet();
++            }
++
++            reportAnswerCounts();
 +
 +            cached = found == null ? ABSENT : found;
 +
@@ -133,7 +173,7 @@
          }
          catch (IOException ioexception)
          {
-@@ -78,7 +185,8 @@
+@@ -78,7 +218,8 @@
      @Override
      public boolean resourceExists(ResourceLocation location)
      {
