@@ -48,6 +48,7 @@ import net.minecraft.world.storage.SaveHandler;
 import net.minecraft.world.storage.WorldInfo;
 import net.minecraftforge.classloading.FMLForgePlugin;
 import net.minecraftforge.client.ForgeClientHandler;
+import net.minecraftforge.client.model.ModelLoader;
 import net.minecraftforge.common.config.Config;
 import net.minecraftforge.common.config.ConfigCategory;
 import net.minecraftforge.common.config.ConfigManager;
@@ -396,6 +397,12 @@ public class ForgeModContainer extends DummyModContainer implements WorldAccessC
         prop.setLanguageKey("forge.configgui.maxTooltipNBTListLength");
         propOrder.add(prop.getName());
         
+        prop = config.get(Configuration.CATEGORY_CLIENT, "parallelModelLoading", true,
+            "Whether the models are loaded on more than one thread. Turning this off makes a start slower, but it is "
+                + "the way out when a mod's model loader does something that does not survive two threads.");
+        ModelLoader.parallelModelLoading = prop.getBoolean();
+        prop.setLanguageKey("forge.configgui.parallelModelLoading");
+
         prop = config.get(Configuration.CATEGORY_CLIENT, "displayAdvancedTooltips", true,
             "Whether to show the extra tooltip lines Forge adds: burn time, ore dictionary names, the translation key"
                 + " and, with control held, the item's NBT. They only appear when the game is showing advanced"

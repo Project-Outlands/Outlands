@@ -22,6 +22,7 @@ package net.minecraftforge.client.model;
 import java.util.Deque;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.block.model.ModelResourceLocation;
@@ -49,10 +50,23 @@ import com.google.common.collect.Sets;
 public class ModelLoaderRegistry
 {
     private static final Set<ICustomModelLoader> loaders = Sets.newHashSet();
-    private static final Map<ResourceLocation, IModel> cache = Maps.newHashMap();
-    private static final Deque<ResourceLocation> loadingModels = Queues.newArrayDeque();
-    private static final Set<ResourceLocation> textures = Sets.newHashSet();
-    private static final Map<ResourceLocation, ResourceLocation> aliases = Maps.newHashMap();
+    /**
+     * The loaders as they were when the last one registered, so a load can walk them without a lock while a mod
+     * registers another. The order is the set's own, which is what decides which loader gets a model when two of them
+     * want it.
+     */
+    private static volatile ICustomModelLoader[] loaderSnapshot = new ICustomModelLoader[0];
+    private static final Map<ResourceLocation, IModel> cache = new ConcurrentHashMap<>();
+    /**
+     * The chain of models being loaded, one per thread: it is a stack, and a stack shared by two threads mixes two
+     * chains - which turns a circular dependency check into a coin toss.
+     */
+    private static final ThreadLocal<Deque<ResourceLocation>> loadingModels =
+        ThreadLocal.withInitial(Queues::newArrayDeque);
+    private static final Set<ResourceLocation> textures = ConcurrentHashMap.newKeySet();
+    private static final Map<ResourceLocation, ResourceLocation> aliases = new ConcurrentHashMap<>();
+    /** Held while a loader that is not known to be thread safe is running, so that only one of them runs at a time. */
+    private static final Object unsafeLoaderLock = new Object();
 
     private static IResourceManager manager;
 
@@ -72,8 +86,75 @@ public class ModelLoaderRegistry
      */
     public static void registerLoader(ICustomModelLoader loader)
     {
-        loaders.add(loader);
+        synchronized (loaders)
+        {
+            loaders.add(loader);
+            loaderSnapshot = loaders.toArray(new ICustomModelLoader[0]);
+        }
+
         ((IReloadableResourceManager) Minecraft.getMinecraft().getResourceManager()).registerReloadListener(loader);
+    }
+
+    /**
+     * Whether {@code loader} may be called from more than one thread at a time.
+     *
+     * <p>The loaders the loader itself ships are audited for this: each of them reads a file, builds an object and
+     * hands it over, and the state they keep - the set of domains they answer for - is filled before any model is
+     * loaded. Every other loader belongs to a mod, and what a mod does in there is not ours to know, so those run one
+     * at a time: they hold the same lock, but they do not hold each other's model loading up.
+     */
+    static boolean isThreadSafe(ICustomModelLoader loader)
+    {
+        return loader == B3DLoader.INSTANCE
+            || loader == OBJLoader.INSTANCE
+            || loader == ModelFluid.FluidLoader.INSTANCE
+            || loader == ItemLayerModel.Loader.INSTANCE
+            || loader == MultiLayerModel.Loader.INSTANCE
+            || loader == ModelDynBucket.LoaderDynBucket.INSTANCE
+            || loader == ModelLoader.VanillaLoader.INSTANCE
+            || loader == ModelLoader.VariantLoader.INSTANCE;
+    }
+
+    /** Asks a loader whether it wants a model, holding off the other loaders that are not known to be thread safe. */
+    private static boolean accepts(ICustomModelLoader loader, ResourceLocation location) throws Exception
+    {
+        if (isThreadSafe(loader))
+        {
+            return loader.accepts(location);
+        }
+
+        synchronized (unsafeLoaderLock)
+        {
+            return loader.accepts(location);
+        }
+    }
+
+    /** Loads a model, holding off the other loaders that are not known to be thread safe. */
+    private static IModel loadModel(ICustomModelLoader loader, ResourceLocation location) throws Exception
+    {
+        if (isThreadSafe(loader))
+        {
+            return loader.loadModel(location);
+        }
+
+        synchronized (unsafeLoaderLock)
+        {
+            return loader.loadModel(location);
+        }
+    }
+
+    /**
+     * Runs {@code action} while every loader that is not known to be thread safe is held off.
+     *
+     * <p>Used for the work a mod's model does: a model that belongs to a mod is baked like the mod's loader is called,
+     * one at a time.
+     */
+    static <T> T withUnsafeHeldOff(java.util.concurrent.Callable<T> action) throws Exception
+    {
+        synchronized (unsafeLoaderLock)
+        {
+            return action.call();
+        }
     }
 
     public static boolean loaded(ResourceLocation location)
@@ -101,14 +182,16 @@ public class ModelLoaderRegistry
         IModel cached = cache.get(location);
         if (cached != null) return cached;
 
-        for(ResourceLocation loading : loadingModels)
+        Deque<ResourceLocation> loading = loadingModels.get();
+
+        for(ResourceLocation pending : loading)
         {
-            if(location.getClass() == loading.getClass() && location.equals(loading))
+            if(location.getClass() == pending.getClass() && location.equals(pending))
             {
-                throw new LoaderException("circular model dependencies, stack: [" + Joiner.on(", ").join(loadingModels) + "]");
+                throw new LoaderException("circular model dependencies, stack: [" + Joiner.on(", ").join(loading) + "]");
             }
         }
-        loadingModels.addLast(location);
+        loading.addLast(location);
         try
         {
             ResourceLocation aliased = aliases.get(location);
@@ -116,11 +199,11 @@ public class ModelLoaderRegistry
 
             ResourceLocation actual = getActualLocation(location);
             ICustomModelLoader accepted = null;
-            for(ICustomModelLoader loader : loaders)
+            for(ICustomModelLoader loader : loaderSnapshot)
             {
                 try
                 {
-                    if(loader.accepts(actual))
+                    if(accepts(loader, actual))
                     {
                         if(accepted != null)
                         {
@@ -154,7 +237,7 @@ public class ModelLoaderRegistry
             }
             try
             {
-                model = accepted.loadModel(actual);
+                model = loadModel(accepted, actual);
             }
             catch(Exception e)
             {
@@ -172,7 +255,7 @@ public class ModelLoaderRegistry
         }
         finally
         {
-            ResourceLocation popLoc = loadingModels.removeLast();
+            ResourceLocation popLoc = loading.removeLast();
             if(popLoc != location)
             {
                 throw new IllegalStateException("Corrupted loading model stack: " + popLoc + " != " + location);

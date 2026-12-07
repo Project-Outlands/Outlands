@@ -115,12 +115,13 @@ import javax.annotation.Nullable;
 
 public final class ModelLoader extends ModelBakery
 {
-    private final Map<ModelResourceLocation, IModel> stateModels = Maps.newHashMap();
-    private final Map<ModelResourceLocation, ModelBlockDefinition> multipartDefinitions = Maps.newHashMap();
-    private final Map<ModelBlockDefinition, IModel> multipartModels = Maps.newHashMap();
+    // The maps below are written while models are loaded, and models are loaded on more than one thread.
+    private final Map<ModelResourceLocation, IModel> stateModels = new java.util.concurrent.ConcurrentHashMap<>();
+    private final Map<ModelResourceLocation, ModelBlockDefinition> multipartDefinitions = new java.util.concurrent.ConcurrentHashMap<>();
+    private final Map<ModelBlockDefinition, IModel> multipartModels = new java.util.concurrent.ConcurrentHashMap<>();
     // TODO: nothing adds to missingVariants, remove it?
-    private final Set<ModelResourceLocation> missingVariants = Sets.newHashSet();
-    private final Map<ResourceLocation, Exception> loadingExceptions = Maps.newHashMap();
+    private final Set<ModelResourceLocation> missingVariants = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    private final Map<ResourceLocation, Exception> loadingExceptions = new java.util.concurrent.ConcurrentHashMap<>();
     private IModel missingModel = null;
 
     private boolean isLoading = false;
@@ -128,6 +129,14 @@ public final class ModelLoader extends ModelBakery
     {
         return isLoading;
     }
+
+    /**
+     * Whether the models are loaded on more than one thread.
+     *
+     * <p>Turning this off makes a start slower, but it is the way out when a mod's model loader does something that
+     * does not survive two threads - the log then says which model it was.
+     */
+    public static boolean parallelModelLoading = true;
 
     private final boolean enableVerboseMissingInfo = FMLLaunchHandler.isDeobfuscatedEnvironment() || Boolean.parseBoolean(System.getProperty("forge.verboseMissingModelLogging", "false"));
     private final int verboseMissingInfoCount = Integer.parseInt(System.getProperty("forge.verboseMissingModelLoggingCount", "5"));
@@ -160,41 +169,91 @@ public final class ModelLoader extends ModelBakery
         textureMap.loadSprites(resourceManager, map -> textures.forEach(map::registerSprite));
 
         IBakedModel missingBaked = missingModel.bake(missingModel.getDefaultState(), DefaultVertexFormats.ITEM, DefaultTextureGetter.INSTANCE);
-        Map<IModel, IBakedModel> bakedModels = Maps.newHashMap();
+        Map<IModel, IBakedModel> bakedModels = new java.util.concurrent.ConcurrentHashMap<>();
         HashMultimap<IModel, ModelResourceLocation> models = HashMultimap.create();
         Multimaps.invertFrom(Multimaps.forMap(stateModels), models);
 
         ProgressBar bakeBar = ProgressManager.push("ModelLoader: baking", models.keySet().size(), false, net.minecraftforge.client.LoadingTracker.Phase.RELOAD_BAKING);
 
-        for(IModel model : models.keySet())
+        final List<IModel> toBake = new java.util.ArrayList<>(models.keySet());
+
+        if (!parallelModelLoading)
         {
-            String modelLocations = "[" + Joiner.on(", ").join(models.get(model)) + "]";
-            bakeBar.step(modelLocations);
-            if(model == getMissingModel())
+            for (IModel model : toBake)
             {
-                bakedModels.put(model, missingBaked);
-            }
-            else
-            {
-                try
+                bakeBar.step("[" + Joiner.on(", ").join(models.get(model)) + "]");
+
+                if (model == getMissingModel())
                 {
-                    bakedModels.put(model, model.bake(model.getDefaultState(), DefaultVertexFormats.ITEM, DefaultTextureGetter.INSTANCE));
-                }
-                catch (Exception e)
-                {
-                    FMLLog.log.error("Exception baking model for location(s) {}:", modelLocations, e);
                     bakedModels.put(model, missingBaked);
                 }
+                else
+                {
+                    try
+                    {
+                        bakedModels.put(model, model.bake(model.getDefaultState(), DefaultVertexFormats.ITEM, DefaultTextureGetter.INSTANCE));
+                    }
+                    catch (Exception e)
+                    {
+                        FMLLog.log.error("Exception baking model for location(s) {}:", models.get(model), e);
+                        bakedModels.put(model, missingBaked);
+                    }
+                }
             }
-        }
 
-        ProgressManager.pop(bakeBar);
+            ProgressManager.pop(bakeBar);
+        }
+        else
+        {
+            ParallelModelLoad.run(toBake.size(), bakeBar,
+                index -> "[" + Joiner.on(", ").join(models.get(toBake.get(index))) + "]",
+                index ->
+                {
+                    IModel model = toBake.get(index);
+                    String modelLocations = "[" + Joiner.on(", ").join(models.get(model)) + "]";
+                    if(model == getMissingModel())
+                    {
+                        bakedModels.put(model, missingBaked);
+                    }
+                    else
+                    {
+                        try
+                        {
+                            bakedModels.put(model, bakeModel(model));
+                        }
+                        catch (Exception e)
+                        {
+                            FMLLog.log.error("Exception baking model for location(s) {}:", modelLocations, e);
+                            bakedModels.put(model, missingBaked);
+                        }
+                    }
+                });
+
+            ProgressManager.pop(bakeBar);
+        }
 
         for (Entry<ModelResourceLocation, IModel> e : stateModels.entrySet())
         {
             bakedRegistry.putObject(e.getKey(), bakedModels.get(e.getValue()));
         }
         return bakedRegistry;
+    }
+
+    /**
+     * Bakes a model, holding off the models that are not known to be thread safe.
+     *
+     * <p>A model that belongs to a mod is baked the way a mod's loader is called: one at a time. The models the loader
+     * ships are baked together.
+     */
+    private static IBakedModel bakeModel(IModel model) throws Exception
+    {
+        if (model.isThreadSafe())
+        {
+            return model.bake(model.getDefaultState(), DefaultVertexFormats.ITEM, DefaultTextureGetter.INSTANCE);
+        }
+
+        return ModelLoaderRegistry.withUnsafeHeldOff(
+            () -> model.bake(model.getDefaultState(), DefaultVertexFormats.ITEM, DefaultTextureGetter.INSTANCE));
     }
 
     // NOOP, replaced by dependency resolution
@@ -216,14 +275,48 @@ public final class ModelLoader extends ModelBakery
 
         BlockStateMapper mapper = this.blockModelShapes.getBlockStateMapper();
 
-        for(Block block : blocks)
+        if (!parallelModelLoading)
         {
-            blockBar.step(block.getRegistryName().toString());
-            for(ResourceLocation location : mapper.getBlockstateLocations(block))
+            for (Block block : blocks)
             {
-                loadBlock(mapper, block, location);
+                blockBar.step(block.getRegistryName().toString());
+                for (ResourceLocation location : mapper.getBlockstateLocations(block))
+                {
+                    loadBlock(mapper, block, location);
+                }
             }
+
+            ProgressManager.pop(blockBar);
+            return;
         }
+
+        ParallelModelLoad.run(blocks.size(), blockBar,
+            index -> blocks.get(index).getRegistryName().toString(),
+            index ->
+            {
+                Block block = blocks.get(index);
+                IStateMapper stateMapper = mapper.getStateMapper(block);
+
+                if (stateMapper == null)
+                {
+                    for(ResourceLocation location : mapper.getBlockstateLocations(block))
+                    {
+                        loadBlock(mapper, block, location);
+                    }
+                }
+                else
+                {
+                    // The mapper keeps the states it has seen, and two threads writing to it would corrupt it. One
+                    // mapper belongs to one block, so this lock is held by one thread at a time in practice.
+                    synchronized (stateMapper)
+                    {
+                        for(ResourceLocation location : mapper.getBlockstateLocations(block))
+                        {
+                            loadBlock(mapper, block, location);
+                        }
+                    }
+                }
+            });
         ProgressManager.pop(blockBar);
     }
 
@@ -283,40 +376,57 @@ public final class ModelLoader extends ModelBakery
                 .collect(Collectors.toList());
 
         ProgressBar itemBar = ProgressManager.push("ModelLoader: items", items.size(), false, net.minecraftforge.client.LoadingTracker.Phase.RELOAD_ITEMS);
-        for(Item item : items)
+
+        if (!parallelModelLoading)
         {
-            itemBar.step(item.getRegistryName().toString());
-            for(String s : getVariantNames(item))
+            for (Item item : items)
             {
-                ResourceLocation file = getItemLocation(s);
-                ModelResourceLocation memory = getInventoryVariant(s);
-                IModel model = ModelLoaderRegistry.getMissingModel();
-                Exception exception = null;
+                itemBar.step(item.getRegistryName().toString());
+                loadItemModels(item);
+            }
+
+            ProgressManager.pop(itemBar);
+            return;
+        }
+
+        ParallelModelLoad.run(items.size(), itemBar,
+            index -> items.get(index).getRegistryName().toString(),
+            index -> loadItemModels(items.get(index)));
+        ProgressManager.pop(itemBar);
+    }
+
+    /** Loads the models of one item: the blockstate variant, or the plain model when there is none. */
+    private void loadItemModels(Item item)
+    {
+        for(String s : getVariantNames(item))
+        {
+            ResourceLocation file = getItemLocation(s);
+            ModelResourceLocation memory = getInventoryVariant(s);
+            IModel model = ModelLoaderRegistry.getMissingModel();
+            Exception exception = null;
+            try
+            {
+                model = ModelLoaderRegistry.getModel(memory);
+            }
+            catch (Exception blockstateException)
+            {
                 try
                 {
-                    model = ModelLoaderRegistry.getModel(memory);
+                    model = ModelLoaderRegistry.getModel(file);
+                    ModelLoaderRegistry.addAlias(memory, file);
                 }
-                catch (Exception blockstateException)
+                catch (Exception normalException)
                 {
-                    try
-                    {
-                        model = ModelLoaderRegistry.getModel(file);
-                        ModelLoaderRegistry.addAlias(memory, file);
-                    }
-                    catch (Exception normalException)
-                    {
-                        exception = new ItemLoadingException("Could not load item model either from the normal location " + file + " or from the blockstate", normalException, blockstateException);
-                    }
+                    exception = new ItemLoadingException("Could not load item model either from the normal location " + file + " or from the blockstate", normalException, blockstateException);
                 }
-                if (exception != null)
-                {
-                    storeException(memory, exception);
-                    model = ModelLoaderRegistry.getMissingModel(memory, exception);
-                }
-                stateModels.put(memory, model);
             }
+            if (exception != null)
+            {
+                storeException(memory, exception);
+                model = ModelLoaderRegistry.getMissingModel(memory, exception);
+            }
+            stateModels.put(memory, model);
         }
-        ProgressManager.pop(itemBar);
     }
 
     /**
@@ -418,6 +528,13 @@ public final class ModelLoader extends ModelBakery
         public IBakedModel bake(IModelState state, VertexFormat format, Function<ResourceLocation, TextureAtlasSprite> bakedTextureGetter)
         {
             return VanillaLoader.INSTANCE.modelCache.getUnchecked(new BakedModelCacheKey(this, state, format, bakedTextureGetter));
+        }
+
+        @Override
+        public boolean isThreadSafe()
+        {
+            // It only reads the model it was given and the sprite it is handed.
+            return true;
         }
 
         public IBakedModel bakeImpl(IModelState state, final VertexFormat format, Function<ResourceLocation, TextureAtlasSprite> bakedTextureGetter)
@@ -726,6 +843,21 @@ public final class ModelLoader extends ModelBakery
                 builder.add(model.bake(MultiModelState.getPartState(state, model, i), format, bakedTextureGetter), variants.get(i).getWeight());
             }
             return builder.build();
+        }
+
+        @Override
+        public boolean isThreadSafe()
+        {
+            // It bakes the models it holds, so it is only as safe as they are.
+            for (IModel model : this.models)
+            {
+                if (!model.isThreadSafe())
+                {
+                    return false;
+                }
+            }
+
+            return true;
         }
 
         @Override
