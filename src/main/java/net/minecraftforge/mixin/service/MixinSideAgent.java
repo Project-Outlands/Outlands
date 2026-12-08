@@ -7,7 +7,6 @@ import org.spongepowered.asm.launch.platform.IMixinPlatformServiceAgent;
 import org.spongepowered.asm.launch.platform.MixinPlatformManager;
 import org.spongepowered.asm.launch.platform.container.IContainerHandle;
 import org.spongepowered.asm.mixin.MixinEnvironment.Phase;
-import org.spongepowered.asm.util.IConsumer;
 
 import net.minecraftforge.fml.relauncher.FMLLaunchHandler;
 
@@ -30,14 +29,6 @@ public class MixinSideAgent implements IMixinPlatformServiceAgent {
     @Override
     public Collection<IContainerHandle> getMixinContainers() {
         return Collections.emptyList();
-    }
-
-    @Override
-    public void wire(Phase phase, IConsumer<Phase> phaseConsumer) {
-    }
-
-    @Override
-    public void unwire() {
     }
 
     @Override

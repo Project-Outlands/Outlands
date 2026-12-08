@@ -74,8 +74,9 @@ public class MixinService extends MixinServiceLaunchWrapper implements IClassMet
     /**
      * The base class decides between {@code PREINIT} and {@code DEFAULT} from how deep
      * {@code Launch.launch} sits in the stack, which is a fixture of vanilla's launcher. Report the
-     * phase this launcher starts in instead; {@code EnvironmentStateTweaker} advances to
-     * {@code DEFAULT} before the game starts.
+     * phase this launcher starts in instead; the launcher announces {@code INIT} from
+     * {@code FMLDeobfTweaker} and {@code DEFAULT} from its launch handler, so nothing here has to
+     * guess.
      */
     @Override
     public MixinEnvironment.Phase getInitialPhase() {
