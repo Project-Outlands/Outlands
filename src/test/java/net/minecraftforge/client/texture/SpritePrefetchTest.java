@@ -18,8 +18,8 @@ import javax.imageio.ImageIO;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 
-import net.minecraft.client.renderer.texture.PngDecoder;
-import net.minecraft.client.renderer.texture.SpritePrefetch;
+import net.minecraftforge.client.textures.PngDecoder;
+import net.minecraftforge.client.textures.SpritePrefetch;
 import net.minecraft.client.resources.IResource;
 import net.minecraft.client.resources.IResourceManager;
 import net.minecraft.util.ResourceLocation;

@@ -1,6 +1,15 @@
 --- before/net/minecraft/client/renderer/texture/TextureMap.java
 +++ after/net/minecraft/client/renderer/texture/TextureMap.java
-@@ -44,6 +44,16 @@
+@@ -17,6 +17,8 @@
+ import net.minecraft.util.ReportedException;
+ import net.minecraft.util.ResourceLocation;
+ import net.minecraft.util.math.MathHelper;
++import net.minecraftforge.client.textures.SpriteLayout;
++import net.minecraftforge.client.textures.SpritePrefetch;
+ import net.minecraftforge.fml.relauncher.Side;
+ import net.minecraftforge.fml.relauncher.SideOnly;
+ import org.apache.commons.io.IOUtils;
+@@ -44,6 +46,16 @@
  
      public TextureMap(String basePathIn, @Nullable ITextureMapPopulator iconCreatorIn)
      {
@@ -17,7 +26,7 @@
          this.basePath = basePathIn;
          this.iconCreator = iconCreatorIn;
      }
-@@ -70,6 +80,7 @@
+@@ -70,6 +82,7 @@
      public void loadSprites(IResourceManager resourceManager, ITextureMapPopulator iconCreatorIn)
      {
          this.mapRegisteredSprites.clear();
@@ -25,7 +34,7 @@
          iconCreatorIn.registerSprites(this);
          this.initMissingImage();
          this.deleteGlTexture();
-@@ -84,29 +95,112 @@
+@@ -84,29 +97,112 @@
          this.listAnimatedSprites.clear();
          int j = Integer.MAX_VALUE;
          int k = 1 << this.mipmapLevels;
@@ -119,7 +128,7 @@
 +                // The size is in the header of the file the prefetch read already, when it read it: asking for the
 +                // file again would walk the packs a second time, and the file is read whole a third time for the
 +                // pixels.
-+                net.minecraft.client.renderer.texture.PngSizeInfo pngsizeinfo = SpritePrefetch.size(resourcelocation);
++                PngSizeInfo pngsizeinfo = SpritePrefetch.size(resourcelocation);
 +
 +                if (pngsizeinfo == null)
 +                {
@@ -147,7 +156,7 @@
              }
              finally
              {
-@@ -118,23 +212,36 @@
+@@ -118,23 +214,36 @@
  
              if (j1 < k)
              {
@@ -186,7 +195,7 @@
          if (i1 < this.mipmapLevels)
          {
              LOGGER.warn("{}: dropping miplevel from {} to {}, because of minimum power of two: {}", this.basePath, this.mipmapLevels, i1, l);
-@@ -143,23 +250,76 @@
+@@ -143,23 +252,76 @@
  
          this.missingImage.generateMipmaps(this.mipmapLevels);
          stitcher.addSprite(this.missingImage);
@@ -266,7 +275,7 @@
              {
                  String s = textureatlassprite1.getIconName();
                  map.remove(s);
-@@ -193,35 +353,56 @@
+@@ -193,35 +355,56 @@
              }
          }
  
@@ -341,7 +350,7 @@
          }
  
          try
-@@ -295,7 +476,7 @@
+@@ -295,7 +478,7 @@
          }
          else
          {
@@ -350,7 +359,7 @@
  
              if (textureatlassprite == null)
              {
-@@ -322,4 +503,52 @@
+@@ -322,4 +505,52 @@
      {
          return this.missingImage;
      }

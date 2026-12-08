@@ -1,6 +1,15 @@
 --- before/net/minecraft/client/renderer/texture/TextureAtlasSprite.java
 +++ after/net/minecraft/client/renderer/texture/TextureAtlasSprite.java
-@@ -49,12 +49,10 @@
+@@ -12,6 +12,8 @@
+ import net.minecraft.crash.ICrashReportDetail;
+ import net.minecraft.util.ReportedException;
+ import net.minecraft.util.ResourceLocation;
++import net.minecraftforge.client.textures.PngDecoder;
++import net.minecraftforge.client.textures.SpritePrefetch;
+ import net.minecraftforge.fml.relauncher.Side;
+ import net.minecraftforge.fml.relauncher.SideOnly;
+ 
+@@ -49,12 +51,10 @@
          this.originX = originInX;
          this.originY = originInY;
          this.rotated = rotatedIn;
@@ -17,7 +26,7 @@
      }
  
      public void copyFrom(TextureAtlasSprite atlasSpirit)
-@@ -249,11 +247,28 @@
+@@ -249,11 +249,28 @@
  
      public void loadSpriteFrames(IResource resource, int mipmaplevels) throws IOException
      {
@@ -49,7 +58,7 @@
  
          if (animationmetadatasection == null)
          {
-@@ -261,7 +276,7 @@
+@@ -261,7 +278,7 @@
          }
          else
          {
@@ -58,7 +67,7 @@
  
              if (animationmetadatasection.getFrameCount() > 0)
              {
-@@ -421,4 +436,39 @@
+@@ -421,4 +438,39 @@
                 + this.maxV
                 + '}';
      }

@@ -1,6 +1,6 @@
 --- before/net/minecraft/client/resources/DefaultResourcePack.java
 +++ after/net/minecraft/client/resources/DefaultResourcePack.java
-@@ -8,7 +8,9 @@
+@@ -8,12 +8,15 @@
  import java.io.IOException;
  import java.io.InputStream;
  import java.net.URL;
@@ -10,7 +10,13 @@
  import javax.annotation.Nullable;
  import net.minecraft.client.renderer.texture.TextureUtil;
  import net.minecraft.client.resources.data.IMetadataSection;
-@@ -21,6 +23,8 @@
+ import net.minecraft.client.resources.data.MetadataSerializer;
+ import net.minecraft.util.ResourceLocation;
++import net.minecraftforge.client.resource.ClasspathJar;
+ import net.minecraftforge.fml.relauncher.Side;
+ import net.minecraftforge.fml.relauncher.SideOnly;
+ 
+@@ -21,6 +24,8 @@
  public class DefaultResourcePack implements IResourcePack
  {
      public static final Set<String> DEFAULT_RESOURCE_DOMAINS = ImmutableSet.of("minecraft", "realms");
@@ -19,7 +25,7 @@
      private final ResourceIndex resourceIndex;
  
      public DefaultResourcePack(ResourceIndex resourceIndexIn)
-@@ -59,15 +63,157 @@
+@@ -59,15 +64,157 @@
          return file1 != null && file1.isFile() ? new FileInputStream(file1) : null;
      }
  
@@ -179,7 +185,7 @@
          }
          catch (IOException ioexception)
          {
-@@ -78,7 +224,12 @@
+@@ -78,7 +225,12 @@
      @Override
      public boolean resourceExists(ResourceLocation location)
      {

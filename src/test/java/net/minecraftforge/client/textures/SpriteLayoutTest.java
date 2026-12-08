@@ -1,4 +1,4 @@
-package net.minecraft.client.renderer.texture;
+package net.minecraftforge.client.textures;
 
 import java.io.File;
 import java.io.IOException;
@@ -7,6 +7,8 @@ import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+
+import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;

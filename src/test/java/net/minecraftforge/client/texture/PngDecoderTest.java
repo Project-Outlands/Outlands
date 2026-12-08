@@ -10,7 +10,7 @@ import javax.imageio.ImageIO;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 
-import net.minecraft.client.renderer.texture.PngDecoder;
+import net.minecraftforge.client.textures.PngDecoder;
 
 /**
  * The prefetched pixels have to be the ones the old two-step path produced, for every PNG type a

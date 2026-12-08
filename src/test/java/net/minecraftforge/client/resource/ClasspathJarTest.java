@@ -1,4 +1,4 @@
-package net.minecraft.client.resources;
+package net.minecraftforge.client.resource;
 
 import java.io.IOException;
 import java.io.InputStream;
