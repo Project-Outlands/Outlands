@@ -179,6 +179,26 @@ public class InputStateTest {
     }
 
     @Test
+    public void committedCharactersKeepOrderAndOriginalTarget() {
+        var field = new net.minecraft.client.gui.GuiTextField(0, null, 0, 0, 100, 20);
+        var screen = new net.minecraft.client.gui.GuiScreen() {};
+        var otherScreen = new net.minecraft.client.gui.GuiScreen() {};
+        try {
+            drainKeyboard();
+            Keyboard.addCommittedText("钻钻石", field, screen);
+            for (char c : "钻钻石".toCharArray()) {
+                assertTrue(Keyboard.next());
+                assertTrue(Keyboard.isCommittedTextEvent());
+                assertEquals(c, Keyboard.getEventCharacter());
+                assertSame(field, Keyboard.getCommittedTextTarget(screen));
+                assertEquals(null, Keyboard.getCommittedTextTarget(otherScreen));
+            }
+        } finally {
+            drainKeyboard();
+        }
+    }
+
+    @Test
     public void prebuiltKeyboardEventIsRefreshedAtEnqueue() {
         try {
             InputState.clear();

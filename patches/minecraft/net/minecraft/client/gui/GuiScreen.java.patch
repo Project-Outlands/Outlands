@@ -218,18 +218,19 @@
              }
          }
  
-@@ -485,7 +507,10 @@
+@@ -485,7 +507,11 @@
          {
              while (Keyboard.next())
              {
 +                this.keyHandled = false;
 +                if (net.minecraftforge.common.MinecraftForge.EVENT_BUS.post(new net.minecraftforge.client.event.GuiScreenEvent.KeyboardInputEvent.Pre(this))) continue;
++                if (net.minecraftforge.client.ime.TextFieldHandler.handleCommittedText(this)) continue;
                  this.handleKeyboardInput();
 +                if (this.equals(this.mc.currentScreen) && !this.keyHandled) net.minecraftforge.common.MinecraftForge.EVENT_BUS.post(new net.minecraftforge.client.event.GuiScreenEvent.KeyboardInputEvent.Post(this));
              }
          }
      }
-@@ -547,6 +572,7 @@
+@@ -547,6 +573,7 @@
      public void drawDefaultBackground()
      {
          this.drawWorldBackground(0);
