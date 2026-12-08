@@ -34,7 +34,7 @@
          iconCreatorIn.registerSprites(this);
          this.initMissingImage();
          this.deleteGlTexture();
-@@ -84,29 +97,112 @@
+@@ -84,29 +97,149 @@
          this.listAnimatedSprites.clear();
          int j = Integer.MAX_VALUE;
          int k = 1 << this.mipmapLevels;
@@ -54,18 +54,11 @@
 +        // below basePath with a .png suffix - because those are what a prefetch can look up.
 +        Map<String, TextureAtlasSprite> registered = Maps.newHashMap(this.mapRegisteredSprites);
 +        java.util.List<ResourceLocation> order = new java.util.ArrayList<>(registered.size());
++        java.util.Set<String> listed = new java.util.HashSet<>(registered.size());
 +
-+        for (TextureAtlasSprite sprite : registered.values())
++        for (Entry<String, TextureAtlasSprite> entry : registered.entrySet())
 +        {
-+            ResourceLocation location = this.getResourceLocation(sprite);
-+
-+            // A sprite with a custom loader is never read from a file, and asking for one anyway costs a walk over
-+            // every pack - 3791 of the 9403 sprites on one measured pack answered that way. The loop makes the same
-+            // check below, so nothing is asked twice on the path that actually loads the sprite.
-+            if (!sprite.hasCustomLoader(resourceManager, location))
-+            {
-+                order.add(location);
-+            }
++            this.listSprite(order, listed, resourceManager, entry.getKey(), entry.getValue());
 +        }
 +
 +        SpritePrefetch.start(resourceManager, order);
@@ -84,6 +77,50 @@
 +        finally
 +        {
 +            SpritePrefetch.stop();
++        }
++    }
++
++    /**
++     * Puts the file of a sprite on the prefetch order, the files of the sprites it depends on first.
++     *
++     * <p>That is the order {@link #loadTexture} asks for them in: it loads the dependencies of a sprite before the
++     * sprite itself, whatever the order the sprites were registered in. A prefetch that lists the sprites in
++     * registration order alone therefore misses every dependency - on one measured start 305 of 8550 sprites were
++     * asked for before the window had reached them, and the main thread decoded those itself.
++     *
++     * @param sprite the sprite, or {@code null} for one that is not registered yet and will be registered as a plain
++     *               sprite when it is loaded
++     */
++    private void listSprite(java.util.List<ResourceLocation> order, java.util.Set<String> listed, IResourceManager resourceManager, String name, @Nullable TextureAtlasSprite sprite)
++    {
++        // loadTexture loads a sprite once, whatever asks for it: a dependency that is on the order already is not
++        // asked for again.
++        if (!listed.add(name))
++        {
++            return;
++        }
++
++        java.util.Collection<ResourceLocation> dependencies = sprite == null ? java.util.Collections.emptyList() : sprite.getDependencies();
++
++        for (ResourceLocation dependency : dependencies)
++        {
++            String dependencyName = dependency.toString();
++
++            if (!listed.contains(dependencyName))
++            {
++                this.listSprite(order, listed, resourceManager, dependencyName, this.mapRegisteredSprites.get(dependencyName));
++            }
++        }
++
++        ResourceLocation location = sprite == null ? this.getResourceLocation(name) : this.getResourceLocation(sprite);
++
++        // A sprite with a custom loader is never read from a file, and asking for one anyway costs a walk over
++        // every pack - 3791 of the 9403 sprites on one measured pack answered that way. The loop makes the same
++        // check below, so nothing is asked twice on the path that actually loads the sprite. A sprite that is not
++        // registered yet is registered as a plain one, which has no custom loader.
++        if (sprite == null || !sprite.hasCustomLoader(resourceManager, location))
++        {
++            order.add(location);
 +        }
 +    }
 +
@@ -159,7 +196,7 @@
              }
              finally
              {
-@@ -118,23 +214,36 @@
+@@ -118,23 +251,36 @@
  
              if (j1 < k)
              {
@@ -199,7 +236,7 @@
          if (i1 < this.mipmapLevels)
          {
              LOGGER.warn("{}: dropping miplevel from {} to {}, because of minimum power of two: {}", this.basePath, this.mipmapLevels, i1, l);
-@@ -143,23 +252,76 @@
+@@ -143,23 +289,76 @@
  
          this.missingImage.generateMipmaps(this.mipmapLevels);
          stitcher.addSprite(this.missingImage);
@@ -279,7 +316,7 @@
              {
                  String s = textureatlassprite1.getIconName();
                  map.remove(s);
-@@ -193,35 +355,56 @@
+@@ -193,35 +392,56 @@
              }
          }
  
@@ -354,7 +391,22 @@
          }
  
          try
-@@ -295,7 +478,7 @@
+@@ -261,7 +481,13 @@
+ 
+     private ResourceLocation getResourceLocation(TextureAtlasSprite p_184396_1_)
+     {
+-        ResourceLocation resourcelocation = new ResourceLocation(p_184396_1_.getIconName());
++        return this.getResourceLocation(p_184396_1_.getIconName());
++    }
++
++    /** The file of a sprite that is named but not registered yet, whose icon name is {@code iconName}. */
++    private ResourceLocation getResourceLocation(String iconName)
++    {
++        ResourceLocation resourcelocation = new ResourceLocation(iconName);
+         return new ResourceLocation(resourcelocation.getNamespace(), String.format("%s/%s%s", this.basePath, resourcelocation.getPath(), ".png"));
+     }
+ 
+@@ -295,7 +521,7 @@
          }
          else
          {
@@ -363,7 +415,7 @@
  
              if (textureatlassprite == null)
              {
-@@ -321,5 +504,53 @@
+@@ -321,5 +547,53 @@
      public TextureAtlasSprite getMissingSprite()
      {
          return this.missingImage;
