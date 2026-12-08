@@ -1,6 +1,6 @@
 --- before/net/minecraft/client/renderer/texture/TextureUtil.java
 +++ after/net/minecraft/client/renderer/texture/TextureUtil.java
-@@ -12,6 +12,7 @@
+@@ -12,9 +12,11 @@
  import net.minecraft.client.resources.IResource;
  import net.minecraft.client.resources.IResourceManager;
  import net.minecraft.util.ResourceLocation;
@@ -8,7 +8,11 @@
  import net.minecraftforge.fml.relauncher.Side;
  import net.minecraftforge.fml.relauncher.SideOnly;
  import org.apache.commons.io.IOUtils;
-@@ -23,15 +24,37 @@
++import org.lwjgl.opengl.GL11;
+ import org.apache.logging.log4j.LogManager;
+ import org.apache.logging.log4j.Logger;
+ 
+@@ -23,15 +25,37 @@
  {
      private static final Logger LOGGER = LogManager.getLogger();
      private static final IntBuffer DATA_BUFFER = GLAllocation.createDirectIntBuffer(4194304);
@@ -53,7 +57,7 @@
  
      public static int glGenTextures()
      {
-@@ -56,111 +79,9 @@
+@@ -56,111 +80,9 @@
  
      public static int[][] generateMipmapData(int p_147949_0_, int p_147949_1_, int[][] p_147949_2_)
      {
@@ -168,7 +172,7 @@
      }
  
      public static void uploadTextureMipmap(
-@@ -170,6 +91,7 @@
+@@ -170,6 +92,7 @@
          for (int i = 0; i < p_147955_0_.length; i++)
          {
              int[] aint = p_147955_0_[i];
@@ -176,7 +180,7 @@
              uploadTextureSub(i, aint, p_147955_1_ >> i, p_147955_2_ >> i, p_147955_3_ >> i, p_147955_4_ >> i, p_147955_5_, p_147955_6_, p_147955_0_.length > 1);
          }
      }
-@@ -202,6 +124,110 @@
+@@ -202,6 +125,126 @@
          }
      }
  
@@ -206,88 +210,104 @@
 +        setTextureBlurMipmap(false, mipmapLevels > 0);
 +        setTextureClamped(false);
 +
-+        // A band is rows packed one after the other from the left edge, which is what these say.
-+        GlStateManager.glPixelStorei(3314, 4);
-+        GlStateManager.glPixelStorei(3315, 0);
-+        GlStateManager.glPixelStorei(3316, 0);
-+        GlStateManager.glPixelStorei(3317, 0);
++        // A band is rows packed one after the other from the left edge, which is what these say. The state is global
++        // and every other upload in the game shares it, so what it was is put back afterwards.
++        int unpackRowLength = GL11.glGetInteger(GL11.GL_UNPACK_ROW_LENGTH);
++        int unpackSkipRows = GL11.glGetInteger(GL11.GL_UNPACK_SKIP_ROWS);
++        int unpackSkipPixels = GL11.glGetInteger(GL11.GL_UNPACK_SKIP_PIXELS);
++        int unpackAlignment = GL11.glGetInteger(GL11.GL_UNPACK_ALIGNMENT);
 +
-+        boolean anaglyph = Minecraft.getMinecraft().gameSettings.anaglyph;
++        GlStateManager.glPixelStorei(GL11.GL_UNPACK_ROW_LENGTH, 0);
++        GlStateManager.glPixelStorei(GL11.GL_UNPACK_SKIP_ROWS, 0);
++        GlStateManager.glPixelStorei(GL11.GL_UNPACK_SKIP_PIXELS, 0);
++        GlStateManager.glPixelStorei(GL11.GL_UNPACK_ALIGNMENT, 4);
 +
-+        for (int level = 0; level <= mipmapLevels; level++)
++        try
 +        {
-+            int levelWidth = atlasWidth >> level;
-+            int levelHeight = atlasHeight >> level;
++            boolean anaglyph = Minecraft.getMinecraft().gameSettings.anaglyph;
 +
-+            if (levelWidth <= 0 || levelHeight <= 0)
++            for (int level = 0; level <= mipmapLevels; level++)
 +            {
-+                break;
-+            }
++                int levelWidth = atlasWidth >> level;
++                int levelHeight = atlasHeight >> level;
 +
-+            int bandHeight = Math.max(1, UPLOAD_BAND_PIXELS / levelWidth);
-+
-+            for (int bandY = 0; bandY < levelHeight; bandY += bandHeight)
-+            {
-+                int rows = Math.min(bandHeight, levelHeight - bandY);
-+                int bandPixels = levelWidth * rows;
-+
-+                ((Buffer)DATA_BUFFER).clear();
-+
-+                for (int cleared = 0; cleared < bandPixels; cleared += UPLOAD_ZEROS.length)
++                if (levelWidth <= 0 || levelHeight <= 0)
 +                {
-+                    DATA_BUFFER.put(UPLOAD_ZEROS, 0, Math.min(UPLOAD_ZEROS.length, bandPixels - cleared));
++                    break;
 +                }
 +
-+                for (TextureAtlasSprite sprite : sprites)
++                int bandHeight = Math.max(1, UPLOAD_BAND_PIXELS / levelWidth);
++
++                for (int bandY = 0; bandY < levelHeight; bandY += bandHeight)
 +                {
-+                    int[][] data = sprite.getFrameTextureData(0);
++                    int rows = Math.min(bandHeight, levelHeight - bandY);
++                    int bandPixels = levelWidth * rows;
 +
-+                    if (level >= data.length)
++                    ((Buffer)DATA_BUFFER).clear();
++
++                    for (int cleared = 0; cleared < bandPixels; cleared += UPLOAD_ZEROS.length)
 +                    {
-+                        continue;
++                        DATA_BUFFER.put(UPLOAD_ZEROS, 0, Math.min(UPLOAD_ZEROS.length, bandPixels - cleared));
 +                    }
 +
-+                    int[] pixels = data[level];
-+                    int spriteWidth = sprite.getIconWidth() >> level;
-+                    int spriteHeight = sprite.getIconHeight() >> level;
-+                    int x = sprite.getOriginX() >> level;
-+                    int y = sprite.getOriginY() >> level;
-+
-+                    if (pixels == null || spriteWidth <= 0 || spriteHeight <= 0 || x + spriteWidth > levelWidth)
++                    for (TextureAtlasSprite sprite : sprites)
 +                    {
-+                        continue;
++                        int[][] data = sprite.getFrameTextureData(0);
++
++                        if (level >= data.length)
++                        {
++                            continue;
++                        }
++
++                        int[] pixels = data[level];
++                        int spriteWidth = sprite.getIconWidth() >> level;
++                        int spriteHeight = sprite.getIconHeight() >> level;
++                        int x = sprite.getOriginX() >> level;
++                        int y = sprite.getOriginY() >> level;
++
++                        if (pixels == null || spriteWidth <= 0 || spriteHeight <= 0 || x + spriteWidth > levelWidth)
++                        {
++                            continue;
++                        }
++
++                        int from = Math.max(y, bandY);
++                        int to = Math.min(y + spriteHeight, bandY + rows);
++
++                        if (from >= to)
++                        {
++                            continue;
++                        }
++
++                        if (anaglyph)
++                        {
++                            pixels = updateAnaglyph(pixels);
++                        }
++
++                        for (int row = from; row < to; row++)
++                        {
++                            ((Buffer)DATA_BUFFER).position((row - bandY) * levelWidth + x);
++                            DATA_BUFFER.put(pixels, (row - y) * spriteWidth, spriteWidth);
++                        }
 +                    }
 +
-+                    int from = Math.max(y, bandY);
-+                    int to = Math.min(y + spriteHeight, bandY + rows);
-+
-+                    if (from >= to)
-+                    {
-+                        continue;
-+                    }
-+
-+                    if (anaglyph)
-+                    {
-+                        pixels = updateAnaglyph(pixels);
-+                    }
-+
-+                    for (int row = from; row < to; row++)
-+                    {
-+                        ((Buffer)DATA_BUFFER).position((row - bandY) * levelWidth + x);
-+                        DATA_BUFFER.put(pixels, (row - y) * spriteWidth, spriteWidth);
-+                    }
++                    ((Buffer)DATA_BUFFER).position(0).limit(bandPixels);
++                    GlStateManager.glTexSubImage2D(3553, level, 0, bandY, levelWidth, rows, 32993, 33639, DATA_BUFFER);
 +                }
-+
-+                ((Buffer)DATA_BUFFER).position(0).limit(bandPixels);
-+                GlStateManager.glTexSubImage2D(3553, level, 0, bandY, levelWidth, rows, 32993, 33639, DATA_BUFFER);
 +            }
++            }
++        finally
++        {
++            GlStateManager.glPixelStorei(GL11.GL_UNPACK_ROW_LENGTH, unpackRowLength);
++            GlStateManager.glPixelStorei(GL11.GL_UNPACK_SKIP_ROWS, unpackSkipRows);
++            GlStateManager.glPixelStorei(GL11.GL_UNPACK_SKIP_PIXELS, unpackSkipPixels);
++            GlStateManager.glPixelStorei(GL11.GL_UNPACK_ALIGNMENT, unpackAlignment);
 +        }
 +    }
 +
      public static int uploadTextureImageAllocate(int textureId, BufferedImage texture, boolean blur, boolean clamp)
      {
          allocateTexture(textureId, texture.getWidth(), texture.getHeight());
-@@ -215,9 +241,11 @@
+@@ -215,9 +258,11 @@
  
      public static void allocateTextureImpl(int glTextureId, int mipmapLevels, int width, int height)
      {
@@ -300,7 +320,7 @@
          if (mipmapLevels >= 0)
          {
              GlStateManager.glTexParameteri(3553, 33085, mipmapLevels);
-@@ -244,7 +272,7 @@
+@@ -244,7 +289,7 @@
          int i = p_110993_0_.getWidth();
          int j = p_110993_0_.getHeight();
          int k = 4194304 / i;
@@ -309,7 +329,7 @@
          setTextureBlurred(p_110993_3_);
          setTextureClamped(p_110993_4_);
  
-@@ -336,6 +364,18 @@
+@@ -336,6 +381,18 @@
          }
      }
  
@@ -328,7 +348,7 @@
      public static BufferedImage readBufferedImage(InputStream imageStream) throws IOException
      {
          try
-@@ -400,13 +440,5 @@
+@@ -400,13 +457,5 @@
          }
  
          MISSING_TEXTURE.updateDynamicTexture();
