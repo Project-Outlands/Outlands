@@ -99,10 +99,12 @@
          setTextureBlurred(p_110993_3_);
          setTextureClamped(p_110993_4_);
  
-@@ -336,6 +371,18 @@
+@@ -334,6 +369,18 @@
+         {
+             IOUtils.closeQuietly(iresource);
          }
-     }
- 
++    }
++
 +    /**
 +     * Decodes a PNG into the ARGB array the uploaders want, from bytes that were read by the caller.
 +     *
@@ -113,8 +115,6 @@
 +    public static int[] readImageArgb(byte[] png) throws IOException
 +    {
 +        return PngDecoder.decode(png).pixels();
-+    }
-+
+     }
+ 
      public static BufferedImage readBufferedImage(InputStream imageStream) throws IOException
-     {
-         try

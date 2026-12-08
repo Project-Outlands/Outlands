@@ -38,6 +38,13 @@
          this.listAnimatedSprites.clear();
          int j = Integer.MAX_VALUE;
          int k = 1 << this.mipmapLevels;
+-
+-        for (Entry<String, TextureAtlasSprite> entry : this.mapRegisteredSprites.entrySet())
+-        {
+-            TextureAtlasSprite textureatlassprite = entry.getValue();
+-            ResourceLocation resourcelocation = this.getResourceLocation(textureatlassprite);
+-            IResource iresource = null;
+-
 +        net.minecraftforge.fml.common.FMLLog.log.info("Max texture size: {}", i);
 +        net.minecraftforge.fml.common.ProgressManager.ProgressBar bar = net.minecraftforge.fml.common.ProgressManager.push("Texture stitching", this.mapRegisteredSprites.size());
 +        loadedSprites.clear();
@@ -62,20 +69,16 @@
 +        }
 +
 +        SpritePrefetch.start(resourceManager, order);
- 
--        for (Entry<String, TextureAtlasSprite> entry : this.mapRegisteredSprites.entrySet())
++
 +        try
-         {
--            TextureAtlasSprite textureatlassprite = entry.getValue();
--            ResourceLocation resourcelocation = this.getResourceLocation(textureatlassprite);
--            IResource iresource = null;
++        {
 +            for (Entry<String, TextureAtlasSprite> entry : registered.entrySet())
 +            {
 +                final ResourceLocation location = new ResourceLocation(entry.getKey());
 +                bar.step(location.toString());
 +                j = loadTexture(stitcher, resourceManager, location, entry.getValue(), bar, j, k);
 +            }
- 
++
 +            finishLoading(stitcher, bar, j, k, i);
 +        }
 +        finally
@@ -176,8 +179,9 @@
  
 +            if (generateMipmaps(resourceManager, textureatlassprite))
              stitcher.addSprite(textureatlassprite);
+-        }
 +            return j;
-         }
++        }
 +        finally
 +        {
 +            loadingSprites.removeLast();
@@ -303,26 +307,8 @@
      {
          ResourceLocation resourcelocation = this.getResourceLocation(texture);
          IResource iresource = null;
--
--        try
--        {
--            iresource = resourceManager.getResource(resourcelocation);
--            texture.loadSpriteFrames(iresource, this.mipmapLevels + 1);
--        }
--        catch (RuntimeException runtimeexception)
--        {
--            LOGGER.error("Unable to parse metadata from {}", resourcelocation, runtimeexception);
--            return false;
--        }
--        catch (IOException ioexception)
 +        label45:
-         {
--            LOGGER.error("Using missing texture, unable to load {}", resourcelocation, ioexception);
--            return false;
--        }
--        finally
--        {
--            IOUtils.closeQuietly(iresource);
++        {
 +            boolean lvt_6_1_;
 +            if (texture.hasCustomLoader(resourceManager, resourcelocation)) break label45;
 +            try
@@ -345,7 +331,25 @@
 +            {
 +                IOUtils.closeQuietly(iresource);
 +            }
-+
+ 
+-        try
+-        {
+-            iresource = resourceManager.getResource(resourcelocation);
+-            texture.loadSpriteFrames(iresource, this.mipmapLevels + 1);
+-        }
+-        catch (RuntimeException runtimeexception)
+-        {
+-            LOGGER.error("Unable to parse metadata from {}", resourcelocation, runtimeexception);
+-            return false;
+-        }
+-        catch (IOException ioexception)
+-        {
+-            LOGGER.error("Using missing texture, unable to load {}", resourcelocation, ioexception);
+-            return false;
+-        }
+-        finally
+-        {
+-            IOUtils.closeQuietly(iresource);
 +            return lvt_6_1_;
          }
  
@@ -359,10 +363,11 @@
  
              if (textureatlassprite == null)
              {
-@@ -322,4 +505,52 @@
+@@ -321,5 +504,53 @@
+     public TextureAtlasSprite getMissingSprite()
      {
          return this.missingImage;
-     }
++    }
 +
 +    //===================================================================================================
 +    //                                           Forge Start
@@ -410,5 +415,5 @@
 +    public int getMipmapLevels()
 +    {
 +        return mipmapLevels;
-+    }
+     }
  }
