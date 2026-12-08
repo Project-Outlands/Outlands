@@ -213,9 +213,11 @@ public final class ModelLoader extends ModelBakery
                 }
             }
 
+            long parallelAt = System.nanoTime();
             ParallelModelLoad.run(safe.size(), bakeBar,
                 index -> bakeMessage(models, safe.get(index)),
                 index -> bakeModel(safe.get(index), missingModel, missingBaked, bakedModels, models));
+            long serialAt = System.nanoTime();
 
             if (!unsafe.isEmpty())
             {
@@ -237,6 +239,17 @@ public final class ModelLoader extends ModelBakery
                 {
                     FMLLog.log.error("Exception baking the models of a mod:", e);
                 }
+            }
+
+            long serialDone = System.nanoTime();
+            // Worth two lines: the two halves take very different times, and which half a model lands in is decided
+            // by a flag nobody can see from the outside.
+            FMLLog.log.info("Baking: {} thread-safe models in {} ms, {} other models in {} ms",
+                safe.size(), (serialAt - parallelAt) / 1_000_000L, unsafe.size(), (serialDone - serialAt) / 1_000_000L);
+
+            if (!unsafe.isEmpty())
+            {
+                FMLLog.log.info("Baking: the models that are not thread-safe, by class: {}", describeModels(unsafe));
             }
 
             ProgressManager.pop(bakeBar);
@@ -261,6 +274,60 @@ public final class ModelLoader extends ModelBakery
     private static String bakeMessage(HashMultimap<IModel, ModelResourceLocation> models, IModel model)
     {
         return "[" + Joiner.on(", ").join(models.get(model)) + "]";
+    }
+
+    /** The classes of some models with how many there are of each, the most numerous first. */
+    private static String describeModels(List<IModel> models)
+    {
+        Map<String, Integer> counts = new java.util.TreeMap<>();
+
+        for (IModel model : models)
+        {
+            counts.merge(describeModel(model), 1, Integer::sum);
+        }
+
+        List<Entry<String, Integer>> byCount = new ArrayList<>(counts.entrySet());
+        byCount.sort((a, b) -> Integer.compare(b.getValue(), a.getValue()));
+
+        StringBuilder text = new StringBuilder();
+
+        for (int i = 0; i < byCount.size() && i < 12; i++)
+        {
+            if (i > 0)
+            {
+                text.append(", ");
+            }
+
+            text.append(byCount.get(i).getKey()).append('=').append(byCount.get(i).getValue());
+        }
+
+        if (byCount.size() > 12)
+        {
+            text.append(", and ").append(byCount.size() - 12).append(" more classes");
+        }
+
+        return text.toString();
+    }
+
+    /** The class of a model, saying which class an anonymous or lambda class was written in. */
+    private static String describeModel(IModel model)
+    {
+        Class<?> type = model.getClass();
+        String name = type.getName();
+        int lambda = name.indexOf("$$Lambda");
+
+        if (lambda > 0)
+        {
+            return name.substring(0, lambda) + " (lambda)";
+        }
+
+        if (type.isAnonymousClass())
+        {
+            Class<?> outer = type.getEnclosingClass();
+            return (outer == null ? name : outer.getName()) + " (anonymous)";
+        }
+
+        return name;
     }
 
     /** Bakes one model and remembers the result, or the missing model when it does not work. */
