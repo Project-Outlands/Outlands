@@ -157,8 +157,11 @@ public final class ModelLoader extends ModelBakery
             return bakedRegistry;
 
         isLoading = true;
+        long startedAt = System.nanoTime();
         loadBlocks();
+        long blocksAt = System.nanoTime();
         loadVariantItemModels();
+        long itemsAt = System.nanoTime();
         missingModel = ModelLoaderRegistry.getMissingModel();
         stateModels.put(MODEL_MISSING, missingModel);
 
@@ -167,6 +170,7 @@ public final class ModelLoader extends ModelBakery
         textures.addAll(LOCATIONS_BUILTIN_TEXTURES);
 
         textureMap.loadSprites(resourceManager, map -> textures.forEach(map::registerSprite));
+        long spritesAt = System.nanoTime();
 
         IBakedModel missingBaked = missingModel.bake(missingModel.getDefaultState(), DefaultVertexFormats.ITEM, DefaultTextureGetter.INSTANCE);
         Map<IModel, IBakedModel> bakedModels = new java.util.concurrent.ConcurrentHashMap<>();
@@ -205,7 +209,20 @@ public final class ModelLoader extends ModelBakery
         }
         else
         {
-            ParallelModelLoad.run(toBake.size(), bakeBar,
+            // The models that belong to a mod are baked one at a time, and the ones the loader ships are baked
+            // together. Asking for the lock once per model made eleven threads spend more time handing it over
+            // than baking, so the mod's models are baked in one go under one lock.
+            final List<IModel> unsafe = new java.util.ArrayList<>();
+
+            for (IModel model : toBake)
+            {
+                if (!model.isThreadSafe())
+                {
+                    unsafe.add(model);
+                }
+            }
+
+            ParallelModelLoad.run(toBake.size() - unsafe.size(), bakeBar,
                 index -> "[" + Joiner.on(", ").join(models.get(toBake.get(index))) + "]",
                 index ->
                 {
@@ -230,7 +247,51 @@ public final class ModelLoader extends ModelBakery
                 });
 
             ProgressManager.pop(bakeBar);
+
+            if (!unsafe.isEmpty())
+            {
+                try
+                {
+                    ModelLoaderRegistry.withUnsafeHeldOff(() ->
+                    {
+                        for (IModel model : unsafe)
+                        {
+                            String modelLocations = "[" + Joiner.on(", ").join(models.get(model)) + "]";
+
+                            if (model == getMissingModel())
+                            {
+                                bakedModels.put(model, missingBaked);
+                                continue;
+                            }
+
+                            try
+                            {
+                                bakedModels.put(model, model.bake(model.getDefaultState(), DefaultVertexFormats.ITEM, DefaultTextureGetter.INSTANCE));
+                            }
+                            catch (Exception e)
+                            {
+                                FMLLog.log.error("Exception baking model for location(s) {}:", modelLocations, e);
+                                bakedModels.put(model, missingBaked);
+                            }
+                        }
+
+                        return null;
+                    });
+                }
+                catch (Exception e)
+                {
+                    FMLLog.log.error("Exception baking the models of a mod:", e);
+                }
+            }
         }
+
+        long bakedAt = System.nanoTime();
+
+        FMLLog.log.info("Models: blocks {} ms, items {} ms, sprites {} ms, baking {} ms",
+            (blocksAt - startedAt) / 1_000_000L,
+            (itemsAt - blocksAt) / 1_000_000L,
+            (spritesAt - itemsAt) / 1_000_000L,
+            (bakedAt - spritesAt) / 1_000_000L);
 
         for (Entry<ModelResourceLocation, IModel> e : stateModels.entrySet())
         {
