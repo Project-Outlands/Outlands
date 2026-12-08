@@ -115,9 +115,6 @@ import javax.annotation.Nullable;
 
 public final class ModelLoader extends ModelBakery
 {
-    /** Not FML's logger: its lines stop once log4j is reconfigured, which happens before the models are loaded. */
-    private static final org.apache.logging.log4j.Logger LOGGER = org.apache.logging.log4j.LogManager.getLogger();
-
     // The maps below are written while models are loaded, and models are loaded on more than one thread.
     private final Map<ModelResourceLocation, IModel> stateModels = new java.util.concurrent.ConcurrentHashMap<>();
     private final Map<ModelResourceLocation, ModelBlockDefinition> multipartDefinitions = new java.util.concurrent.ConcurrentHashMap<>();
@@ -245,7 +242,7 @@ public final class ModelLoader extends ModelBakery
 
         long bakedAt = System.nanoTime();
 
-        LOGGER.info("Models: blocks {} ms, items {} ms, sprites {} ms, baking {} ms",
+        FMLLog.log.info("Models: blocks {} ms, items {} ms, sprites {} ms, baking {} ms",
             (blocksAt - startedAt) / 1_000_000L,
             (itemsAt - blocksAt) / 1_000_000L,
             (spritesAt - itemsAt) / 1_000_000L,
