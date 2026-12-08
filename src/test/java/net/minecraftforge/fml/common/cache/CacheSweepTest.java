@@ -3,8 +3,10 @@ package net.minecraftforge.fml.common.cache;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.List;
-import java.util.Set;
+
+import it.unimi.dsi.fastutil.longs.LongLists;
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
+import it.unimi.dsi.fastutil.longs.LongSets;
 
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
@@ -33,7 +35,7 @@ public class CacheSweepTest {
         Path live = touch(cache.models().resolve("1a2b"), "stone.bin", 100);
         Path dead = touch(cache.models().resolve("9f9f"), "old.bin", 200);
 
-        CacheSweep.Result result = CacheSweep.sweep(cache, Set.of(0x1a2bL), null);
+        CacheSweep.Result result = CacheSweep.sweep(cache, LongSets.singleton(0x1a2bL), null);
 
         Assertions.assertTrue(Files.exists(live), "an installed jar keeps its models");
         Assertions.assertFalse(Files.exists(dead.getParent()), "a removed jar loses its models");
@@ -52,7 +54,7 @@ public class CacheSweepTest {
             time += 1_000;
         }
 
-        CacheSweep.sweep(cache, Set.of(), 0xccccL);
+        CacheSweep.sweep(cache, LongSets.emptySet(), 0xccccL);
 
         Assertions.assertTrue(Files.exists(cache.atlas().resolve("cccc.png")));
         Assertions.assertTrue(Files.exists(cache.atlas().resolve("cccc.bin")));
@@ -67,10 +69,10 @@ public class CacheSweepTest {
         // What a launch that stitched a different sprite set recorded; that run wrote 0x320e, and the next one
         // wrote 0x1111 and never got its key into the manifest. Sweeping by the manifest deleted the layout the
         // following launch needed, which is how the cache ended up repacking on every start.
-        new CacheManifest(CacheRoot.FORMAT, CacheRoot.DEFAULT_LIMIT, List.of(0x320eL)).write(cache.root());
+        new CacheManifest(CacheRoot.FORMAT, CacheRoot.DEFAULT_LIMIT, LongLists.singleton(0x320eL)).write(cache.root());
         Path layout = touchAt(cache.atlas(), "1111.layout", 64, 2_000);
 
-        CacheSweep.sweep(cache, Set.of(), null);
+        CacheSweep.sweep(cache, LongSets.emptySet(), null);
 
         Assertions.assertTrue(Files.exists(layout), "the newest layout survives a manifest that names another one");
     }
@@ -81,9 +83,9 @@ public class CacheSweepTest {
         cache.create();
         touch(cache.atlas(), "aaaa.png", 10);
 
-        CacheSweep.sweep(cache, Set.of(), 0xaaaaL);
+        CacheSweep.sweep(cache, LongSets.emptySet(), 0xaaaaL);
         touch(cache.atlas(), "cccc.png", 10);
-        CacheSweep.sweep(cache, Set.of(), 0xccccL);
+        CacheSweep.sweep(cache, LongSets.emptySet(), 0xccccL);
 
         Assertions.assertTrue(Files.exists(cache.atlas().resolve("aaaa.png")),
                 "the generation that was current one launch ago is kept");
@@ -97,7 +99,7 @@ public class CacheSweepTest {
         Path foreign = touch(cache.models(), "README", 10);
         Path nested = touch(cache.models().resolve("not-a-key").resolve("x"), "y.bin", 10);
 
-        CacheSweep.sweep(cache, Set.of(), null);
+        CacheSweep.sweep(cache, LongSets.emptySet(), null);
 
         Assertions.assertTrue(Files.exists(foreign));
         Assertions.assertTrue(Files.exists(nested));
@@ -108,7 +110,7 @@ public class CacheSweepTest {
         CacheRoot first = CacheRoot.of(gameDir.toFile());
         first.create();
         touch(first.models().resolve("1a2b"), "x.bin", 10);
-        new CacheManifest(CacheRoot.FORMAT + 1, CacheRoot.DEFAULT_LIMIT, List.of()).write(first.root());
+        new CacheManifest(CacheRoot.FORMAT + 1, CacheRoot.DEFAULT_LIMIT, LongLists.emptyList()).write(first.root());
 
         CacheRoot second = CacheRoot.of(gameDir.toFile());
 
@@ -124,10 +126,10 @@ public class CacheSweepTest {
         Path newer = touch(cache.models().resolve("2"), "b.bin", 600);
         Files.setLastModifiedTime(older, java.nio.file.attribute.FileTime.fromMillis(1_000));
         Files.setLastModifiedTime(newer, java.nio.file.attribute.FileTime.fromMillis(2_000));
-        new CacheManifest(CacheRoot.FORMAT, 700, List.of()).write(cache.root());
+        new CacheManifest(CacheRoot.FORMAT, 700, LongLists.emptyList()).write(cache.root());
 
         CacheRoot limited = CacheRoot.of(gameDir.toFile());
-        CacheSweep.Result result = CacheSweep.sweep(limited, Set.of(1L, 2L), null);
+        CacheSweep.Result result = CacheSweep.sweep(limited, new LongOpenHashSet(new long[]{1L, 2L}), null);
 
         Assertions.assertEquals(1, result.evicted());
         Assertions.assertFalse(Files.exists(older.getParent()), "the oldest entry goes first");

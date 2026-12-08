@@ -10,6 +10,9 @@ import java.util.List;
 
 import javax.annotation.Nullable;
 
+import it.unimi.dsi.fastutil.longs.LongImmutableList;
+import it.unimi.dsi.fastutil.longs.LongList;
+import it.unimi.dsi.fastutil.longs.LongLists;
 import net.minecraftforge.fml.common.FMLLog;
 
 /**
@@ -107,13 +110,13 @@ public final class CacheRoot {
     public void rememberAtlas(long key) {
         CacheManifest manifest = manifest();
         CacheManifest updated = manifest == null
-            ? new CacheManifest(FORMAT, limit, List.of(key))
+            ? new CacheManifest(FORMAT, limit, LongLists.singleton(key))
             : manifest.withAtlas(key);
         updated.write(root);
     }
 
-    public void writeManifest(List<Long> atlasKeys) {
-        new CacheManifest(FORMAT, limit, List.copyOf(atlasKeys)).write(root);
+    public void writeManifest(LongList atlasKeys) {
+        new CacheManifest(FORMAT, limit, new LongImmutableList(atlasKeys)).write(root);
     }
 
     /** Whether anything is cached yet: the per-jar fingerprints are only worth computing when it is. */

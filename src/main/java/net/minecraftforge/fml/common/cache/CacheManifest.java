@@ -3,11 +3,13 @@ package net.minecraftforge.fml.common.cache;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.ArrayList;
-import java.util.List;
 
 import javax.annotation.Nullable;
 
+import it.unimi.dsi.fastutil.longs.LongArrayList;
+import it.unimi.dsi.fastutil.longs.LongImmutableList;
+import it.unimi.dsi.fastutil.longs.LongIterator;
+import it.unimi.dsi.fastutil.longs.LongList;
 import net.minecraftforge.fml.common.FMLLog;
 
 /**
@@ -23,7 +25,7 @@ import net.minecraftforge.fml.common.FMLLog;
  * atlas 8f3a...
  * </pre>
  */
-public record CacheManifest(int format, long limit, List<Long> atlasKeys) {
+public record CacheManifest(int format, long limit, LongList atlasKeys) {
 
     public static final String FILE = "manifest";
 
@@ -32,14 +34,16 @@ public record CacheManifest(int format, long limit, List<Long> atlasKeys) {
 
     /** Remember {@code key} as the newest atlas generation, keeping at most {@link #ATLAS_GENERATIONS}. */
     public CacheManifest withAtlas(long key) {
-        List<Long> keys = new ArrayList<>(atlasKeys.size() + 1);
+        LongArrayList keys = new LongArrayList(atlasKeys.size() + 1);
         keys.add(key);
-        for (Long existing : atlasKeys) {
-            if (existing != key && keys.size() < ATLAS_GENERATIONS) {
-                keys.add(existing);
+        LongIterator existing = atlasKeys.iterator();
+        while (existing.hasNext()) {
+            long previous = existing.nextLong();
+            if (previous != key && keys.size() < ATLAS_GENERATIONS) {
+                keys.add(previous);
             }
         }
-        return new CacheManifest(format, limit, List.copyOf(keys));
+        return new CacheManifest(format, limit, new LongImmutableList(keys));
     }
 
     @Nullable
@@ -51,7 +55,7 @@ public record CacheManifest(int format, long limit, List<Long> atlasKeys) {
         try {
             int format = -1;
             long limit = CacheRoot.DEFAULT_LIMIT;
-            List<Long> keys = new ArrayList<>();
+            LongArrayList keys = new LongArrayList();
             for (String line : Files.readAllLines(file)) {
                 String trimmed = line.trim();
                 if (trimmed.isEmpty() || trimmed.startsWith("#")) {
@@ -85,7 +89,7 @@ public record CacheManifest(int format, long limit, List<Long> atlasKeys) {
             if (format < 0) {
                 return null;
             }
-            return new CacheManifest(format, limit, List.copyOf(keys));
+            return new CacheManifest(format, limit, new LongImmutableList(keys));
         } catch (IOException | RuntimeException e) {
             FMLLog.log.debug("Unreadable cache manifest {}", file, e);
             return null;
@@ -96,8 +100,9 @@ public record CacheManifest(int format, long limit, List<Long> atlasKeys) {
         StringBuilder text = new StringBuilder();
         text.append("outlands-cache ").append(format).append('\n');
         text.append("limit ").append(limit).append('\n');
-        for (Long key : atlasKeys) {
-            text.append("atlas ").append(Long.toHexString(key)).append('\n');
+        LongIterator keys = atlasKeys.iterator();
+        while (keys.hasNext()) {
+            text.append("atlas ").append(Long.toHexString(keys.nextLong())).append('\n');
         }
         Path file = root.resolve(FILE);
         Path temp = root.resolve(FILE + ".tmp");

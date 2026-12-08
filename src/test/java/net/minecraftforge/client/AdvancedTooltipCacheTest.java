@@ -1,8 +1,8 @@
 package net.minecraftforge.client;
 
-import java.util.HashMap;
-import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
+
+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
@@ -15,7 +15,7 @@ public class AdvancedTooltipCacheTest {
 
     @Test
     public void theSameKeyIsComputedOnce() {
-        Map<Long, Integer> cache = new HashMap<>();
+        Long2ObjectOpenHashMap<Integer> cache = new Long2ObjectOpenHashMap<>();
         AtomicInteger computations = new AtomicInteger();
 
         for (int i = 0; i < 5; i++) {
@@ -30,7 +30,7 @@ public class AdvancedTooltipCacheTest {
 
     @Test
     public void anotherKeyIsAnotherAnswer() {
-        Map<Long, Integer> cache = new HashMap<>();
+        Long2ObjectOpenHashMap<Integer> cache = new Long2ObjectOpenHashMap<>();
 
         Assertions.assertEquals(1, AdvancedTooltipCache.memo(cache, 1L, true, () -> 1));
         Assertions.assertEquals(2, AdvancedTooltipCache.memo(cache, 2L, true, () -> 2));
@@ -39,7 +39,7 @@ public class AdvancedTooltipCacheTest {
 
     @Test
     public void anAnswerThatMustNotBeRememberedIsComputedEveryTime() {
-        Map<Long, Integer> cache = new HashMap<>();
+        Long2ObjectOpenHashMap<Integer> cache = new Long2ObjectOpenHashMap<>();
         AtomicInteger computations = new AtomicInteger();
 
         for (int i = 0; i < 3; i++) {
@@ -52,7 +52,7 @@ public class AdvancedTooltipCacheTest {
 
     @Test
     public void whatWasCachedIsWhatComesBack() {
-        Map<Long, int[]> cache = new HashMap<>();
+        Long2ObjectOpenHashMap<int[]> cache = new Long2ObjectOpenHashMap<>();
         int[] ids = {1, 2, 3};
 
         Assertions.assertSame(ids, AdvancedTooltipCache.memo(cache, 7L, true, () -> ids));

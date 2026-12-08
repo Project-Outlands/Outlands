@@ -2,10 +2,11 @@ package net.minecraftforge.fml.common.discovery.index;
 
 import java.time.Instant;
 import java.util.EnumSet;
-import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 
 import javax.annotation.Nullable;
+
+import it.unimi.dsi.fastutil.objects.Object2IntMap;
 
 /**
  * What a mod that wants the index as a file asks the loader for.
@@ -37,7 +38,7 @@ public interface IndexExport {
      * @param counts  how many records each scope produced
      * @param error   what went wrong, or null when it did not
      */
-    record Report(Instant builtAt, int sources, int files, long bytes, Map<Scope, Integer> counts, @Nullable String error) {}
+    record Report(Instant builtAt, int sources, int files, long bytes, Object2IntMap<Scope> counts, @Nullable String error) {}
 
     /** Runs once at a time: a second call while one is running joins it. */
     CompletableFuture<Report> dump(EnumSet<Scope> scopes);

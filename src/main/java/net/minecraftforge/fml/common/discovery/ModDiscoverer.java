@@ -123,7 +123,8 @@ public final class ModDiscoverer {
     private final Map<File, DiscoveredMod> discoveredFiles = new LinkedHashMap<>();
     private final Map<File, JarScanRecord> scanRecords = new HashMap<>();
     /** Asset fingerprints of the jars seen this launch, for the caches keyed by jar content. */
-    private final java.util.Set<Long> assetFingerprints = new java.util.HashSet<>();
+    private final it.unimi.dsi.fastutil.longs.LongOpenHashSet assetFingerprints =
+        new it.unimi.dsi.fastutil.longs.LongOpenHashSet();
     /** Whether every jar that could carry assets was fingerprinted; sweeping with a partial set would delete live entries. */
     private boolean assetFingerprintsComplete = true;
     private Boolean assetCachePresent;
@@ -144,7 +145,7 @@ public final class ModDiscoverer {
     }
 
     /** Asset fingerprints of the jars identified this launch; empty unless the cache needed them. */
-    public java.util.Set<Long> assetFingerprints()
+    public it.unimi.dsi.fastutil.longs.LongSet assetFingerprints()
     {
         return assetFingerprints;
     }
@@ -479,7 +480,7 @@ public final class ModDiscoverer {
             JarScanRecord scan = readCache ? RecordFile.read(RecordFile.fileFor(Launch.minecraftHome, absolute), fingerprint) : null;
             if (scan == null && needClasses) {
                 List<ClassScanRecord> records = new ArrayList<>();
-                List<Integer> indices = new ArrayList<>();
+                it.unimi.dsi.fastutil.ints.IntList indices = new it.unimi.dsi.fastutil.ints.IntArrayList();
                 Map<String, MemberRecord[]> members = new HashMap<>();
                 if (collectRecords(entries, jarFile, records, indices, members) && readCache) {
                     scan = JarScanRecord.of(fingerprint, indices, records);
@@ -875,7 +876,7 @@ public final class ModDiscoverer {
     }
 
     private static boolean collectRecords(List<JarEntry> entries, JarFile jar, List<ClassScanRecord> out,
-            List<Integer> indices, Map<String, MemberRecord[]> members) {
+            it.unimi.dsi.fastutil.ints.IntList indices, Map<String, MemberRecord[]> members) {
         List<JarEntry> scanned = new ArrayList<>();
         for (JarEntry entry : entries) {
             if (ITypeDiscoverer.shouldScan(entry.getName())) {

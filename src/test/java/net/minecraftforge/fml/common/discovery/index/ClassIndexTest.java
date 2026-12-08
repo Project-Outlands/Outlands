@@ -17,6 +17,8 @@ import org.objectweb.asm.ClassWriter;
 import org.objectweb.asm.MethodVisitor;
 import org.objectweb.asm.Opcodes;
 
+import it.unimi.dsi.fastutil.ints.IntArrayList;
+import it.unimi.dsi.fastutil.ints.IntLists;
 import net.minecraftforge.fml.common.discovery.asm.ASMModParser;
 import net.minecraftforge.fml.common.discovery.cache.ClassScanRecord;
 import net.minecraftforge.fml.common.discovery.cache.JarFingerprint;
@@ -123,7 +125,7 @@ class ClassIndexTest {
 
     /** Parses the jar the way discovery does: every scanned entry through {@link ASMModParser}. */
     private static JarScanRecord scanOf(Path jar) throws IOException {
-        final List<Integer> indices = new ArrayList<>();
+        final IntArrayList indices = new IntArrayList();
         final List<ClassScanRecord> records = new ArrayList<>();
         final List<java.util.zip.ZipEntry> entries = new ArrayList<>();
         try (java.util.zip.ZipFile file = new java.util.zip.ZipFile(jar.toFile())) {

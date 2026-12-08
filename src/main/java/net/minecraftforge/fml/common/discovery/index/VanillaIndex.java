@@ -20,6 +20,7 @@ import org.objectweb.asm.MethodVisitor;
 import org.objectweb.asm.Opcodes;
 
 import net.minecraftforge.fml.common.discovery.ITypeDiscoverer;
+import it.unimi.dsi.fastutil.ints.IntArrayList;
 import net.minecraftforge.fml.common.discovery.cache.ClassDetail;
 import net.minecraftforge.fml.common.discovery.cache.ClassScanRecord;
 import net.minecraftforge.fml.common.discovery.cache.DetailRecord;
@@ -74,7 +75,7 @@ final class VanillaIndex {
      */
     static Scanned scan(File archive, ClassNaming naming) throws IOException {
         final List<ZipEntry> entries = new ArrayList<>();
-        final List<Integer> indices = new ArrayList<>();
+        final IntArrayList indices = new IntArrayList();
         final List<ClassScanRecord> records = new ArrayList<>();
         final Map<String, MemberRecord[]> members = new HashMap<>();
         final Map<String, ClassDetail> details = new HashMap<>();

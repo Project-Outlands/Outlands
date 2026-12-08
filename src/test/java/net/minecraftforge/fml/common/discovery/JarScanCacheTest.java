@@ -16,6 +16,8 @@ import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
 import java.util.jar.JarOutputStream;
 
+import it.unimi.dsi.fastutil.ints.IntArrayList;
+import it.unimi.dsi.fastutil.ints.IntLists;
 import net.minecraftforge.fml.common.discovery.asm.ASMModParser;
 import net.minecraftforge.fml.common.discovery.cache.ClassScanRecord;
 import net.minecraftforge.fml.common.discovery.cache.JarFingerprint;
@@ -44,7 +46,7 @@ public class JarScanCacheTest {
         writeSampleJar(jar);
 
         List<JarEntry> entries;
-        List<Integer> indices = new ArrayList<>();
+        IntArrayList indices = new IntArrayList();
         List<ClassScanRecord> records = new ArrayList<>();
         JarFingerprint fingerprint;
         try (JarFile jarFile = new JarFile(jar)) {
@@ -159,8 +161,8 @@ public class JarScanCacheTest {
         }
         File presentCache = RecordFile.fileFor(gameDir, present);
         File goneCache = RecordFile.fileFor(gameDir, gone);
-        RecordFile.write(presentCache, JarScanRecord.of(fingerprint, List.of(), List.of()));
-        RecordFile.write(goneCache, JarScanRecord.of(fingerprint, List.of(), List.of()));
+        RecordFile.write(presentCache, JarScanRecord.of(fingerprint, IntLists.emptyList(), List.of()));
+        RecordFile.write(goneCache, JarScanRecord.of(fingerprint, IntLists.emptyList(), List.of()));
         assertTrue(presentCache.isFile());
         assertTrue(goneCache.isFile());
 

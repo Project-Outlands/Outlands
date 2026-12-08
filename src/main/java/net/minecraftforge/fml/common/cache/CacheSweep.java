@@ -6,15 +6,17 @@ import java.nio.file.Path;
 import java.nio.file.attribute.FileTime;
 import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
-import java.util.Map;
-import java.util.Set;
-import java.util.stream.Collectors;
 
 import javax.annotation.Nullable;
 
+import it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap;
+import it.unimi.dsi.fastutil.longs.LongArrayList;
+import it.unimi.dsi.fastutil.longs.LongImmutableList;
+import it.unimi.dsi.fastutil.longs.LongIterator;
+import it.unimi.dsi.fastutil.longs.LongList;
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
+import it.unimi.dsi.fastutil.longs.LongSet;
 import net.minecraftforge.fml.common.FMLLog;
 
 /**
@@ -42,12 +44,12 @@ public final class CacheSweep {
      *                      the whole set
      * @param atlasKey      the atlas generation this launch can use, or {@code null} when there is none yet
      */
-    public static Result sweep(CacheRoot cache, Set<Long> liveModelKeys, @Nullable Long atlasKey) {
+    public static Result sweep(CacheRoot cache, LongSet liveModelKeys, @Nullable Long atlasKey) {
         cache.create();
 
         int modelsRemoved = 0;
         long bytesFreed = 0;
-        Set<Long> live = new HashSet<>(liveModelKeys);
+        LongSet live = new LongOpenHashSet(liveModelKeys);
 
         for (Path entry : list(cache.models())) {
             Long key = parseKey(entry.getFileName().toString());
@@ -67,13 +69,15 @@ public final class CacheSweep {
         // sweep - so what is on disk decides: the newest ones are the ones this launch may read. The manifest is not
         // consulted, because it records what was swept, and a key it remembers but that no longer matches the files
         // would delete the very layout the next run needs.
-        List<Long> keep = new ArrayList<>(CacheManifest.ATLAS_GENERATIONS);
+        LongArrayList keep = new LongArrayList(CacheManifest.ATLAS_GENERATIONS);
         if (atlasKey != null) {
             keep.add(atlasKey);
         }
-        for (Long newest : newestAtlasKeys(cache.atlas(), CacheManifest.ATLAS_GENERATIONS)) {
-            if (!keep.contains(newest) && keep.size() < CacheManifest.ATLAS_GENERATIONS) {
-                keep.add(newest);
+        LongIterator newest = newestAtlasKeys(cache.atlas(), CacheManifest.ATLAS_GENERATIONS).iterator();
+        while (newest.hasNext()) {
+            long candidate = newest.nextLong();
+            if (!keep.contains(candidate) && keep.size() < CacheManifest.ATLAS_GENERATIONS) {
+                keep.add(candidate);
             }
         }
 
@@ -95,7 +99,7 @@ public final class CacheSweep {
             }
         }
 
-        CacheManifest updated = new CacheManifest(CacheRoot.FORMAT, cache.limit(), List.copyOf(keep));
+        CacheManifest updated = new CacheManifest(CacheRoot.FORMAT, cache.limit(), new LongImmutableList(keep));
         updated.write(cache.root());
 
         int evicted = 0;
@@ -137,19 +141,23 @@ public final class CacheSweep {
 
     /** The newest {@code limit} generations below {@code dir}, by the newest file each one holds. A generation is
      *  several files, so listing the newest files would count one generation as several. */
-    private static List<Long> newestAtlasKeys(Path dir, int limit) {
-        Map<Long, Long> newest = new HashMap<>();
+    private static LongList newestAtlasKeys(Path dir, int limit) {
+        Long2LongOpenHashMap newest = new Long2LongOpenHashMap();
+        // A generation without a file below it sorts as the oldest there is, which is what it is.
+        newest.defaultReturnValue(Long.MIN_VALUE);
         for (Path entry : list(dir)) {
-            Long key = parseKey(entry.getFileName().toString());
-            if (key != null) {
-                newest.merge(key, lastModified(entry), Math::max);
+            Long parsed = parseKey(entry.getFileName().toString());
+            if (parsed != null) {
+                long key = parsed;
+                newest.put(key, Math.max(newest.get(key), lastModified(entry)));
             }
         }
-        return newest.entrySet().stream()
-                .sorted((a, b) -> Long.compare(b.getValue(), a.getValue()))
-                .limit(limit)
-                .map(Map.Entry::getKey)
-                .collect(Collectors.toList());
+        LongArrayList keys = new LongArrayList(newest.keySet());
+        keys.sort((a, b) -> Long.compare(newest.get(b), newest.get(a)));
+        if (keys.size() > limit) {
+            keys.size(limit);
+        }
+        return keys;
     }
 
     private static List<Path> list(Path dir) {

@@ -4,9 +4,9 @@ import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
+
+import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
 
 /**
  * The pieces every cache file shares: a zig-zag varint and a string pool.
@@ -19,11 +19,16 @@ final class CacheFormat {
     /** The string index a record writes instead of the string itself. */
     static final class Pool {
         private final List<String> strings = new ArrayList<>();
-        private final Map<String, Integer> ids = new HashMap<>();
+        private final Object2IntOpenHashMap<String> ids = new Object2IntOpenHashMap<>();
+
+        Pool() {
+            // -1 is not an index, so it is what a string that was never interned reads as
+            ids.defaultReturnValue(-1);
+        }
 
         int intern(String string) {
-            final Integer id = ids.get(string);
-            if (id != null) {
+            final int id = ids.getInt(string);
+            if (id >= 0) {
                 return id;
             }
             final int next = strings.size();

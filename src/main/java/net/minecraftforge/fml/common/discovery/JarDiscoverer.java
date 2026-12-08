@@ -30,6 +30,8 @@ import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
 
 import net.minecraft.launchwrapper.Launch;
+import it.unimi.dsi.fastutil.ints.IntArrayList;
+import it.unimi.dsi.fastutil.ints.IntList;
 import net.minecraftforge.fml.common.FMLLog;
 import net.minecraftforge.fml.common.LoaderException;
 import net.minecraftforge.fml.common.MetadataCollection;
@@ -128,7 +130,7 @@ public class JarDiscoverer implements ITypeDiscoverer
         // order: that order is what a cached replay reproduces.
         List<ParallelJarParse.Parsed> parsed = ParallelJarParse.parse(scanned, jar);
         boolean cacheable = cacheFile != null;
-        List<Integer> indices = Lists.newArrayList();
+        IntList indices = new IntArrayList();
         List<ClassScanRecord> records = Lists.newArrayList();
         Map<String, MemberRecord[]> members = new java.util.HashMap<>();
         // what a language server reads on top of the header and the member list; produced by the same visit, so it
