@@ -10,7 +10,7 @@
      private final Map<Item, List<String>> variantNames = Maps.newIdentityHashMap();
  
      public ModelBakery(IResourceManager resourceManagerIn, TextureMap textureMapIn, BlockModelShapes blockModelShapesIn)
-@@ -141,6 +142,21 @@
+@@ -141,8 +142,44 @@
              {
                  try
                  {
@@ -26,13 +26,37 @@
 +
 +    protected void loadBlock(BlockStateMapper blockstatemapper, Block block, final ResourceLocation resourcelocation)
 +    {
++        this.loadBlock(blockstatemapper, block, resourcelocation, null);
++    }
++
++    /**
++     * @param mapperLock the mapper this block uses, when another thread may be asking it at the same time; the mapper
++     *                   is asked under it and nothing else is
++     */
++    protected void loadBlock(BlockStateMapper blockstatemapper, Block block, final ResourceLocation resourcelocation, @Nullable Object mapperLock)
++    {
 +        {
 +            {
 +                {
                      ModelBlockDefinition modelblockdefinition = this.getModelBlockDefinition(resourcelocation);
-                     Map<IBlockState, ModelResourceLocation> map = blockstatemapper.getVariants(block);
+-                    Map<IBlockState, ModelResourceLocation> map = blockstatemapper.getVariants(block);
++                    Map<IBlockState, ModelResourceLocation> map;
++
++                    if (mapperLock == null)
++                    {
++                        map = blockstatemapper.getVariants(block);
++                    }
++                    else
++                    {
++                        synchronized (mapperLock)
++                        {
++                            map = blockstatemapper.getVariants(block);
++                        }
++                    }
  
-@@ -153,7 +169,6 @@
+                     if (modelblockdefinition.hasMultipartData())
+                     {
+@@ -153,7 +190,6 @@
                          if (collection1 == null)
                          {
                              collection1 = Lists.newArrayList();
@@ -40,7 +64,7 @@
                          }
  
                          collection1.addAll(Lists.newArrayList(Iterables.filter(collection, new Predicate<ModelResourceLocation>()
-@@ -163,6 +178,7 @@
+@@ -163,6 +199,7 @@
                                  return resourcelocation.equals(p_apply_1_);
                              }
                          })));
@@ -48,7 +72,7 @@
                      }
  
                      for (Entry<IBlockState, ModelResourceLocation> entry : map.entrySet())
-@@ -173,22 +189,18 @@
+@@ -173,22 +210,18 @@
                          {
                              try
                              {
@@ -73,7 +97,7 @@
              }
          }
      }
-@@ -265,11 +277,12 @@
+@@ -265,11 +298,12 @@
      private ModelBlockDefinition loadModelBlockDefinition(ResourceLocation location, IResource resource)
      {
          InputStream inputstream = null;
@@ -87,7 +111,7 @@
          }
          catch (Exception exception)
          {
-@@ -288,6 +301,8 @@
+@@ -288,6 +322,8 @@
          {
              IOUtils.closeQuietly(inputstream);
          }
@@ -96,7 +120,7 @@
      }
  
      private ResourceLocation getBlockstateLocation(ResourceLocation location)
-@@ -340,6 +355,7 @@
+@@ -340,6 +376,7 @@
      {
          Reader reader = null;
          IResource iresource = null;
@@ -104,7 +128,7 @@
  
          try
          {
-@@ -349,23 +365,20 @@
+@@ -349,23 +386,20 @@
              {
                  return MODEL_GENERATED;
              }
@@ -134,7 +158,7 @@
                  }
                  else
                  {
-@@ -373,16 +386,20 @@
+@@ -373,16 +407,20 @@
                      reader = new InputStreamReader(iresource.getInputStream(), StandardCharsets.UTF_8);
                  }
  
@@ -156,7 +180,7 @@
      }
  
      protected ResourceLocation getModelLocation(ResourceLocation location)
-@@ -438,6 +455,7 @@
+@@ -438,6 +476,7 @@
  
      protected void registerVariantNames()
      {
@@ -164,7 +188,7 @@
          this.variantNames
          .put(
              Item.getItemFromBlock(Blocks.STONE),
-@@ -692,6 +710,10 @@
+@@ -692,6 +731,10 @@
          this.variantNames.put(Items.OAK_DOOR, Lists.newArrayList("oak_door"));
          this.variantNames.put(Items.BOAT, Lists.newArrayList("oak_boat"));
          this.variantNames.put(Items.TOTEM_OF_UNDYING, Lists.newArrayList("totem"));
@@ -175,7 +199,7 @@
      }
  
      protected List<String> getVariantNames(Item stack)
-@@ -708,7 +730,7 @@
+@@ -708,7 +751,7 @@
  
      protected ResourceLocation getItemLocation(String location)
      {
@@ -184,7 +208,7 @@
          return new ResourceLocation(resourcelocation.getNamespace(), "item/" + resourcelocation.getPath());
      }
  
-@@ -813,7 +835,7 @@
+@@ -813,7 +856,7 @@
          for (Entry<String, ResourceLocation> entry : this.itemLocations.entrySet())
          {
              ResourceLocation resourcelocation = entry.getValue();
@@ -193,7 +217,7 @@
              ModelBlock modelblock = this.models.get(resourcelocation);
  
              if (modelblock == null || !modelblock.isResolved())
-@@ -900,6 +922,11 @@
+@@ -900,6 +943,11 @@
      @Nullable
      private IBakedModel bakeModel(ModelBlock modelBlockIn, ModelRotation modelRotationIn, boolean uvLocked)
      {
@@ -205,7 +229,7 @@
          TextureAtlasSprite textureatlassprite = this.sprites.get(new ResourceLocation(modelBlockIn.resolveTextureName("particle")));
          SimpleBakedModel.Builder simplebakedmodel$builder = new SimpleBakedModel.Builder(modelBlockIn, modelBlockIn.createOverrides())
          .setTexture(textureatlassprite);
-@@ -917,7 +944,7 @@
+@@ -917,7 +965,7 @@
                      BlockPartFace blockpartface = blockpart.mapFaces.get(enumfacing);
                      TextureAtlasSprite textureatlassprite1 = this.sprites.get(new ResourceLocation(modelBlockIn.resolveTextureName(blockpartface.texture)));
  
@@ -214,7 +238,7 @@
                      {
                          simplebakedmodel$builder.addGeneralQuad(
                              this.makeBakedQuad(blockpart, blockpartface, textureatlassprite1, enumfacing, modelRotationIn, uvLocked)
-@@ -926,7 +953,7 @@
+@@ -926,7 +974,7 @@
                      else
                      {
                          simplebakedmodel$builder.addFaceQuad(
@@ -223,7 +247,7 @@
                              this.makeBakedQuad(blockpart, blockpartface, textureatlassprite1, enumfacing, modelRotationIn, uvLocked)
                          );
                      }
-@@ -941,18 +968,12 @@
+@@ -941,18 +989,12 @@
          BlockPart blockPartt, BlockPartFace blockPartFaceIn, TextureAtlasSprite sprite, EnumFacing face, ModelRotation transform, boolean uvLocked
      )
      {
@@ -248,7 +272,7 @@
      }
  
      private void loadModelsCheck()
-@@ -1177,5 +1198,24 @@
+@@ -1177,5 +1219,24 @@
          BUILT_IN_MODELS.put("missing", MISSING_MODEL_MESH);
          MODEL_GENERATED.name = "generation marker";
          MODEL_ENTITY.name = "block entity marker";

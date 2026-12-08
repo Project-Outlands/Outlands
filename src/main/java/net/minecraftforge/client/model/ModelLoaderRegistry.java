@@ -67,6 +67,15 @@ public class ModelLoaderRegistry
     private static final Map<ResourceLocation, ResourceLocation> aliases = new ConcurrentHashMap<>();
     /** Held while a loader that is not known to be thread safe is running, so that only one of them runs at a time. */
     private static final Object unsafeLoaderLock = new Object();
+    /**
+     * The loader that wants a location, remembered so that the same question is not asked twice under the lock: the
+     * loaders that are not known to be thread safe are asked one at a time, and a mod's loader can take a file lookup
+     * to answer. {@link #NO_LOADER} stands for "none of them".
+     */
+    private static final Map<ResourceLocation, Object> loaderCache = new ConcurrentHashMap<>();
+    private static final Object NO_LOADER = new Object();
+    /** How many times a location was asked about, counted against how many different locations there were. */
+    private static final java.util.concurrent.atomic.AtomicLong loaderQuestions = new java.util.concurrent.atomic.AtomicLong();
 
     private static IResourceManager manager;
 
@@ -127,6 +136,14 @@ public class ModelLoaderRegistry
      */
     private static ICustomModelLoader findLoader(ResourceLocation actual) throws LoaderException
     {
+        loaderQuestions.incrementAndGet();
+        Object known = loaderCache.get(actual);
+
+        if (known != null)
+        {
+            return known == NO_LOADER ? null : (ICustomModelLoader) known;
+        }
+
         ICustomModelLoader accepted = null;
 
         for (ICustomModelLoader loader : loaderSnapshot)
@@ -158,7 +175,20 @@ public class ModelLoaderRegistry
             }
         }
 
+        loaderCache.put(actual, accepted == null ? NO_LOADER : accepted);
         return accepted;
+    }
+
+    /** How many times the loaders were asked which of them wants a location, and how many locations that was. */
+    public static long loaderQuestions()
+    {
+        return loaderQuestions.get();
+    }
+
+    /** How many different locations the loaders were asked about. */
+    public static int loaderLocations()
+    {
+        return loaderCache.size();
     }
 
     /** Asks one loader, saying which loader it was when it does not like the question. */
@@ -367,6 +397,8 @@ public class ModelLoaderRegistry
         aliases.clear();
         textures.clear();
         cache.clear();
+        loaderCache.clear();
+        loaderQuestions.set(0);
         // putting the builtin models in
         cache.put(new ResourceLocation("minecraft:builtin/generated"), ItemLayerModel.INSTANCE);
         cache.put(new ResourceLocation("minecraft:block/builtin/generated"), ItemLayerModel.INSTANCE);

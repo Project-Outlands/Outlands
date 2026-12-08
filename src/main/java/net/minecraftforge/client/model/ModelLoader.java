@@ -262,6 +262,9 @@ public final class ModelLoader extends ModelBakery
 
         long bakedAt = System.nanoTime();
 
+        FMLLog.log.info("Model loaders: asked about {} locations, {} of them different",
+            ModelLoaderRegistry.loaderQuestions(), ModelLoaderRegistry.loaderLocations());
+
         FMLLog.log.info("Models: blocks {} ms, items {} ms, sprites {} ms, baking {} ms",
             (blocksAt - startedAt) / 1_000_000L,
             (itemsAt - blocksAt) / 1_000_000L,
@@ -473,14 +476,21 @@ public final class ModelLoader extends ModelBakery
                 }
                 else
                 {
-                    // The mapper keeps the states it has seen, and two threads writing to it would corrupt it. One
-                    // mapper belongs to one block, so this lock is held by one thread at a time in practice.
+                    // The mapper keeps the states it has seen, and two threads asking it at once would corrupt it.
+                    // One mapper belongs to one block, so this lock is held by one thread at a time in practice -
+                    // except when a mod registers one mapper for many blocks, and then those blocks queue up behind
+                    // each other while their models are loaded. So the lock covers the mapper and nothing else: the
+                    // blockstate file is read and the variants are loaded outside it.
+                    java.util.List<ResourceLocation> locations;
+
                     synchronized (stateMapper)
                     {
-                        for(ResourceLocation location : mapper.getBlockstateLocations(block))
-                        {
-                            loadBlock(mapper, block, location);
-                        }
+                        locations = new java.util.ArrayList<>(mapper.getBlockstateLocations(block));
+                    }
+
+                    for (ResourceLocation location : locations)
+                    {
+                        loadBlock(mapper, block, location, stateMapper);
                     }
                 }
             });
