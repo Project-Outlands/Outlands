@@ -115,18 +115,74 @@ public class ModelLoaderRegistry
             || loader == ModelLoader.VariantLoader.INSTANCE;
     }
 
-    /** Asks a loader whether it wants a model, holding off the other loaders that are not known to be thread safe. */
-    private static boolean accepts(ICustomModelLoader loader, ResourceLocation location) throws Exception
+    /**
+     * Asks the loaders whether they want a model.
+     *
+     * <p>The loaders that are known to be thread safe are asked without a lock, one after the other, and the others
+     * are asked under one lock - all of them in one go, so that a location costs one lock and not one per loader.
+     * With one lock per loader, eleven threads asking about six thousand locations spend more time handing the lock
+     * over than the answers take.
+     *
+     * @return the loader that wants the model, or {@code null} when none of them does
+     */
+    private static ICustomModelLoader findLoader(ResourceLocation actual) throws LoaderException
     {
-        if (isThreadSafe(loader))
+        ICustomModelLoader accepted = null;
+
+        for (ICustomModelLoader loader : loaderSnapshot)
         {
-            return loader.accepts(location);
+            if (!isThreadSafe(loader))
+            {
+                continue;
+            }
+
+            if (accepts(loader, actual))
+            {
+                accepted = checkConflict(accepted, loader, actual);
+            }
         }
 
         synchronized (unsafeLoaderLock)
         {
-            return loader.accepts(location);
+            for (ICustomModelLoader loader : loaderSnapshot)
+            {
+                if (isThreadSafe(loader))
+                {
+                    continue;
+                }
+
+                if (accepts(loader, actual))
+                {
+                    accepted = checkConflict(accepted, loader, actual);
+                }
+            }
         }
+
+        return accepted;
+    }
+
+    /** Asks one loader, saying which loader it was when it does not like the question. */
+    private static boolean accepts(ICustomModelLoader loader, ResourceLocation actual) throws LoaderException
+    {
+        try
+        {
+            return loader.accepts(actual);
+        }
+        catch (Exception e)
+        {
+            throw new LoaderException(String.format("Exception checking if model %s can be loaded with loader %s, skipping", actual, loader), e);
+        }
+    }
+
+    /** Whether two loaders want the same model, which is a setup mistake worth reporting. */
+    private static ICustomModelLoader checkConflict(ICustomModelLoader accepted, ICustomModelLoader loader, ResourceLocation actual) throws LoaderException
+    {
+        if (accepted != null)
+        {
+            throw new LoaderException(String.format("2 loaders (%s and %s) want to load the same model %s", accepted, loader, actual));
+        }
+
+        return loader;
     }
 
     /** Loads a model, holding off the other loaders that are not known to be thread safe. */
@@ -198,25 +254,7 @@ public class ModelLoaderRegistry
             if (aliased != null) return getModel(aliased);
 
             ResourceLocation actual = getActualLocation(location);
-            ICustomModelLoader accepted = null;
-            for(ICustomModelLoader loader : loaderSnapshot)
-            {
-                try
-                {
-                    if(accepts(loader, actual))
-                    {
-                        if(accepted != null)
-                        {
-                            throw new LoaderException(String.format("2 loaders (%s and %s) want to load the same model %s", accepted, loader, location));
-                        }
-                        accepted = loader;
-                    }
-                }
-                catch(Exception e)
-                {
-                    throw new LoaderException(String.format("Exception checking if model %s can be loaded with loader %s, skipping", location, loader), e);
-                }
-            }
+            ICustomModelLoader accepted = findLoader(actual);
 
             // no custom loaders found, try vanilla ones
             if(accepted == null)
