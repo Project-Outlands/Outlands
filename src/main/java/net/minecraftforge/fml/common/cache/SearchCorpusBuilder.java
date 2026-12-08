@@ -1,7 +1,6 @@
 package net.minecraftforge.fml.common.cache;
 
 import java.nio.file.Path;
-import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -120,11 +119,12 @@ public final class SearchCorpusBuilder {
             List<String> lines = current.strings().of(index);
 
             if (lines != null && !lines.isEmpty()) {
-                corpus.merge(current.elements().get(index), lines, (existing, added) -> {
-                    List<String> merged = new ArrayList<>(existing);
-                    merged.addAll(added);
-                    return merged;
-                });
+                // The first lines seen for a key are the ones that are kept: several stacks share an item and its
+                // metadata - a tool with two hundred materials is two hundred stacks of one item - and their
+                // tooltips are the same lines. Keeping all of them made the corpus grow with the number of stacks,
+                // and the search tree, which indexes those lines for every stack, grew with it: the suffix sort
+                // of the tree took twenty-five seconds instead of one and a half.
+                corpus.putIfAbsent(current.elements().get(index), lines);
             }
 
             report(current);

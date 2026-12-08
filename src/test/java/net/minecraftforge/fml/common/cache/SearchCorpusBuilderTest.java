@@ -89,16 +89,18 @@ public class SearchCorpusBuilderTest {
     }
 
     @Test
-    public void elementsThatShareAKeyKeepEveryString(@TempDir Path dir) {
+    public void elementsThatShareAKeyKeepTheFirstLines(@TempDir Path dir) {
         Path file = dir.resolve(SearchCorpus.FILE);
 
-        // Two stacks of the same item and metadata, as a pack with NBT variants would produce.
+        // Two stacks of the same item and metadata, as a pack with NBT variants would produce. Their tooltips are
+        // the same lines, and the corpus keeps one set of them: keeping every set made the search tree, which
+        // indexes those lines for every stack, grow with the number of stacks.
         SearchCorpusBuilder.schedule(file, 3L, List.of("stone#0", "stone#0"),
             index -> List.of("line " + index), () -> { }, () -> true, () -> 0L);
 
         SearchCorpusBuilder.tick(1_000_000L);
 
-        Assertions.assertEquals(java.util.Map.of("stone#0", List.of("line 0", "line 1")),
+        Assertions.assertEquals(java.util.Map.of("stone#0", List.of("line 0")),
             SearchCorpus.load(file, 3L));
     }
 

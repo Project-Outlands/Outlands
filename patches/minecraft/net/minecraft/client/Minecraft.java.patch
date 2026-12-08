@@ -163,7 +163,7 @@
 +        // when a corpus for this pack is already on disk.
 +        final boolean indexTooltips = searchTooltipsEnabled();
 +        final java.nio.file.Path corpusFile = indexTooltips ? searchCorpusFile() : null;
-+        final long corpusKey = corpusFile == null ? 0 : searchCorpusKey(elementKeys);
++        final long corpusKey = corpusFile == null ? 0 : searchCorpusKey();
 +        final java.util.Map<String, java.util.List<String>> loaded = corpusFile == null ? null
 +            : net.minecraftforge.fml.common.cache.SearchCorpus.load(corpusFile, corpusKey);
 +        final java.util.concurrent.atomic.AtomicReference<java.util.Map<String, java.util.List<String>>> corpus =
@@ -315,7 +315,7 @@
 +        }
 +    }
 +
-+    private static long searchCorpusKey(java.util.List<String> elementKeys)
++    private static long searchCorpusKey()
 +    {
 +        java.util.List<String> mods = new java.util.ArrayList<>();
 +        net.minecraftforge.fml.common.Loader loader = net.minecraftforge.fml.common.Loader.instance();
@@ -329,7 +329,7 @@
 +        }
 +
 +        String language = Minecraft.getMinecraft().gameSettings == null ? "en_us" : Minecraft.getMinecraft().gameSettings.language;
-+        return net.minecraftforge.fml.common.cache.SearchCorpus.key(elementKeys, language, mods);
++        return net.minecraftforge.fml.common.cache.SearchCorpus.key(language, mods);
 +    }
 +
 +    private static boolean searchTooltipsEnabled()

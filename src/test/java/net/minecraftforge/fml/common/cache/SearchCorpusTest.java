@@ -59,21 +59,21 @@ public class SearchCorpusTest {
     }
 
     @Test
-    public void theKeyDoesNotDependOnTheOrderOfTheElements() {
+    public void theKeyDoesNotDependOnTheOrderOfTheMods() {
         Assertions.assertEquals(
-            SearchCorpus.key(List.of("a#0", "b#0", "c#0"), "en_us", List.of("forge@1", "mod@2")),
-            SearchCorpus.key(List.of("c#0", "a#0", "b#0"), "en_us", List.of("mod@2", "forge@1")));
+            SearchCorpus.key("en_us", List.of("forge@1", "mod@2")),
+            SearchCorpus.key("en_us", List.of("mod@2", "forge@1")));
     }
 
     @Test
-    public void theKeyCoversTheLanguageTheModsAndTheItems() {
-        long base = SearchCorpus.key(List.of("a#0"), "en_us", List.of("mod@1"));
+    public void theKeyCoversTheLanguageAndTheModVersions() {
+        long base = SearchCorpus.key("en_us", List.of("mod@1"));
 
-        Assertions.assertNotEquals(base, SearchCorpus.key(List.of("a#0"), "de_de", List.of("mod@1")),
+        Assertions.assertNotEquals(base, SearchCorpus.key("de_de", List.of("mod@1")),
             "a tooltip is translated");
-        Assertions.assertNotEquals(base, SearchCorpus.key(List.of("a#0"), "en_us", List.of("mod@2")),
+        Assertions.assertNotEquals(base, SearchCorpus.key("en_us", List.of("mod@2")),
             "a mod version can change a tooltip");
-        Assertions.assertNotEquals(base, SearchCorpus.key(List.of("a#0", "b#0"), "en_us", List.of("mod@1")),
-            "an item that was not there before");
+        Assertions.assertNotEquals(base, SearchCorpus.key("en_us", List.of("mod@1", "other@1")),
+            "a mod that was not there before can change a tooltip");
     }
 }

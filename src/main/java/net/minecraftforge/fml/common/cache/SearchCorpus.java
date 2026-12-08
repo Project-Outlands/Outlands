@@ -13,7 +13,6 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.TreeSet;
 import java.util.zip.DeflaterOutputStream;
 import java.util.zip.InflaterInputStream;
 
@@ -42,15 +41,18 @@ public final class SearchCorpus {
     }
 
     /**
-     * A fingerprint of what a tooltip is made of: which stacks exist, in which language, from which versions of the
-     * mods.
+     * A fingerprint of what a tooltip is made of: the language it is written in, and the versions of the mods that
+     * write it.
      *
-     * @param elementKeys one key per stack, in any order
-     * @param language    the language code the client is running in
-     * @param mods        {@code modid@version} of every installed mod
+     * <p>The items themselves are not part of it, on purpose. The set of items a pack has is not the same from one
+     * launch to the next - the client asks for the search trees twice, and more items are registered between the two
+     * asks - so a key that covered them would miss on every launch and the corpus would never be used. A tooltip
+     * says what the item and the mods say, and neither changes with the rest of the pack.
+     *
+     * @param language the language code the client is running in
+     * @param mods     {@code modid@version} of every installed mod
      */
-    public static long key(List<String> elementKeys, String language, List<String> mods) {
-        TreeSet<String> elements = new TreeSet<>(elementKeys);
+    public static long key(String language, List<String> mods) {
         List<String> versions = new ArrayList<>(mods);
         Collections.sort(versions);
 
@@ -59,12 +61,6 @@ public final class SearchCorpus {
 
         for (String version : versions) {
             hash = fnv(hash, version);
-        }
-
-        hash = fnv(hash, "|" + elements.size());
-
-        for (String element : elements) {
-            hash = fnv(hash, element);
         }
 
         return hash;
