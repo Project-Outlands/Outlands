@@ -27,7 +27,6 @@ import javax.annotation.Nullable;
 
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.Maps;
-import it.unimi.dsi.fastutil.objects.Object2BooleanOpenHashMap;
 
 import net.minecraft.block.Block;
 import net.minecraft.block.BlockLiquid;
@@ -67,7 +66,7 @@ import net.minecraftforge.fml.relauncher.SideOnly;
  */
 public abstract class BlockFluidBase extends Block implements IFluidBlock
 {
-    protected final static Object2BooleanOpenHashMap<Block> defaultDisplacements = new Object2BooleanOpenHashMap<>();
+    protected final static Map<Block, Boolean> defaultDisplacements = Maps.newHashMap();
 
     static
     {
@@ -113,7 +112,7 @@ public abstract class BlockFluidBase extends Block implements IFluidBlock
         defaultDisplacements.put(Blocks.WALL_SIGN,     false);
         defaultDisplacements.put(Blocks.REEDS,         false);
     }
-    protected Object2BooleanOpenHashMap<Block> displacements = new Object2BooleanOpenHashMap<>();
+    protected Map<Block, Boolean> displacements = Maps.newHashMap();
 
     private static final class UnlistedPropertyBool extends Properties.PropertyAdapter<Boolean>
     {
@@ -283,7 +282,7 @@ public abstract class BlockFluidBase extends Block implements IFluidBlock
 
         if (displacements.containsKey(block))
         {
-            return displacements.getBoolean(block);
+            return displacements.get(block);
         }
 
         Material material = state.getMaterial();

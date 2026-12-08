@@ -39,8 +39,6 @@ import javax.vecmath.Vector2f;
 import javax.vecmath.Vector3f;
 import javax.vecmath.Vector4f;
 
-import it.unimi.dsi.fastutil.objects.Object2BooleanMap;
-import it.unimi.dsi.fastutil.objects.Object2BooleanOpenHashMap;
 import net.minecraft.block.state.IBlockState;
 import net.minecraft.client.renderer.block.model.BakedQuad;
 import net.minecraft.client.renderer.block.model.IBakedModel;
@@ -1209,7 +1207,7 @@ public class OBJModel implements IModel
     @Deprecated
     public static class OBJState implements IModelState
     {
-        protected Object2BooleanOpenHashMap<String> visibilityMap = new Object2BooleanOpenHashMap<>();
+        protected Map<String, Boolean> visibilityMap = Maps.newHashMap();
         public IModelState parent;
         protected Operation operation = Operation.SET_TRUE;
 
@@ -1247,9 +1245,9 @@ public class OBJModel implements IModel
         public List<String> getGroupsWithVisibility(boolean visibility)
         {
             List<String> ret = Lists.newArrayList();
-            for (Object2BooleanMap.Entry<String> e : this.visibilityMap.object2BooleanEntrySet())
+            for (Map.Entry<String, Boolean> e : this.visibilityMap.entrySet())
             {
-                if (e.getBooleanValue() == visibility)
+                if (e.getValue() == visibility)
                 {
                     ret.add(e.getKey());
                 }
@@ -1270,7 +1268,7 @@ public class OBJModel implements IModel
             {
                 for (String s : this.visibilityMap.keySet())
                 {
-                    this.visibilityMap.put(s, this.operation.performOperation(this.visibilityMap.getBoolean(s)));
+                    this.visibilityMap.put(s, this.operation.performOperation(this.visibilityMap.get(s)));
                 }
             }
             else if (names.get(0).equals(Group.ALL_EXCEPT))
@@ -1279,7 +1277,7 @@ public class OBJModel implements IModel
                 {
                     if (!names.subList(1,  names.size()).contains(s))
                     {
-                        this.visibilityMap.put(s,  this.operation.performOperation(this.visibilityMap.getBoolean(s)));
+                        this.visibilityMap.put(s,  this.operation.performOperation(this.visibilityMap.get(s)));
                     }
                 }
             }
@@ -1287,7 +1285,7 @@ public class OBJModel implements IModel
             {
                 for (String s : names)
                 {
-                    this.visibilityMap.put(s, this.operation.performOperation(this.visibilityMap.getBoolean(s)));
+                    this.visibilityMap.put(s, this.operation.performOperation(this.visibilityMap.get(s)));
                 }
             }
         }
@@ -1298,9 +1296,9 @@ public class OBJModel implements IModel
             StringBuilder builder = new StringBuilder("OBJState: ");
             builder.append(String.format("%n    parent: %s%n", this.parent.toString()));
             builder.append(String.format("    visibility map: %n"));
-            for (Object2BooleanMap.Entry<String> e : this.visibilityMap.object2BooleanEntrySet())
+            for (Map.Entry<String, Boolean> e : this.visibilityMap.entrySet())
             {
-                builder.append(String.format("        name: %s visible: %b%n", e.getKey(), e.getBooleanValue()));
+                builder.append(String.format("        name: %s visible: %b%n", e.getKey(), e.getValue()));
             }
             return builder.toString();
         }
@@ -1472,7 +1470,7 @@ public class OBJModel implements IModel
                     {
                         for (String s : state.visibilityMap.keySet())
                         {
-                            state.visibilityMap.put(s, state.operation.performOperation(state.visibilityMap.getBoolean(s)));
+                            state.visibilityMap.put(s, state.operation.performOperation(state.visibilityMap.get(s)));
                         }
                     }
                     if (state.getGroupsWithVisibility(true).contains(g.getName()))
@@ -1608,7 +1606,7 @@ public class OBJModel implements IModel
         {
             if (state.visibilityMap.containsKey(Group.ALL))
             {
-                boolean operation = state.visibilityMap.getBoolean(Group.ALL);
+                boolean operation = state.visibilityMap.get(Group.ALL);
                 state.visibilityMap.clear();
                 for (String s : this.model.getMatLib().getGroups().keySet())
                 {
@@ -1623,7 +1621,7 @@ public class OBJModel implements IModel
                 {
                     if (!exceptList.contains(s))
                     {
-                        state.visibilityMap.put(s, state.operation.performOperation(state.visibilityMap.getBoolean(s)));
+                        state.visibilityMap.put(s, state.operation.performOperation(state.visibilityMap.get(s)));
                     }
                 }
             }
@@ -1631,7 +1629,7 @@ public class OBJModel implements IModel
             {
                 for (String s : state.visibilityMap.keySet())
                 {
-                    state.visibilityMap.put(s, state.operation.performOperation(state.visibilityMap.getBoolean(s)));
+                    state.visibilityMap.put(s, state.operation.performOperation(state.visibilityMap.get(s)));
                 }
             }
         }
