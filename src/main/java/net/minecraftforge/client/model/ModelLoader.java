@@ -185,24 +185,8 @@ public final class ModelLoader extends ModelBakery
         {
             for (IModel model : toBake)
             {
-                bakeBar.step("[" + Joiner.on(", ").join(models.get(model)) + "]");
-
-                if (model == getMissingModel())
-                {
-                    bakedModels.put(model, missingBaked);
-                }
-                else
-                {
-                    try
-                    {
-                        bakedModels.put(model, model.bake(model.getDefaultState(), DefaultVertexFormats.ITEM, DefaultTextureGetter.INSTANCE));
-                    }
-                    catch (Exception e)
-                    {
-                        FMLLog.log.error("Exception baking model for location(s) {}:", models.get(model), e);
-                        bakedModels.put(model, missingBaked);
-                    }
-                }
+                bakeBar.step(bakeMessage(models, model));
+                bakeModel(model, missingModel, missingBaked, bakedModels, models);
             }
 
             ProgressManager.pop(bakeBar);
@@ -212,41 +196,24 @@ public final class ModelLoader extends ModelBakery
             // The models that belong to a mod are baked one at a time, and the ones the loader ships are baked
             // together. Asking for the lock once per model made eleven threads spend more time handing it over
             // than baking, so the mod's models are baked in one go under one lock.
+            final List<IModel> safe = new java.util.ArrayList<>();
             final List<IModel> unsafe = new java.util.ArrayList<>();
 
             for (IModel model : toBake)
             {
-                if (!model.isThreadSafe())
+                if (model.isThreadSafe())
+                {
+                    safe.add(model);
+                }
+                else
                 {
                     unsafe.add(model);
                 }
             }
 
-            ParallelModelLoad.run(toBake.size() - unsafe.size(), bakeBar,
-                index -> "[" + Joiner.on(", ").join(models.get(toBake.get(index))) + "]",
-                index ->
-                {
-                    IModel model = toBake.get(index);
-                    String modelLocations = "[" + Joiner.on(", ").join(models.get(model)) + "]";
-                    if(model == getMissingModel())
-                    {
-                        bakedModels.put(model, missingBaked);
-                    }
-                    else
-                    {
-                        try
-                        {
-                            bakedModels.put(model, bakeModel(model));
-                        }
-                        catch (Exception e)
-                        {
-                            FMLLog.log.error("Exception baking model for location(s) {}:", modelLocations, e);
-                            bakedModels.put(model, missingBaked);
-                        }
-                    }
-                });
-
-            ProgressManager.pop(bakeBar);
+            ParallelModelLoad.run(safe.size(), bakeBar,
+                index -> bakeMessage(models, safe.get(index)),
+                index -> bakeModel(safe.get(index), missingModel, missingBaked, bakedModels, models));
 
             if (!unsafe.isEmpty())
             {
@@ -256,23 +223,9 @@ public final class ModelLoader extends ModelBakery
                     {
                         for (IModel model : unsafe)
                         {
-                            String modelLocations = "[" + Joiner.on(", ").join(models.get(model)) + "]";
-
-                            if (model == getMissingModel())
-                            {
-                                bakedModels.put(model, missingBaked);
-                                continue;
-                            }
-
-                            try
-                            {
-                                bakedModels.put(model, model.bake(model.getDefaultState(), DefaultVertexFormats.ITEM, DefaultTextureGetter.INSTANCE));
-                            }
-                            catch (Exception e)
-                            {
-                                FMLLog.log.error("Exception baking model for location(s) {}:", modelLocations, e);
-                                bakedModels.put(model, missingBaked);
-                            }
+                            // The bar was pushed for every model, so the ones baked here have to move it as well.
+                            bakeBar.step(bakeMessage(models, model));
+                            bakeModel(model, missingModel, missingBaked, bakedModels, models);
                         }
 
                         return null;
@@ -283,6 +236,8 @@ public final class ModelLoader extends ModelBakery
                     FMLLog.log.error("Exception baking the models of a mod:", e);
                 }
             }
+
+            ProgressManager.pop(bakeBar);
         }
 
         long bakedAt = System.nanoTime();
@@ -300,21 +255,31 @@ public final class ModelLoader extends ModelBakery
         return bakedRegistry;
     }
 
-    /**
-     * Bakes a model, holding off the models that are not known to be thread safe.
-     *
-     * <p>A model that belongs to a mod is baked the way a mod's loader is called: one at a time. The models the loader
-     * ships are baked together.
-     */
-    private static IBakedModel bakeModel(IModel model) throws Exception
+    /** What the progress bar says while a model is baked. */
+    private static String bakeMessage(HashMultimap<IModel, ModelResourceLocation> models, IModel model)
     {
-        if (model.isThreadSafe())
+        return "[" + Joiner.on(", ").join(models.get(model)) + "]";
+    }
+
+    /** Bakes one model and remembers the result, or the missing model when it does not work. */
+    private static void bakeModel(IModel model, IModel missingModel, IBakedModel missingBaked,
+                                  Map<IModel, IBakedModel> bakedModels, HashMultimap<IModel, ModelResourceLocation> models)
+    {
+        if (model == missingModel)
         {
-            return model.bake(model.getDefaultState(), DefaultVertexFormats.ITEM, DefaultTextureGetter.INSTANCE);
+            bakedModels.put(model, missingBaked);
+            return;
         }
 
-        return ModelLoaderRegistry.withUnsafeHeldOff(
-            () -> model.bake(model.getDefaultState(), DefaultVertexFormats.ITEM, DefaultTextureGetter.INSTANCE));
+        try
+        {
+            bakedModels.put(model, model.bake(model.getDefaultState(), DefaultVertexFormats.ITEM, DefaultTextureGetter.INSTANCE));
+        }
+        catch (Exception e)
+        {
+            FMLLog.log.error("Exception baking model for location(s) {}:", bakeMessage(models, model), e);
+            bakedModels.put(model, missingBaked);
+        }
     }
 
     // NOOP, replaced by dependency resolution
