@@ -25,17 +25,10 @@
          iconCreatorIn.registerSprites(this);
          this.initMissingImage();
          this.deleteGlTexture();
-@@ -84,29 +95,103 @@
+@@ -84,29 +95,112 @@
          this.listAnimatedSprites.clear();
          int j = Integer.MAX_VALUE;
          int k = 1 << this.mipmapLevels;
--
--        for (Entry<String, TextureAtlasSprite> entry : this.mapRegisteredSprites.entrySet())
--        {
--            TextureAtlasSprite textureatlassprite = entry.getValue();
--            ResourceLocation resourcelocation = this.getResourceLocation(textureatlassprite);
--            IResource iresource = null;
--
 +        net.minecraftforge.fml.common.FMLLog.log.info("Max texture size: {}", i);
 +        net.minecraftforge.fml.common.ProgressManager.ProgressBar bar = net.minecraftforge.fml.common.ProgressManager.push("Texture stitching", this.mapRegisteredSprites.size());
 +        loadedSprites.clear();
@@ -60,16 +53,20 @@
 +        }
 +
 +        SpritePrefetch.start(resourceManager, order);
-+
+ 
+-        for (Entry<String, TextureAtlasSprite> entry : this.mapRegisteredSprites.entrySet())
 +        try
-+        {
+         {
+-            TextureAtlasSprite textureatlassprite = entry.getValue();
+-            ResourceLocation resourcelocation = this.getResourceLocation(textureatlassprite);
+-            IResource iresource = null;
 +            for (Entry<String, TextureAtlasSprite> entry : registered.entrySet())
 +            {
 +                final ResourceLocation location = new ResourceLocation(entry.getKey());
 +                bar.step(location.toString());
 +                j = loadTexture(stitcher, resourceManager, location, entry.getValue(), bar, j, k);
 +            }
-+
+ 
 +            finishLoading(stitcher, bar, j, k, i);
 +        }
 +        finally
@@ -108,7 +105,8 @@
 +                j = loadTexture(stitcher, resourceManager, dependency, depSprite, bar, j, k);
 +            }
              try
-+            {
+             {
+-                PngSizeInfo pngsizeinfo = PngSizeInfo.makeFromResource(resourceManager.getResource(resourcelocation));
 +            if (textureatlassprite.hasCustomLoader(resourceManager, resourcelocation))
 +            {
 +                if (textureatlassprite.load(resourceManager, resourcelocation, l -> mapRegisteredSprites.get(l.toString())))
@@ -117,8 +115,17 @@
 +                }
 +            }
 +            else
-             {
-                 PngSizeInfo pngsizeinfo = PngSizeInfo.makeFromResource(resourceManager.getResource(resourcelocation));
++            {
++                // The size is in the header of the file the prefetch read already, when it read it: asking for the
++                // file again would walk the packs a second time, and the file is read whole a third time for the
++                // pixels.
++                net.minecraft.client.renderer.texture.PngSizeInfo pngsizeinfo = SpritePrefetch.size(resourcelocation);
++
++                if (pngsizeinfo == null)
++                {
++                    pngsizeinfo = PngSizeInfo.makeFromResource(resourceManager.getResource(resourcelocation));
++                }
++
                  iresource = resourceManager.getResource(resourcelocation);
                  boolean flag = iresource.getMetadata("animation") != null;
                  textureatlassprite.loadSprite(pngsizeinfo, flag);
@@ -140,7 +147,7 @@
              }
              finally
              {
-@@ -118,23 +203,36 @@
+@@ -118,23 +212,36 @@
  
              if (j1 < k)
              {
@@ -160,9 +167,8 @@
  
 +            if (generateMipmaps(resourceManager, textureatlassprite))
              stitcher.addSprite(textureatlassprite);
--        }
 +            return j;
-+        }
+         }
 +        finally
 +        {
 +            loadingSprites.removeLast();
@@ -180,7 +186,7 @@
          if (i1 < this.mipmapLevels)
          {
              LOGGER.warn("{}: dropping miplevel from {} to {}, because of minimum power of two: {}", this.basePath, this.mipmapLevels, i1, l);
-@@ -143,23 +241,76 @@
+@@ -143,23 +250,76 @@
  
          this.missingImage.generateMipmaps(this.mipmapLevels);
          stitcher.addSprite(this.missingImage);
@@ -260,7 +266,7 @@
              {
                  String s = textureatlassprite1.getIconName();
                  map.remove(s);
-@@ -193,35 +344,56 @@
+@@ -193,35 +353,56 @@
              }
          }
  
@@ -288,8 +294,26 @@
      {
          ResourceLocation resourcelocation = this.getResourceLocation(texture);
          IResource iresource = null;
+-
+-        try
+-        {
+-            iresource = resourceManager.getResource(resourcelocation);
+-            texture.loadSpriteFrames(iresource, this.mipmapLevels + 1);
+-        }
+-        catch (RuntimeException runtimeexception)
+-        {
+-            LOGGER.error("Unable to parse metadata from {}", resourcelocation, runtimeexception);
+-            return false;
+-        }
+-        catch (IOException ioexception)
 +        label45:
-+        {
+         {
+-            LOGGER.error("Using missing texture, unable to load {}", resourcelocation, ioexception);
+-            return false;
+-        }
+-        finally
+-        {
+-            IOUtils.closeQuietly(iresource);
 +            boolean lvt_6_1_;
 +            if (texture.hasCustomLoader(resourceManager, resourcelocation)) break label45;
 +            try
@@ -312,30 +336,12 @@
 +            {
 +                IOUtils.closeQuietly(iresource);
 +            }
- 
--        try
--        {
--            iresource = resourceManager.getResource(resourcelocation);
--            texture.loadSpriteFrames(iresource, this.mipmapLevels + 1);
--        }
--        catch (RuntimeException runtimeexception)
--        {
--            LOGGER.error("Unable to parse metadata from {}", resourcelocation, runtimeexception);
--            return false;
--        }
--        catch (IOException ioexception)
--        {
--            LOGGER.error("Using missing texture, unable to load {}", resourcelocation, ioexception);
--            return false;
--        }
--        finally
--        {
--            IOUtils.closeQuietly(iresource);
++
 +            return lvt_6_1_;
          }
  
          try
-@@ -295,7 +467,7 @@
+@@ -295,7 +476,7 @@
          }
          else
          {
@@ -344,11 +350,10 @@
  
              if (textureatlassprite == null)
              {
-@@ -321,5 +493,53 @@
-     public TextureAtlasSprite getMissingSprite()
+@@ -322,4 +503,52 @@
      {
          return this.missingImage;
-+    }
+     }
 +
 +    //===================================================================================================
 +    //                                           Forge Start
@@ -396,5 +401,5 @@
 +    public int getMipmapLevels()
 +    {
 +        return mipmapLevels;
-     }
++    }
  }

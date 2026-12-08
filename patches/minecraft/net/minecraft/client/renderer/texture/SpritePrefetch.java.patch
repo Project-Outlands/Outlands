@@ -1,8 +1,9 @@
 --- /dev/null
 +++ after/net/minecraft/client/renderer/texture/SpritePrefetch.java
-@@ -1,0 +1,265 @@
+@@ -1,0 +1,327 @@
 +package net.minecraft.client.renderer.texture;
 +
++import java.io.ByteArrayInputStream;
 +import java.io.IOException;
 +import java.io.InputStream;
 +import java.util.ArrayList;
@@ -46,7 +47,7 @@
 +public final class SpritePrefetch implements AutoCloseable
 +{
 +    /** How many sprites may be decoded ahead of the main thread. */
-+    private static final int WINDOW = 64;
++    private static final int WINDOW = 256;
 +
 +    /** ...and how many pixels those may hold together: 16M pixels is 64 MB of ARGB. */
 +    private static final long WINDOW_PIXELS = 16L << 20;
@@ -63,6 +64,10 @@
 +
 +    private final IResourceManager manager;
 +    private final List<ResourceLocation> order;
++    /** Where each sprite sits in the order, so the window can be pointed at the sprite that was asked for. */
++    private final Map<ResourceLocation, Integer> indexes = new HashMap<>();
++    /** The size of every sprite whose file was read, so the caller does not have to ask for the file again. */
++    private final Map<ResourceLocation, PngSizeInfo> sizes = new HashMap<>();
 +    private final Map<ResourceLocation, Pending> inFlight = new HashMap<>();
 +    private final ExecutorService pool;
 +    private int cursor;
@@ -70,11 +75,18 @@
 +    private int submitted;
 +    private int unreadable;
 +    private int failed;
++    private int hits;
++    private int misses;
 +
 +    private SpritePrefetch(IResourceManager manager, Collection<ResourceLocation> order)
 +    {
 +        this.manager = manager;
 +        this.order = new ArrayList<>(order);
++
++        for (int i = 0; i < this.order.size(); i++)
++        {
++            this.indexes.putIfAbsent(this.order.get(i), i);
++        }
 +        int threads = Math.max(2, Math.min(8, Runtime.getRuntime().availableProcessors() - 2));
 +        this.pool = Executors.newFixedThreadPool(threads, new ThreadFactory()
 +        {
@@ -112,10 +124,23 @@
 +            // harder to explain from the outside.
 +            if (!previous.order.isEmpty())
 +            {
-+                LOGGER.info("Sprite prefetch: {} of {} sprites decoded ahead, {} unreadable, {} failed",
-+                    previous.submitted, previous.order.size(), previous.unreadable, previous.failed);
++                LOGGER.info("Sprite prefetch: {} of {} sprites decoded ahead, {} hits, {} misses, {} unreadable, {} failed",
++                    previous.submitted, previous.order.size(), previous.hits, previous.misses, previous.unreadable,
++                    previous.failed);
 +            }
 +        }
++    }
++
++    /**
++     * The size of a sprite whose file was read already.
++     *
++     * @return the size, or {@code null} when the file was not read yet
++     */
++    @Nullable
++    public static PngSizeInfo size(ResourceLocation location)
++    {
++        SpritePrefetch prefetch = current;
++        return prefetch == null ? null : prefetch.sizes.get(location);
 +    }
 +
 +    /**
@@ -137,10 +162,17 @@
 +
 +        if (pending == null)
 +        {
++            // The window is holding sprites that were never asked for. Left alone they keep the window - and the
++            // pixel budget with it - from ever filling again, so they are dropped and the window is filled from
++            // the sprite that was asked for: the order the sprites are asked in is not the order they were
++            // listed in, and a window that is one sprite off serves nothing.
++            this.misses++;
++            reaim(location);
 +            fill();
 +            return null;
 +        }
 +
++        this.hits++;
 +        this.inFlightPixels -= pending.pixels;
 +        // Refill before waiting: the bytes for the next sprites are read on this thread, so blocking first would
 +        // leave the workers idle for the duration of this decode.
@@ -160,6 +192,22 @@
 +            this.failed++;
 +            return null;
 +        }
++    }
++
++    /** Points the window at the sprite that was asked for, dropping the sprites that were decoded for nothing. */
++    private void reaim(ResourceLocation location)
++    {
++        Integer index = this.indexes.get(location);
++
++        if (index == null)
++        {
++            // A sprite that was registered after the prefetch started: there is no place to point at.
++            return;
++        }
++
++        this.inFlight.clear();
++        this.inFlightPixels = 0;
++        this.cursor = index;
 +    }
 +
 +    /** Keeps the window full, reading the bytes here so the resource stack stays single threaded. */
@@ -187,6 +235,20 @@
 +            int width = pngDimension(png, 16);
 +            int height = pngDimension(png, 20);
 +            long pixels = (long) width * height;
++
++            if (width > 0 && height > 0)
++            {
++                // The size is in the header of the bytes that were read anyway, so the caller does not have to
++                // ask for the file a second time to learn it.
++                try
++                {
++                    this.sizes.put(location, new PngSizeInfo(new ByteArrayInputStream(png)));
++                }
++                catch (IOException e)
++                {
++                    // Not a PNG the size can be read from: the caller asks for the file itself.
++                }
++            }
 +
 +            if (pixels > 0 && !this.inFlight.isEmpty() && this.inFlightPixels + pixels > WINDOW_PIXELS)
 +            {
