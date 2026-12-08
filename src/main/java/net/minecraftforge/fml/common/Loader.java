@@ -39,6 +39,8 @@ import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
 
+import it.unimi.dsi.fastutil.objects.Object2BooleanMap;
+import it.unimi.dsi.fastutil.objects.Object2BooleanOpenHashMap;
 import net.minecraftforge.mixin.MixinHooks;
 import net.minecraftforge.client.LoadingTracker;
 import net.minecraft.launchwrapper.Launch;
@@ -679,14 +681,15 @@ public class Loader
         modStates.putAll(sysPropertyStateList);
         FMLLog.log.debug("After merging, found state information for {} mods", modStates.size());
 
-        Map<String, Boolean> isEnabled = Maps.transformValues(modStates, Boolean::parseBoolean);
+        Object2BooleanOpenHashMap<String> isEnabled = new Object2BooleanOpenHashMap<>();
+        modStates.forEach((mod, state) -> isEnabled.put(mod, Boolean.parseBoolean(state)));
 
-        for (Map.Entry<String, Boolean> entry : isEnabled.entrySet())
+        for (Object2BooleanMap.Entry<String> entry : isEnabled.object2BooleanEntrySet())
         {
             if (namedMods.containsKey(entry.getKey()))
             {
-                FMLLog.log.info("Setting mod {} to enabled state {}", entry.getKey(), entry.getValue());
-                namedMods.get(entry.getKey()).setEnabledState(entry.getValue());
+                FMLLog.log.info("Setting mod {} to enabled state {}", entry.getKey(), entry.getBooleanValue());
+                namedMods.get(entry.getKey()).setEnabledState(entry.getBooleanValue());
             }
         }
     }

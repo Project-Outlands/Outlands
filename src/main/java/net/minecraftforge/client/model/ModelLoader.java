@@ -31,6 +31,8 @@ import java.util.Map.Entry;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
 
+import it.unimi.dsi.fastutil.objects.Object2IntMap;
+import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
 import net.minecraft.block.Block;
 import net.minecraft.block.state.IBlockState;
 import net.minecraft.client.Minecraft;
@@ -1095,7 +1097,7 @@ public final class ModelLoader extends ModelBakery
         if (!isLoading) return;
 
         IBakedModel missingModel = modelRegistry.getObject(MODEL_MISSING);
-        Map<String, Integer> modelErrors = Maps.newHashMap();
+        Object2IntOpenHashMap<String> modelErrors = new Object2IntOpenHashMap<>();
         Set<ResourceLocation> printedBlockStateErrors = Sets.newHashSet();
         Multimap<ModelResourceLocation, IBlockState> reverseBlockMap = null;
         Multimap<ModelResourceLocation, String> reverseItemMap = HashMultimap.create();
@@ -1126,8 +1128,7 @@ public final class ModelLoader extends ModelBakery
                 if(model == null || model == missingModel || model instanceof FancyMissingModel.BakedModel)
                 {
                     String domain = entry.getKey().getNamespace();
-                    Integer errorCountBox = modelErrors.get(domain);
-                    int errorCount = errorCountBox == null ? 0 : errorCountBox;
+                    int errorCount = modelErrors.getInt(domain);
                     errorCount++;
                     if(errorCount < verboseMissingInfoCount)
                     {
@@ -1191,8 +1192,7 @@ public final class ModelLoader extends ModelBakery
             if(model == null || model == missingModel)
             {
                 String domain = missing.getNamespace();
-                Integer errorCountBox = modelErrors.get(domain);
-                int errorCount = errorCountBox == null ? 0 : errorCountBox;
+                int errorCount = modelErrors.getInt(domain);
                 errorCount++;
                 if(errorCount < verboseMissingInfoCount)
                 {
@@ -1205,11 +1205,11 @@ public final class ModelLoader extends ModelBakery
                 modelRegistry.putObject(missing, missingModel);
             }
         }
-        for(Map.Entry<String, Integer> e : modelErrors.entrySet())
+        for(Object2IntMap.Entry<String> e : modelErrors.object2IntEntrySet())
         {
-            if(e.getValue() >= verboseMissingInfoCount)
+            if(e.getIntValue() >= verboseMissingInfoCount)
             {
-                FMLLog.log.fatal("Suppressed additional {} model loading errors for domain {}", e.getValue() - verboseMissingInfoCount, e.getKey());
+                FMLLog.log.fatal("Suppressed additional {} model loading errors for domain {}", e.getIntValue() - verboseMissingInfoCount, e.getKey());
             }
         }
         loadingExceptions.clear();

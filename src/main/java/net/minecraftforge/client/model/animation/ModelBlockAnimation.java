@@ -31,6 +31,10 @@ import java.util.NoSuchElementException;
 import java.util.Optional;
 import java.util.TreeMap;
 
+import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
+import it.unimi.dsi.fastutil.ints.Int2ObjectMaps;
+import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
+
 import javax.annotation.Nullable;
 import javax.vecmath.AxisAngle4f;
 import javax.vecmath.Matrix4f;
@@ -91,15 +95,19 @@ public class ModelBlockAnimation
             ImmutableMultimap.Builder<Integer, MBJointWeight> builder = ImmutableMultimap.builder();
             for(Map.Entry<String, ImmutableMap<String, float[]>> info : joints.entrySet())
             {
-                ImmutableMap.Builder<Integer, float[]> weightBuilder = ImmutableMap.builder();
+                Int2ObjectOpenHashMap<float[]> weightBuilder = new Int2ObjectOpenHashMap<>();
                 for(Map.Entry<String, float[]> e : info.getValue().entrySet())
                 {
-                    weightBuilder.put(Integer.parseInt(e.getKey()), e.getValue());
+                    int joint = Integer.parseInt(e.getKey());
+                    if(weightBuilder.put(joint, e.getValue()) != null)
+                    {
+                        throw new IllegalArgumentException("Multiple entries with same key: " + joint);
+                    }
                 }
-                ImmutableMap<Integer, float[]> weightMap = weightBuilder.build();
-                for(Map.Entry<Integer, float[]> e : weightMap.entrySet())
+                Int2ObjectMap<float[]> weightMap = Int2ObjectMaps.unmodifiable(weightBuilder);
+                for(Int2ObjectMap.Entry<float[]> e : weightMap.int2ObjectEntrySet())
                 {
-                    builder.put(e.getKey(), new MBJointWeight(info.getKey(), weightMap));
+                    builder.put(e.getIntKey(), new MBJointWeight(info.getKey(), weightMap));
                 }
             }
             jointIndexMap = builder.build();
@@ -445,9 +453,9 @@ public class ModelBlockAnimation
     protected static class MBJointWeight
     {
         private final String name;
-        private final ImmutableMap<Integer, float[]> weights;
+        private final Int2ObjectMap<float[]> weights;
 
-        public MBJointWeight(String name, ImmutableMap<Integer, float[]> weights)
+        public MBJointWeight(String name, Int2ObjectMap<float[]> weights)
         {
             this.name = name;
             this.weights = weights;
@@ -458,7 +466,7 @@ public class ModelBlockAnimation
             return name;
         }
 
-        public ImmutableMap<Integer, float[]> getWeights()
+        public Int2ObjectMap<float[]> getWeights()
         {
             return weights;
         }

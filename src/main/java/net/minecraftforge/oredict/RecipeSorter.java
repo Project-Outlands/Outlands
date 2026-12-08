@@ -29,6 +29,7 @@ import com.google.common.base.Joiner;
 import com.google.common.collect.Lists;
 import com.google.common.collect.Maps;
 import com.google.common.collect.Sets;
+import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
 
 import net.minecraftforge.fml.common.FMLLog;
 import net.minecraftforge.fml.common.toposort.TopologicalSort;
@@ -132,7 +133,12 @@ public class RecipeSorter implements Comparator<IRecipe>
     private static Map<Class<?>, Category>     categories = Maps.newHashMap();
     //private static Map<String, Class<?>>       types = Maps.newHashMap();
     private static Map<String, SortEntry>   entries = Maps.newHashMap();
-    private static Map<Class<?>, Integer>      priorities = Maps.newHashMap();
+    private static final int NO_PRIORITY = Integer.MIN_VALUE;
+    private static Object2IntOpenHashMap<Class<?>>      priorities = new Object2IntOpenHashMap<>();
+
+    static {
+        priorities.defaultReturnValue(NO_PRIORITY);
+    }
 
     public static final RecipeSorter INSTANCE = new RecipeSorter();
     private static boolean isDirty = true;
@@ -232,9 +238,9 @@ public class RecipeSorter implements Comparator<IRecipe>
     private static int getPriority(IRecipe recipe)
     {
         Class<?> cls = recipe.getClass();
-        Integer ret = priorities.get(cls);
+        int ret = priorities.getInt(cls);
 
-        if (ret == null)
+        if (ret == NO_PRIORITY)
         {
             if (!warned.contains(cls))
             {
@@ -244,8 +250,8 @@ public class RecipeSorter implements Comparator<IRecipe>
             cls = cls.getSuperclass();
             while (cls != Object.class)
             {
-                ret = priorities.get(cls);
-                if (ret != null)
+                ret = priorities.getInt(cls);
+                if (ret != NO_PRIORITY)
                 {
                     priorities.put(recipe.getClass(), ret);
                     FMLLog.log.debug("    Parent Found: {} - {}", ret, cls.getName());
@@ -254,7 +260,7 @@ public class RecipeSorter implements Comparator<IRecipe>
             }
         }
 
-        return ret == null ? 0 : ret;
+        return ret == NO_PRIORITY ? 0 : ret;
     }
 
     private static void bake()
