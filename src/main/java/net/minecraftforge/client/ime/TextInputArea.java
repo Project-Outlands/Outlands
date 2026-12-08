@@ -22,7 +22,7 @@ public final class TextInputArea {
     private static int lastHeight;
     private static int lastCursor;
 
-    public static void update(GuiTextField field) {
+    public static void update(GuiTextField field, boolean background) {
         if (field == null || !field.getVisible() || !Display.isCreated()) {
             return;
         }
@@ -39,7 +39,6 @@ public final class TextInputArea {
             return;
         }
 
-        final boolean background = field.getEnableBackgroundDrawing();
         final int textX = field.x + (background ? 4 : 0);
         final int textY = field.y + (background ? (field.height - 8) / 2 : 0);
 
