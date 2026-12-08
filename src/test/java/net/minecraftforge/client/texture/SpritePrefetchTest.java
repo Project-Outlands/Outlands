@@ -190,6 +190,38 @@ public class SpritePrefetchTest
     }
 
     @Test
+    public void aSpriteAskedForBeforeTheWindowReachedItIsNotReadTwice() throws Exception
+    {
+        FakeManager manager = new FakeManager();
+        List<ResourceLocation> locations = fill(manager, 400); // more than the window holds
+
+        SpritePrefetch.start(manager, locations);
+
+        try
+        {
+            // A sprite is asked for after the sprites that depend on it, so the loader can ask for one far ahead of
+            // where the window is. The caller decodes that one.
+            ResourceLocation dependency = locations.get(350);
+            Assertions.assertNull(SpritePrefetch.take(dependency), "a sprite the window has not reached is left to the caller");
+
+            for (ResourceLocation location : locations)
+            {
+                if (!location.equals(dependency))
+                {
+                    Assertions.assertNotNull(SpritePrefetch.take(location), "the window should be ahead of the caller: " + location);
+                }
+            }
+        }
+        finally
+        {
+            SpritePrefetch.stop();
+        }
+
+        Assertions.assertEquals(locations.size() - 1, manager.reads.get(),
+                "the file of the sprite the caller decoded must not be read again");
+    }
+
+    @Test
     public void spritesThatWereNeverPrefetchedAreNotInvented() throws Exception
     {
         FakeManager manager = new FakeManager();

@@ -6,8 +6,10 @@ import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -17,9 +19,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import javax.annotation.Nullable;
 
-import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
-import net.minecraft.client.renderer.texture.PngSizeInfo;
-import net.minecraft.client.resources.IResource;
+import net.minecraft.client.renderer.texture.PngSizeInfo;import net.minecraft.client.resources.IResource;
 import net.minecraft.client.resources.IResourceManager;
 import net.minecraft.util.ResourceLocation;
 import net.minecraftforge.fml.relauncher.Side;
@@ -41,6 +41,10 @@ import org.apache.logging.log4j.Logger;
  * <p>The window is what keeps this honest. Decoded pixels are far larger than the PNGs they came
  * from, so only a bounded number of them may exist ahead of the main thread - bounded both in
  * count and in pixels, because one animated strip can be bigger than a hundred ordinary sprites.
+ *
+ * <p>The window walks the listed order and never turns back. A sprite that is asked for before the
+ * window has reached it is left to the caller and remembered, so that the window does not later
+ * decode a file nobody will ask for again: those would hold the pixel budget forever.
  */
 @SideOnly(Side.CLIENT)
 public final class SpritePrefetch implements AutoCloseable
@@ -63,11 +67,11 @@ public final class SpritePrefetch implements AutoCloseable
 
     private final IResourceManager manager;
     private final List<ResourceLocation> order;
-    /** Where each sprite sits in the order, so the window can be pointed at the sprite that was asked for. */
-    private final Object2IntOpenHashMap<ResourceLocation> indexes = new Object2IntOpenHashMap<>();
     /** The size of every sprite whose file was read, so the caller does not have to ask for the file again. */
     private final Map<ResourceLocation, PngSizeInfo> sizes = new HashMap<>();
     private final Map<ResourceLocation, Pending> inFlight = new HashMap<>();
+    /** Sprites the caller decoded itself because the window had not reached them; the window must not read them again. */
+    private final Set<ResourceLocation> consumed = new HashSet<>();
     private final ExecutorService pool;
     private int cursor;
     private long inFlightPixels;
@@ -81,13 +85,6 @@ public final class SpritePrefetch implements AutoCloseable
     {
         this.manager = manager;
         this.order = new ArrayList<>(order);
-        // No entry means "not in the order": a sprite that was registered after the prefetch started.
-        this.indexes.defaultReturnValue(-1);
-
-        for (int i = 0; i < this.order.size(); i++)
-        {
-            this.indexes.putIfAbsent(this.order.get(i), i);
-        }
         int threads = Math.max(2, Math.min(8, Runtime.getRuntime().availableProcessors() - 2));
         this.pool = Executors.newFixedThreadPool(threads, new ThreadFactory()
         {
@@ -163,12 +160,12 @@ public final class SpritePrefetch implements AutoCloseable
 
         if (pending == null)
         {
-            // The window is holding sprites that were never asked for. Left alone they keep the window - and the
-            // pixel budget with it - from ever filling again, so they are dropped and the window is filled from
-            // the sprite that was asked for: the order the sprites are asked in is not the order they were
-            // listed in, and a window that is one sprite off serves nothing.
+            // The window has not reached this one - a sprite is asked for after the sprites that depend on it,
+            // whatever the order they were listed in. The caller decodes it, and it is remembered here so the
+            // window does not read and decode a file nobody will ask for again: those would sit in the window
+            // holding the pixel budget, and the prefetch would stop submitting altogether.
             this.misses++;
-            reaim(location);
+            this.consumed.add(location);
             fill();
             return null;
         }
@@ -195,22 +192,6 @@ public final class SpritePrefetch implements AutoCloseable
         }
     }
 
-    /** Points the window at the sprite that was asked for, dropping the sprites that were decoded for nothing. */
-    private void reaim(ResourceLocation location)
-    {
-        int index = this.indexes.getInt(location);
-
-        if (index < 0)
-        {
-            // A sprite that was registered after the prefetch started: there is no place to point at.
-            return;
-        }
-
-        this.inFlight.clear();
-        this.inFlightPixels = 0;
-        this.cursor = index;
-    }
-
     /** Keeps the window full, reading the bytes here so the resource stack stays single threaded. */
     private void fill()
     {
@@ -218,7 +199,7 @@ public final class SpritePrefetch implements AutoCloseable
         {
             ResourceLocation location = this.order.get(this.cursor);
 
-            if (this.inFlight.containsKey(location))
+            if (this.consumed.contains(location) || this.inFlight.containsKey(location))
             {
                 this.cursor++;
                 continue;
@@ -325,6 +306,7 @@ public final class SpritePrefetch implements AutoCloseable
     public void close()
     {
         this.inFlight.clear();
+        this.consumed.clear();
         this.inFlightPixels = 0;
         this.pool.shutdownNow();
     }
