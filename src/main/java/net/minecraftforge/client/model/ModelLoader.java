@@ -213,6 +213,10 @@ public final class ModelLoader extends ModelBakery
                 }
             }
 
+            // The font renderer the missing model draws its message with binds a texture when it is made, so it is
+            // made here rather than by whichever thread bakes the first missing model.
+            FancyMissingModel.prepare(DefaultVertexFormats.ITEM);
+
             long parallelAt = System.nanoTime();
             ParallelModelLoad.run(safe.size(), bakeBar,
                 index -> bakeMessage(models, safe.get(index)),
@@ -1463,6 +1467,21 @@ public final class ModelLoader extends ModelBakery
 
             IBakedModel bakedModel = builder.makeMultipartModel();
             return bakedModel;
+        }
+
+        @Override
+        public boolean isThreadSafe()
+        {
+            // It bakes the models it holds, so it is only as safe as they are.
+            for (IModel model : this.partModels.values())
+            {
+                if (!model.isThreadSafe())
+                {
+                    return false;
+                }
+            }
+
+            return true;
         }
 
         @Override
