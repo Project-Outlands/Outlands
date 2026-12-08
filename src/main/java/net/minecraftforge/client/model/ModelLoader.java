@@ -254,6 +254,7 @@ public final class ModelLoader extends ModelBakery
             if (!unsafe.isEmpty())
             {
                 FMLLog.log.info("Baking: the models that are not thread-safe, by class: {}", describeModels(unsafe));
+                FMLLog.log.info("Baking: the models inside them that are not thread-safe, by class: {}", describeUnsafeLeaves(unsafe));
             }
 
             ProgressManager.pop(bakeBar);
@@ -290,6 +291,73 @@ public final class ModelLoader extends ModelBakery
             counts.merge(describeModel(model), 1, Integer::sum);
         }
 
+        return describeCounts(counts);
+    }
+
+    /**
+     * The models inside the wrappers of some models that are not thread safe themselves, by class.
+     *
+     * <p>A wrapper is only as safe as what it holds, so what makes a variant serial is usually one model somewhere
+     * inside it: the count above says how many variants are serial, this one says why. A model that is itself a
+     * wrapper is walked into; anything else is a leaf, and a leaf is counted when it says it is not thread safe.
+     */
+    private static String describeUnsafeLeaves(List<IModel> models)
+    {
+        Map<String, Integer> counts = new java.util.TreeMap<>();
+        java.util.Deque<IModel> todo = new java.util.ArrayDeque<>(models);
+        java.util.Set<IModel> seen = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+
+        while (!todo.isEmpty())
+        {
+            IModel model = todo.poll();
+
+            if (!seen.add(model))
+            {
+                continue;
+            }
+
+            List<IModel> parts = partsOf(model);
+
+            if (parts.isEmpty())
+            {
+                if (!model.isThreadSafe())
+                {
+                    counts.merge(describeModel(model), 1, Integer::sum);
+                }
+            }
+            else
+            {
+                todo.addAll(parts);
+            }
+        }
+
+        return describeCounts(counts);
+    }
+
+    /** The models a wrapper of the loader holds, or an empty list when the model is not one of them. */
+    private static List<IModel> partsOf(IModel model)
+    {
+        if (model instanceof WeightedRandomModel)
+        {
+            return ((WeightedRandomModel) model).getSubModels();
+        }
+
+        if (model instanceof MultipartModel)
+        {
+            return ((MultipartModel) model).getSubModels();
+        }
+
+        if (model instanceof MultiModel)
+        {
+            return ((MultiModel) model).getSubModels();
+        }
+
+        return java.util.Collections.emptyList();
+    }
+
+    /** How many there are of each class, the most numerous first. */
+    private static String describeCounts(Map<String, Integer> counts)
+    {
         List<Entry<String, Integer>> byCount = new ArrayList<>(counts.entrySet());
         byCount.sort((a, b) -> Integer.compare(b.getValue(), a.getValue()));
 
@@ -959,6 +1027,11 @@ public final class ModelLoader extends ModelBakery
             return true;
         }
 
+        List<IModel> getSubModels()
+        {
+            return this.models;
+        }
+
         @Override
         public IModelState getDefaultState()
         {
@@ -1482,6 +1555,11 @@ public final class ModelLoader extends ModelBakery
             }
 
             return true;
+        }
+
+        List<IModel> getSubModels()
+        {
+            return new ArrayList<>(this.partModels.values());
         }
 
         @Override
