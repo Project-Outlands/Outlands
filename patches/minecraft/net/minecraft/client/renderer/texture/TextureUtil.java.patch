@@ -176,7 +176,118 @@
              uploadTextureSub(i, aint, p_147955_1_ >> i, p_147955_2_ >> i, p_147955_3_ >> i, p_147955_4_ >> i, p_147955_5_, p_147955_6_, p_147955_0_.length > 1);
          }
      }
-@@ -215,9 +137,11 @@
+@@ -202,6 +124,110 @@
+         }
+     }
+ 
++    /** How many pixels one band of an atlas upload holds: the shared buffer's worth. */
++    private static final int UPLOAD_BAND_PIXELS = 4194304;
++
++    /** Zeroes, to clear the parts of a band that no sprite covers. */
++    private static final int[] UPLOAD_ZEROS = new int[65536];
++
++    /**
++     * Uploads the sprites of an atlas into the texture that is bound, one band of rows at a time.
++     *
++     * <p>Every sprite of an atlas goes into the same texture with the same filter, so the filter is set once and the
++     * pixels are copied into a buffer as wide as the atlas and uploaded a band at a time. One sprite at a time was
++     * 8549 sprites x 5 levels of a few hundred pixels each - 42k calls that the driver spent 0.27 s in.
++     *
++     * <p>A band is cleared before it is filled, so the padding between sprites stays what allocating the texture left
++     * there.
++     *
++     * @param sprites      the sprites of the atlas, with their frame 0 and their position in it
++     * @param atlasWidth   the width of the atlas
++     * @param atlasHeight  the height of the atlas
++     * @param mipmapLevels how many levels below the first one the atlas has
++     */
++    public static void uploadTextureAtlas(java.util.List<TextureAtlasSprite> sprites, int atlasWidth, int atlasHeight, int mipmapLevels)
++    {
++        setTextureBlurMipmap(false, mipmapLevels > 0);
++        setTextureClamped(false);
++
++        // A band is rows packed one after the other from the left edge, which is what these say.
++        GlStateManager.glPixelStorei(3314, 4);
++        GlStateManager.glPixelStorei(3315, 0);
++        GlStateManager.glPixelStorei(3316, 0);
++        GlStateManager.glPixelStorei(3317, 0);
++
++        boolean anaglyph = Minecraft.getMinecraft().gameSettings.anaglyph;
++
++        for (int level = 0; level <= mipmapLevels; level++)
++        {
++            int levelWidth = atlasWidth >> level;
++            int levelHeight = atlasHeight >> level;
++
++            if (levelWidth <= 0 || levelHeight <= 0)
++            {
++                break;
++            }
++
++            int bandHeight = Math.max(1, UPLOAD_BAND_PIXELS / levelWidth);
++
++            for (int bandY = 0; bandY < levelHeight; bandY += bandHeight)
++            {
++                int rows = Math.min(bandHeight, levelHeight - bandY);
++                int bandPixels = levelWidth * rows;
++
++                ((Buffer)DATA_BUFFER).clear();
++
++                for (int cleared = 0; cleared < bandPixels; cleared += UPLOAD_ZEROS.length)
++                {
++                    DATA_BUFFER.put(UPLOAD_ZEROS, 0, Math.min(UPLOAD_ZEROS.length, bandPixels - cleared));
++                }
++
++                for (TextureAtlasSprite sprite : sprites)
++                {
++                    int[][] data = sprite.getFrameTextureData(0);
++
++                    if (level >= data.length)
++                    {
++                        continue;
++                    }
++
++                    int[] pixels = data[level];
++                    int spriteWidth = sprite.getIconWidth() >> level;
++                    int spriteHeight = sprite.getIconHeight() >> level;
++                    int x = sprite.getOriginX() >> level;
++                    int y = sprite.getOriginY() >> level;
++
++                    if (pixels == null || spriteWidth <= 0 || spriteHeight <= 0 || x + spriteWidth > levelWidth)
++                    {
++                        continue;
++                    }
++
++                    int from = Math.max(y, bandY);
++                    int to = Math.min(y + spriteHeight, bandY + rows);
++
++                    if (from >= to)
++                    {
++                        continue;
++                    }
++
++                    if (anaglyph)
++                    {
++                        pixels = updateAnaglyph(pixels);
++                    }
++
++                    for (int row = from; row < to; row++)
++                    {
++                        ((Buffer)DATA_BUFFER).position((row - bandY) * levelWidth + x);
++                        DATA_BUFFER.put(pixels, (row - y) * spriteWidth, spriteWidth);
++                    }
++                }
++
++                ((Buffer)DATA_BUFFER).position(0).limit(bandPixels);
++                GlStateManager.glTexSubImage2D(3553, level, 0, bandY, levelWidth, rows, 32993, 33639, DATA_BUFFER);
++            }
++        }
++    }
++
+     public static int uploadTextureImageAllocate(int textureId, BufferedImage texture, boolean blur, boolean clamp)
+     {
+         allocateTexture(textureId, texture.getWidth(), texture.getHeight());
+@@ -215,9 +241,11 @@
  
      public static void allocateTextureImpl(int glTextureId, int mipmapLevels, int width, int height)
      {
@@ -189,7 +300,7 @@
          if (mipmapLevels >= 0)
          {
              GlStateManager.glTexParameteri(3553, 33085, mipmapLevels);
-@@ -244,7 +168,7 @@
+@@ -244,7 +272,7 @@
          int i = p_110993_0_.getWidth();
          int j = p_110993_0_.getHeight();
          int k = 4194304 / i;
@@ -198,7 +309,7 @@
          setTextureBlurred(p_110993_3_);
          setTextureClamped(p_110993_4_);
  
-@@ -336,6 +260,18 @@
+@@ -336,6 +364,18 @@
          }
      }
  
@@ -217,7 +328,7 @@
      public static BufferedImage readBufferedImage(InputStream imageStream) throws IOException
      {
          try
-@@ -400,13 +336,5 @@
+@@ -400,13 +440,5 @@
          }
  
          MISSING_TEXTURE.updateDynamicTexture();

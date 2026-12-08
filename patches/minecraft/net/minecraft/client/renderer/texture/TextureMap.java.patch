@@ -236,7 +236,7 @@
          if (i1 < this.mipmapLevels)
          {
              LOGGER.warn("{}: dropping miplevel from {} to {}, because of minimum power of two: {}", this.basePath, this.mipmapLevels, i1, l);
-@@ -143,23 +289,76 @@
+@@ -143,85 +289,155 @@
  
          this.missingImage.generateMipmaps(this.mipmapLevels);
          stitcher.addSprite(this.missingImage);
@@ -306,20 +306,72 @@
          TextureUtil.allocateTextureImpl(this.getGlTextureId(), this.mipmapLevels, stitcher.getCurrentWidth(), stitcher.getCurrentHeight());
          Map<String, TextureAtlasSprite> map = Maps.newHashMap(this.mapRegisteredSprites);
  
+-        for (TextureAtlasSprite textureatlassprite1 : stitcher.getStichSlots())
 +        net.minecraftforge.fml.common.ProgressManager.pop(bar);
-+        bar = net.minecraftforge.fml.common.ProgressManager.push("Texture mipmap and upload", stitcher.getStichSlots().size());
++        final java.util.List<TextureAtlasSprite> slots = stitcher.getStichSlots();
++        bar = net.minecraftforge.fml.common.ProgressManager.push("Texture mipmap and upload", slots.size());
 +
-         for (TextureAtlasSprite textureatlassprite1 : stitcher.getStichSlots())
++        for (TextureAtlasSprite textureatlassprite1 : slots)
          {
 -            if (textureatlassprite1 == this.missingImage || this.generateMipmaps(resourceManager, textureatlassprite1))
 +            bar.step(textureatlassprite1.getIconName());
++            String s = textureatlassprite1.getIconName();
++            map.remove(s);
++            this.mapUploadedSprites.put(s, textureatlassprite1);
++
++            if (textureatlassprite1.hasAnimationMetadata())
              {
-                 String s = textureatlassprite1.getIconName();
-                 map.remove(s);
-@@ -193,35 +392,56 @@
+-                String s = textureatlassprite1.getIconName();
+-                map.remove(s);
+-                this.mapUploadedSprites.put(s, textureatlassprite1);
+-
+-                try
+-                {
+-                    TextureUtil.uploadTextureMipmap(
+-                        textureatlassprite1.getFrameTextureData(0),
+-                        textureatlassprite1.getIconWidth(),
+-                        textureatlassprite1.getIconHeight(),
+-                        textureatlassprite1.getOriginX(),
+-                        textureatlassprite1.getOriginY(),
+-                        false,
+-                        false
+-                    );
+-                }
+-                catch (Throwable throwable)
+-                {
+-                    CrashReport crashreport = CrashReport.makeCrashReport(throwable, "Stitching texture atlas");
+-                    CrashReportCategory crashreportcategory = crashreport.makeCategory("Texture being stitched together");
+-                    crashreportcategory.addCrashSection("Atlas path", this.basePath);
+-                    crashreportcategory.addCrashSection("Sprite", textureatlassprite1);
+-                    throw new ReportedException(crashreport);
+-                }
+-
+-                if (textureatlassprite1.hasAnimationMetadata())
+-                {
+-                    this.listAnimatedSprites.add(textureatlassprite1);
+-                }
++                this.listAnimatedSprites.add(textureatlassprite1);
              }
-         }
- 
++        }
++
++        try
++        {
++            // One texture for all of them, one filter, and the pixels uploaded a band at a time rather than a sprite
++            // at a time: see TextureUtil.uploadTextureAtlas. Bound here because the steps above moved the bar, and
++            // the texture was bound before them.
++            TextureUtil.bindTexture(this.getGlTextureId());
++            TextureUtil.uploadTextureAtlas(slots, stitcher.getCurrentWidth(), stitcher.getCurrentHeight(), this.mipmapLevels);
++        }
++        catch (Throwable throwable)
++        {
++            CrashReport crashreport = CrashReport.makeCrashReport(throwable, "Stitching texture atlas");
++            CrashReportCategory crashreportcategory = crashreport.makeCategory("Texture being stitched together");
++            crashreportcategory.addCrashSection("Atlas path", this.basePath);
++            crashreportcategory.addCrashSection("Atlas size", stitcher.getCurrentWidth() + " x " + stitcher.getCurrentHeight());
++            crashreportcategory.addCrashSection("Sprites", Integer.toString(slots.size()));
++            throw new ReportedException(crashreport);
++        }
++
 +        // Stored when this run packed, and also when a layout that did not describe this set exactly was used: the
 +        // next run should hit without checking every older file first.
 +        if (layoutDir != null && (!layoutApplied || appliedKey != layoutKey))
@@ -330,8 +382,8 @@
 +
 +            SpriteLayout.store(layoutDir, layoutKey, stitcher.getCurrentWidth(), stitcher.getCurrentHeight(), positions);
 +            cache.rememberAtlas(layoutKey);
-+        }
-+
+         }
+ 
          for (TextureAtlasSprite textureatlassprite2 : map.values())
          {
              textureatlassprite2.copyFrom(this.missingImage);
@@ -391,7 +443,7 @@
          }
  
          try
-@@ -261,7 +481,13 @@
+@@ -261,7 +477,13 @@
  
      private ResourceLocation getResourceLocation(TextureAtlasSprite p_184396_1_)
      {
@@ -406,7 +458,7 @@
          return new ResourceLocation(resourcelocation.getNamespace(), String.format("%s/%s%s", this.basePath, resourcelocation.getPath(), ".png"));
      }
  
-@@ -295,7 +521,7 @@
+@@ -295,7 +517,7 @@
          }
          else
          {
@@ -415,7 +467,7 @@
  
              if (textureatlassprite == null)
              {
-@@ -321,5 +547,53 @@
+@@ -321,5 +543,53 @@
      public TextureAtlasSprite getMissingSprite()
      {
          return this.missingImage;
