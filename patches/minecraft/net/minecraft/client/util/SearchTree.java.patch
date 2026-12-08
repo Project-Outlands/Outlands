@@ -1,35 +1,47 @@
 --- before/net/minecraft/client/util/SearchTree.java
 +++ after/net/minecraft/client/util/SearchTree.java
-@@ -21,6 +21,8 @@
+@@ -21,6 +21,15 @@
      private final Function<T, Iterable<ResourceLocation>> idFunc;
      private final List<T> contents = Lists.newArrayList();
      private Object2IntMap<T> numericContents = new Object2IntOpenHashMap<>();
-+    private boolean stale = true;
-+    private Thread builder;
++    /**
++     * Bumped by everything that makes the arrays out of date, so that a build which was overtaken while it ran knows
++     * it was: without it the build would clear {@link #stale} on its way out and the request would be lost.
++     */
++    private volatile int staleRequests;
++    private volatile boolean stale = true;
++    /** Guards {@link #builder} alone: the arrays are built under the tree's own monitor, which nobody else may wait for. */
++    private final Object builderLock = new Object();
++    private volatile Thread builder;
  
      public SearchTree(Function<T, Iterable<String>> nameFuncIn, Function<T, Iterable<ResourceLocation>> idFuncIn)
      {
-@@ -28,7 +30,67 @@
+@@ -28,8 +37,89 @@
          this.idFunc = idFuncIn;
      }
  
--    public void recalculate()
 +    /**
-+     * Marks the tree as out of date; the arrays are built when something searches.
++     * Marks the tree as out of date and starts building it again in the background; nothing waits for that.
 +     *
 +     * <p>Building costs a tooltip pass over every element and then a suffix sort - 2.4 s on a pack with thirty
 +     * mods - and both callers run during startup (a resource reload, and the registry freeze, which fires a remap
-+     * event with no remaps in it). Nobody is searching then, so the work is deferred to the first search.
++     * event with no remaps in it). Nobody is searching then, and neither caller has anything else to do with the
++     * tree, so marking it must not wait for a build that is already running. It used to: the flag was set under the
++     * tree's monitor, which a running build holds for the whole sort, and the main thread spent 1.2 s of a measured
++     * start waiting for two sorts it did not need yet.
 +     */
-+    public synchronized void recalculate()
-+    {
+     public void recalculate()
+     {
++        this.staleRequests++;
 +        this.stale = true;
++        this.prepareAsync();
 +    }
 +
 +    public synchronized void add(T element)
 +    {
 +        this.numericContents.put(element, this.contents.size());
 +        this.contents.add(element);
++        this.staleRequests++;
 +        this.stale = true;
 +    }
 +
@@ -42,9 +54,16 @@
 +     */
 +    public void prepareAsync()
 +    {
-+        synchronized (this)
++        if (!this.stale)
 +        {
-+            if (!this.stale || this.builder != null)
++            return;
++        }
++
++        synchronized (this.builderLock)
++        {
++            Thread previous = this.builder;
++
++            if (!this.stale || (previous != null && previous.isAlive()))
 +            {
 +                return;
 +            }
@@ -59,12 +78,19 @@
 +
 +    private void prepare()
 +    {
-+        synchronized (this)
++        while (true)
 +        {
-+            if (this.stale)
++            synchronized (this)
 +            {
++                if (!this.stale)
++                {
++                    return;
++                }
++
 +                this.rebuild();
 +            }
++
++            // recalculate() or add() came in while that was building: go again.
 +        }
 +    }
 +
@@ -75,10 +101,12 @@
 +    }
 +
 +    private synchronized void rebuild()
-     {
++    {
++        int requests = this.staleRequests;
          this.byName = new SuffixArray<>();
          this.byId = new SuffixArray<>();
-@@ -40,13 +102,7 @@
+ 
+@@ -40,13 +130,8 @@
  
          this.byName.generate();
          this.byId.generate();
@@ -89,11 +117,12 @@
 -        this.numericContents.put(element, this.contents.size());
 -        this.contents.add(element);
 -        this.index(element);
-+        this.stale = false;
++        // Whatever asked for a rebuild while this one was running still needs one.
++        this.stale = this.staleRequests != requests;
      }
  
      private void index(T element)
-@@ -60,6 +116,29 @@
+@@ -60,6 +145,29 @@
      @Override
      public List<T> search(String searchText)
      {
