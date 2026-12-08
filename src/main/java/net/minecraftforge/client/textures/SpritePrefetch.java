@@ -38,6 +38,9 @@ import org.apache.logging.log4j.Logger;
  * eleven cores sat idle. What has to stay on the main thread is the resource stack, so the
  * compressed bytes are read here and the workers only turn them into pixels.
  *
+ * <p>The mip levels are made here too, for the same reason and from the same pixels: on a later
+ * measured start they were another 0.3 s of the main thread.
+ *
  * <p>The window is what keeps this honest. Decoded pixels are far larger than the PNGs they came
  * from, so only a bounded number of them may exist ahead of the main thread - bounded both in
  * count and in pixels, because one animated strip can be bigger than a hundred ordinary sprites.
@@ -52,7 +55,7 @@ public final class SpritePrefetch implements AutoCloseable
     /** How many sprites may be decoded ahead of the main thread. */
     private static final int WINDOW = 256;
 
-    /** ...and how many pixels those may hold together: 16M pixels is 64 MB of ARGB. */
+    /** ...and how many pixels those may hold together: 16M pixels is 64 MB of ARGB, a third again with their mip levels. */
     private static final long WINDOW_PIXELS = 16L << 20;
 
     /** Set while an atlas is loading; the sprite code asks this for its pixels. */
@@ -61,12 +64,23 @@ public final class SpritePrefetch implements AutoCloseable
     /** Not FML's logger: its lines stop once log4j is reconfigured, which is before the atlas loads. */
     private static final Logger LOGGER = LogManager.getLogger();
 
-    private record Pending(Future<PngDecoder.Decoded> future, int pixels)
+    /**
+     * What a worker hands back.
+     *
+     * @param mipmaps the levels below the first one of every frame of the image, or {@code null} when there are none
+     *                to make; the first level is {@code pixels} itself
+     */
+    public record Prefetched(int width, int height, int[] pixels, int[][][] mipmaps)
+    {
+    }
+
+    private record Pending(Future<Prefetched> future, int pixels)
     {
     }
 
     private final IResourceManager manager;
     private final List<ResourceLocation> order;
+    private final int mipmapLevels;
     /** The size of every sprite whose file was read, so the caller does not have to ask for the file again. */
     private final Map<ResourceLocation, PngSizeInfo> sizes = new HashMap<>();
     private final Map<ResourceLocation, Pending> inFlight = new HashMap<>();
@@ -81,10 +95,11 @@ public final class SpritePrefetch implements AutoCloseable
     private int hits;
     private int misses;
 
-    private SpritePrefetch(IResourceManager manager, Collection<ResourceLocation> order)
+    private SpritePrefetch(IResourceManager manager, Collection<ResourceLocation> order, int mipmapLevels)
     {
         this.manager = manager;
         this.order = new ArrayList<>(order);
+        this.mipmapLevels = mipmapLevels;
         int threads = Math.max(2, Math.min(8, Runtime.getRuntime().availableProcessors() - 2));
         this.pool = Executors.newFixedThreadPool(threads, new ThreadFactory()
         {
@@ -102,11 +117,15 @@ public final class SpritePrefetch implements AutoCloseable
         });
     }
 
-    /** Starts prefetching for an atlas load, in the order the sprites will be asked for. */
-    public static void start(IResourceManager manager, Collection<ResourceLocation> order)
+    /**
+     * Starts prefetching for an atlas load, in the order the sprites will be asked for.
+     *
+     * @param mipmapLevels how many levels below the first one the atlas wants
+     */
+    public static void start(IResourceManager manager, Collection<ResourceLocation> order, int mipmapLevels)
     {
         stop();
-        current = new SpritePrefetch(manager, order);
+        current = new SpritePrefetch(manager, order, mipmapLevels);
         current.fill();
     }
 
@@ -142,19 +161,19 @@ public final class SpritePrefetch implements AutoCloseable
     }
 
     /**
-     * @return the pixels of {@code location} if they were prefetched, or {@code null} when the caller should decode
-     *         them itself - which is also what happens when decoding failed, so the error surfaces from the same place
-     *         it always did.
+     * @return the pixels of {@code location} and the mip levels made from them if they were prefetched, or
+     *         {@code null} when the caller should decode them itself - which is also what happens when decoding
+     *         failed, so the error surfaces from the same place it always did.
      */
     @Nullable
-    public static PngDecoder.Decoded take(ResourceLocation location)
+    public static Prefetched take(ResourceLocation location)
     {
         SpritePrefetch prefetch = current;
         return prefetch == null ? null : prefetch.poll(location);
     }
 
     @Nullable
-    private PngDecoder.Decoded poll(ResourceLocation location)
+    private Prefetched poll(ResourceLocation location)
     {
         Pending pending = this.inFlight.remove(location);
 
@@ -240,9 +259,55 @@ public final class SpritePrefetch implements AutoCloseable
             this.cursor++;
             this.submitted++;
             this.inFlightPixels += pixels;
-            this.inFlight.put(location, new Pending(this.pool.submit(() -> PngDecoder.decode(png)),
+            this.inFlight.put(location, new Pending(this.pool.submit(() -> decode(png, this.mipmapLevels)),
                 (int) Math.min(pixels, Integer.MAX_VALUE)));
         }
+    }
+
+    /** Decodes the bytes and makes the mip levels, both on the calling thread. */
+    private static Prefetched decode(byte[] png, int mipmapLevels) throws IOException
+    {
+        PngDecoder.Decoded decoded = PngDecoder.decode(png);
+        return new Prefetched(decoded.width(), decoded.height(), decoded.pixels(), mipmaps(decoded, mipmapLevels));
+    }
+
+    /**
+     * The levels below the first one for every frame of an image.
+     *
+     * <p>A sprite is square and an animation is a column of squares, so an image holds as many frames as it is tall
+     * in widths. The first level of a frame is not kept: it is the pixels themselves, which the caller slices out of
+     * the image on its own.
+     */
+    @Nullable
+    private static int[][][] mipmaps(PngDecoder.Decoded decoded, int mipmapLevels)
+    {
+        int width = decoded.width();
+        int height = decoded.height();
+
+        if (mipmapLevels <= 0 || width <= 0 || height < width)
+        {
+            return null;
+        }
+
+        int frames = height / width;
+        int[][][] mipmaps = new int[frames][][];
+        int[] pixels = decoded.pixels();
+
+        for (int frame = 0; frame < frames; frame++)
+        {
+            int[] square = pixels;
+
+            if (frames > 1)
+            {
+                square = new int[width * width];
+                System.arraycopy(pixels, frame * square.length, square, 0, square.length);
+            }
+
+            int[][] levels = Mipmaps.generate(mipmapLevels, width, new int[][]{square});
+            mipmaps[frame] = java.util.Arrays.copyOfRange(levels, 1, levels.length);
+        }
+
+        return mipmaps;
     }
 
     /** One dimension from the PNG header, or 0 when these bytes are not a PNG. */

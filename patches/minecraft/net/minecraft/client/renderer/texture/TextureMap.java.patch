@@ -61,7 +61,7 @@
 +            this.listSprite(order, listed, resourceManager, entry.getKey(), entry.getValue());
 +        }
 +
-+        SpritePrefetch.start(resourceManager, order);
++        SpritePrefetch.start(resourceManager, order, this.mipmapLevels);
 +
 +        try
 +        {

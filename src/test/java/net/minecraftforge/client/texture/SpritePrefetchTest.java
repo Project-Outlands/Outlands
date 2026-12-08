@@ -139,16 +139,16 @@ public class SpritePrefetchTest
         FakeManager manager = new FakeManager();
         List<ResourceLocation> locations = fill(manager, 200);
 
-        SpritePrefetch.start(manager, locations);
+        SpritePrefetch.start(manager, locations, 4);
 
         try
         {
             for (ResourceLocation location : locations)
             {
-                PngDecoder.Decoded decoded = SpritePrefetch.take(location);
+                SpritePrefetch.Prefetched prefetched = SpritePrefetch.take(location);
 
-                Assertions.assertNotNull(decoded, "prefetched sprite was not served: " + location);
-                Assertions.assertArrayEquals(PngDecoder.decode(manager.sprites.get(location)).pixels(), decoded.pixels());
+                Assertions.assertNotNull(prefetched, "prefetched sprite was not served: " + location);
+                Assertions.assertArrayEquals(PngDecoder.decode(manager.sprites.get(location)).pixels(), prefetched.pixels());
             }
         }
         finally
@@ -161,6 +161,40 @@ public class SpritePrefetchTest
     }
 
     @Test
+    public void theMipLevelsComeBackWithThePixels() throws Exception
+    {
+        FakeManager manager = new FakeManager();
+        List<ResourceLocation> locations = fill(manager, 8);
+
+        SpritePrefetch.start(manager, locations, 4);
+
+        try
+        {
+            for (ResourceLocation location : locations)
+            {
+                SpritePrefetch.Prefetched prefetched = SpritePrefetch.take(location);
+
+                Assertions.assertNotNull(prefetched);
+                Assertions.assertNotNull(prefetched.mipmaps(), "no mip levels were made for " + location);
+                Assertions.assertEquals(1, prefetched.mipmaps().length, "a square sprite is one frame");
+
+                int[][] expected = net.minecraftforge.client.textures.Mipmaps.generate(4, prefetched.width(),
+                    new int[][]{prefetched.pixels()});
+
+                for (int level = 1; level <= 4; level++)
+                {
+                    Assertions.assertArrayEquals(expected[level], prefetched.mipmaps()[0][level - 1],
+                        "level " + level + " of " + location);
+                }
+            }
+        }
+        finally
+        {
+            SpritePrefetch.stop();
+        }
+    }
+
+    @Test
     public void aSpriteThePrefetchCouldNotReadFallsBack() throws Exception
     {
         FakeManager manager = new FakeManager();
@@ -169,7 +203,7 @@ public class SpritePrefetchTest
         manager.sprites.put(broken, new byte[]{1, 2, 3});
         locations.add(2, broken);
 
-        SpritePrefetch.start(manager, locations);
+        SpritePrefetch.start(manager, locations, 4);
 
         try
         {
@@ -195,7 +229,7 @@ public class SpritePrefetchTest
         FakeManager manager = new FakeManager();
         List<ResourceLocation> locations = fill(manager, 400); // more than the window holds
 
-        SpritePrefetch.start(manager, locations);
+        SpritePrefetch.start(manager, locations, 4);
 
         try
         {
@@ -225,7 +259,7 @@ public class SpritePrefetchTest
     public void spritesThatWereNeverPrefetchedAreNotInvented() throws Exception
     {
         FakeManager manager = new FakeManager();
-        SpritePrefetch.start(manager, fill(manager, 4));
+        SpritePrefetch.start(manager, fill(manager, 4), 4);
 
         try
         {
