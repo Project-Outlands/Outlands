@@ -226,7 +226,10 @@ final class VanillaIndex {
                     : new ClassDetail.Inner(inner.outer() == null ? null : naming.type(inner.outer()),
                             inner.innerName(), inner.access());
             this.detail = new ClassDetail(
-                    signature == null ? null : naming.signature(signature, true),
+                    // A class signature is not a type signature: it starts with the type parameters and ends with the
+                    // superclass, so it is read as a whole. Reading it as a type is what the reader refuses - and
+                    // refusing it took the index of every jar with a generic class in it with it.
+                    signature == null ? null : naming.signature(signature, false),
                     mappedInner, enclosing, sourceFile,
                     memberDetails.isEmpty() ? Map.of() : Map.copyOf(memberDetails));
         }
