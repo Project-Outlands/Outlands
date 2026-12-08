@@ -32,6 +32,7 @@ import java.io.Writer;
 import java.net.MalformedURLException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
@@ -162,6 +163,12 @@ public class Loader
      * A named list of mods
      */
     private Map<String, ModContainer> namedMods;
+    /**
+     * The ids of the containers the loader itself adds: the loader, the mixin, minecraft and the mappings. They are
+     * not mods - their versions move with the loader, not with the pack - and anything that is keyed by the pack
+     * alone has to leave them out, or it is thrown away on every loader build.
+     */
+    private final Set<String> builtInModIds = new HashSet<>();
     /**
      * A reverse dependency graph for mods
      */
@@ -499,6 +506,10 @@ public class Loader
         injectedContainers.addAll(injectedModContainers);
         discoverer = ModDiscoverer.instance();
         discoverer.addBuiltInModContainers(mods, minecraft, mcp);
+        builtInModIds.clear();
+        for (ModContainer container : mods) {
+            builtInModIds.add(container.getModId());
+        }
         IdentifiedMods identifiedMods = discoverer.identifyMods(modClassLoader, injectedContainers, mods);
         // Discovery has written every cache entry for this launch; drop the ones whose jar is gone.
         RecordFile.sweep(Launch.minecraftHome);
@@ -740,6 +751,16 @@ public class Loader
     public Map<String,ModContainer> getIndexedModList()
     {
         return namedMods != null ? ImmutableMap.copyOf(namedMods) : ImmutableMap.of();
+    }
+
+    /**
+     * Whether a mod id belongs to a container the loader itself added, rather than to a mod of the pack.
+     *
+     * @see #builtInModIds
+     */
+    public boolean isBuiltInMod(String modId)
+    {
+        return builtInModIds.contains(modId);
     }
 
     public void initializeMods()
