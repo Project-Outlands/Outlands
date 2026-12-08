@@ -1,0 +1,22 @@
+--- before/net/minecraft/client/util/SearchTreeManager.java
++++ after/net/minecraft/client/util/SearchTreeManager.java
+@@ -25,6 +25,19 @@
+         }
+     }
+ 
++    /**
++     * Makes every tree ready: waits for the builds that are running and builds whatever is still out of date.
++     *
++     * <p>Called when a world is loaded, so that no search in it has to wait for a sort.
++     */
++    public void awaitAll()
++    {
++        for (SearchTree<?> searchtree : this.trees.values())
++        {
++            searchtree.awaitReady();
++        }
++    }
++
+     public <T> void register(SearchTreeManager.Key<T> key, SearchTree<T> searchTreeIn)
+     {
+         this.trees.put(key, searchTreeIn);
