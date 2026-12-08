@@ -118,8 +118,30 @@ public class JarScanCacheTest {
         }
         assertEquals(a, b, "identical jars must fingerprint identically");
 
-        // a jar that is not below the game directory is outside the cache tree
-        assertNull(RecordFile.fileFor(temp.resolve("game").toFile(), first));
+        // a jar that is not below the game directory is cached too, under a name of its own
+        File game = temp.resolve("game").toFile();
+        File outside = RecordFile.fileFor(game, first);
+        assertNotNull(outside, "a jar outside the game directory is cached as well");
+        assertEquals(outside, RecordFile.fileFor(game, first), "the name of a jar is stable");
+        assertTrue(outside.getPath().contains("external"), "it lives in its own subtree: " + outside);
+    }
+
+    @Test
+    public void theCacheOfAJarOutsideTheGameDirectoryIsDroppedWhenTheJarIsGone(@TempDir Path temp) throws Exception {
+        File game = Files.createDirectories(temp.resolve("game")).toFile();
+        File outside = temp.resolve("outside.jar").toFile();
+        writeSampleJar(outside);
+
+        File cache = RecordFile.fileFor(game, outside);
+        assertNotNull(cache);
+        Files.writeString(cache.toPath(), "not really a record");
+        Files.writeString(new File(cache.getPath() + ".path").toPath(), outside.getAbsolutePath());
+
+        assertTrue(outside.delete(), "the jar goes away");
+
+        RecordFile.sweep(game);
+
+        assertFalse(cache.isFile(), "the record of a jar that is gone is dropped");
     }
 
     @Test

@@ -53,6 +53,8 @@ public final class RecordFile {
     private static final String FILE_SUFFIX = ".bin";
     private static final String TEMP_SUFFIX = ".tmp";
     private static final String ERR_SUFFIX = ".errored";
+    /** The file that names the jar an outside cache belongs to. */
+    private static final String PATH_SUFFIX = ".path";
 
     private static final byte TAG_NULL = 0;
     private static final byte TAG_BOOL = 1;
@@ -87,18 +89,65 @@ public final class RecordFile {
         return new File(gameDir, CACHE_DIR);
     }
 
-    /** The cache file of a jar, or {@code null} when it is not below {@code gameDir} (those are not cached). */
+    /**
+     * The cache file of a jar.
+     *
+     * <p>A jar below the game directory keeps its relative path, so the sweep can tell which jar a cache file
+     * belongs to. A jar outside it - a library, the loader itself - is named after the hash of its path and keeps
+     * its path in a file next to it, so the sweep can do the same. Those jars are a third of the classes on the
+     * class path, and the loader is one of them: without a cache for them, every start reads and parses all of
+     * them again.
+     */
     @Nullable
     public static File fileFor(File gameDir, File jar) {
         try {
             Path base = gameDir.getAbsoluteFile().toPath().normalize();
             Path path = jar.getAbsoluteFile().toPath().normalize();
-            if (!path.startsWith(base) || path.equals(base)) {
-                return null;
+            if (path.startsWith(base) && !path.equals(base)) {
+                return new File(cacheDir(gameDir), base.relativize(path) + FILE_SUFFIX);
             }
-            return new File(cacheDir(gameDir), base.relativize(path) + FILE_SUFFIX);
+            File file = new File(externalDir(gameDir), pathHash(path) + FILE_SUFFIX);
+            writePathSidecar(file, path.toString());
+            return file;
         } catch (RuntimeException e) {
             return null;
+        }
+    }
+
+    /** The directory that holds the caches of the jars that are not below the game directory. */
+    private static File externalDir(File gameDir) {
+        return new File(cacheDir(gameDir), "external");
+    }
+
+    /** The name a jar outside the game directory is cached under. */
+    private static String pathHash(Path path) {
+        try {
+            java.security.MessageDigest digest = java.security.MessageDigest.getInstance("SHA-256");
+            byte[] hash = digest.digest(path.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            StringBuilder hex = new StringBuilder(hash.length * 2);
+            for (byte b : hash) {
+                hex.append(Character.forDigit((b >> 4) & 0xF, 16)).append(Character.forDigit(b & 0xF, 16));
+            }
+            return hex.substring(0, 32);
+        } catch (RuntimeException | java.security.NoSuchAlgorithmException e) {
+            return Integer.toHexString(path.toString().hashCode());
+        }
+    }
+
+    /** The file that says which jar an outside cache belongs to. */
+    private static File pathSidecar(File file) {
+        return new File(file.getPath() + PATH_SUFFIX);
+    }
+
+    private static void writePathSidecar(File file, String path) {
+        File sidecar = pathSidecar(file);
+        try {
+            if (!sidecar.isFile() || !Files.readString(sidecar.toPath()).equals(path)) {
+                Files.createDirectories(sidecar.toPath().getParent());
+                Files.writeString(sidecar.toPath(), path);
+            }
+        } catch (IOException | RuntimeException ignored) {
+            // Without the sidecar the file cannot be cleaned up, but the cache still works.
         }
     }
 
@@ -154,6 +203,10 @@ public final class RecordFile {
         // directory, so there is no file to compare it with; its own name is what invalidates it.
         final boolean fingerprintKeyed = dir.getAbsoluteFile().toPath().normalize()
                 .equals(cacheRoot.resolve("vanilla"));
+        // The caches of the jars outside the game directory carry their path in a file next to them, so the same
+        // question - is the jar still there? - can be asked of them.
+        final boolean external = dir.getAbsoluteFile().toPath().normalize()
+                .equals(cacheRoot.resolve("external"));
         File[] children = dir.listFiles();
         if (children == null) {
             return;
@@ -173,6 +226,27 @@ public final class RecordFile {
                 if (name.endsWith(TEMP_SUFFIX)) {
                     //noinspection ResultOfMethodCallIgnored
                     child.delete();
+                } else if (external && name.endsWith(FILE_SUFFIX)) {
+                    File sidecar = pathSidecar(child);
+                    if (!sidecar.isFile()) {
+                        //noinspection ResultOfMethodIgnored
+                        child.delete();
+                        continue;
+                    }
+                    try {
+                        if (!new java.io.File(Files.readString(sidecar.toPath())).isFile()) {
+                            //noinspection ResultOfMethodIgnored
+                            child.delete();
+                            //noinspection ResultOfMethodIgnored
+                            sidecar.delete();
+                            //noinspection ResultOfMethodIgnored
+                            new File(child.getPath() + MemberFile.SUFFIX).delete();
+                            //noinspection ResultOfMethodIgnored
+                            new File(child.getPath() + DetailFile.SUFFIX).delete();
+                        }
+                    } catch (IOException | RuntimeException ignored) {
+                        // Never let cleanup break startup.
+                    }
                 } else if (name.endsWith(FILE_SUFFIX) && !fingerprintKeyed) {
                     Path relative = cacheRoot.relativize(child.getAbsoluteFile().toPath().normalize());
                     String path = relative.toString();
@@ -184,6 +258,13 @@ public final class RecordFile {
                         new File(child.getPath() + MemberFile.SUFFIX).delete();
                         //noinspection ResultOfMethodCallIgnored
                         new File(child.getPath() + DetailFile.SUFFIX).delete();
+                    }
+                } else if (external && name.endsWith(PATH_SUFFIX)) {
+                    File record = new File(child.getPath().substring(0,
+                            child.getPath().length() - PATH_SUFFIX.length()));
+                    if (!record.isFile()) {
+                        //noinspection ResultOfMethodIgnored
+                        child.delete();
                     }
                 } else if (name.endsWith(MemberFile.SUFFIX) || name.endsWith(DetailFile.SUFFIX)) {
                     // an orphan whose record is gone: either an interrupted write or a jar that this sweep has just
