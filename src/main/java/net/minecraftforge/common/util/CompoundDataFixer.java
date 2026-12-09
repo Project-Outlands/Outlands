@@ -26,6 +26,7 @@ import java.util.Map.Entry;
 
 import com.google.common.collect.Lists;
 import com.google.common.collect.Maps;
+import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
 
 import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.util.datafix.DataFixer;
@@ -49,8 +50,8 @@ public class CompoundDataFixer extends DataFixer
     @Override
     public NBTTagCompound process(IFixType type, NBTTagCompound nbt)
     {
-        final Map<String, Integer>versions = getVersions(nbt);
-        final int mcversion = versions.get("minecraft") == null ? -1 : versions.get("minecraft");
+        final Object2IntOpenHashMap<String> versions = getVersions(nbt);
+        final int mcversion = versions.getInt("minecraft");
         final IDataFixerData holder = new IDataFixerData()
         {
             @Override
@@ -82,8 +83,7 @@ public class CompoundDataFixer extends DataFixer
             @Override
             public int getVersion(String mod)
             {
-                Integer ret = versions.get(mod);
-                return ret == null ? -1 : ret;
+                return versions.getInt(mod);
             }
         };
         return holder.process(type, nbt, mcversion);
@@ -159,9 +159,11 @@ public class CompoundDataFixer extends DataFixer
         return ret;
     }
 
-    private Map<String, Integer> getVersions(NBTTagCompound nbt)
+    private Object2IntOpenHashMap<String> getVersions(NBTTagCompound nbt)
     {
-        Map<String, Integer> ret = Maps.newHashMap();
+        Object2IntOpenHashMap<String> ret = new Object2IntOpenHashMap<>();
+        // -1 is what an unknown mod version reads as
+        ret.defaultReturnValue(-1);
         ret.put("minecraft", nbt.hasKey("DataVersion", 99) ? nbt.getInteger("DataVersion") : -1);
         if (nbt.hasKey("ForgeDataVersion", 10))
         {

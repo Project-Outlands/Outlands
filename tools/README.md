@@ -24,11 +24,17 @@ tools/jfr-startup.py /tmp/startup.jfr --timeline 0   # no per-second timeline
 
 What the output means:
 
-* **composition** — the window is split into `on CPU` and the off-CPU states `sleeping` /
-  `parking` / `waiting` / `blocked`. On-CPU time comes from `jdk.ThreadCPULoad` (the OS's thread
-  clocks), which is why it is a real number and not `samples * period`: the method sampler drops
-  most of its ticks once several threads are runnable at once, so a raw sample count under-reports
-  by 20-30% on a real startup. The phase split is then scaled onto that measured CPU time.
+* **composition** — the window is split into `on CPU`, `GC pauses`, and the off-CPU states
+  `sleeping` / `parking` / `waiting` / `blocked`. On-CPU time comes from `jdk.ThreadCPULoad` (the
+  OS's thread clocks), which is why it is a real number and not `samples * period`: the method
+  sampler drops most of its ticks once several threads are runnable at once, so a raw sample
+  count under-reports by 20-30% on a real startup. The phase split is then scaled onto that
+  measured CPU time.
+
+  One trap: `ThreadCPULoad` reports load relative to the whole machine, not to one core — a
+  thread burning one core flat reports `8.3%` on a 12-core box — so the percentages are scaled by
+  the CPU count (from `jdk.CPUInformation`, or `--cores`). Without that the report claims the main
+  thread used 2 s of CPU across a 33 s startup.
 * **off-CPU, by label and site** — where the thread slept, parked, waited or blocked, with the
   leaf frame of each event, because "the main thread slept 12 s" is only useful with the call site.
 * **on-CPU time by phase** — `transform` is the share of that phase's CPU that was inside a class
@@ -42,6 +48,14 @@ names in a production launch, vanilla code does not (`Minecraft.runGameLoop` is
 `Minecraft.func_71411_J`), so the marker table carries both spellings for vanilla methods and only
 the class name for vanilla classes. If a phase shows up as `other` or `unclassified` with real
 time in it, the top frames under it say which marker is missing.
+
+Read the totals, not the per-frame shares. JFR's method sampler takes its sample when the target
+thread reaches a safepoint poll, so short methods that are called very often collect more samples
+than the time they hold: `-XX:+DebugNonSafepoints` makes the *stack* accurate, it does not move the
+sample point. A measured example - removing `ClassValue` lookups from event dispatch deleted 3.4 s
+of sampled time (12.4% -> 0.6% of samples) while the startup's CPU time moved by 0.3 s and its wall
+clock by about 1 s. Per-frame numbers compare one build against another; the CPU total from
+`ThreadCPULoad` and the window clock are what a change is actually worth.
 
 Sampling: 5 ms for both the Java and the native method sampler. The two are complementary — a
 thread in Java produces `jdk.ExecutionSample`, a thread inside a native method produces

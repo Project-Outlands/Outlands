@@ -23,6 +23,7 @@ import net.minecraftforge.mixin.MixinHooks;
 import com.google.common.base.Strings;
 import com.google.common.collect.*;
 import com.google.common.primitives.Ints;
+import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
 import net.minecraftforge.fml.relauncher.FMLLaunchHandler;
 import net.minecraftforge.fml.common.discovery.ModDiscoverer;
 import net.minecraft.launchwrapper.ITweaker;
@@ -429,7 +430,7 @@ public class CoreModManager {
         tweakers.addAll(loadPlugins);
     }
 
-    private static final Map<String,Integer> tweakSorting = Maps.newHashMap();
+    private static final Object2IntOpenHashMap<String> tweakSorting = new Object2IntOpenHashMap<>();
 
     public static void sortTweakList()
     {
@@ -438,7 +439,7 @@ public class CoreModManager {
         // Basically a copy of Collections.sort pre 8u20, optimized as we know we're an array list.
         // Thanks unhelpful fixer of http://bugs.java.com/view_bug.do?bug_id=8032636
         ITweaker[] toSort = tweakers.toArray(new ITweaker[0]);
-        ToIntFunction<ITweaker> getOrder = o -> o instanceof FMLInjectionAndSortingTweaker ? Integer.MIN_VALUE : o instanceof FMLPluginWrapper ? ((FMLPluginWrapper)o).sortIndex : tweakSorting.getOrDefault(o.getClass().getName(), 0);
+        ToIntFunction<ITweaker> getOrder = o -> o instanceof FMLInjectionAndSortingTweaker ? Integer.MIN_VALUE : o instanceof FMLPluginWrapper ? ((FMLPluginWrapper)o).sortIndex : tweakSorting.getInt(o.getClass().getName());
         Arrays.sort(toSort, (o1, o2) -> Ints.saturatedCast((long)getOrder.applyAsInt(o1) - (long)getOrder.applyAsInt(o2)));
         for (int j = 0; j < toSort.length; j++) {
             tweakers.set(j, toSort[j]);

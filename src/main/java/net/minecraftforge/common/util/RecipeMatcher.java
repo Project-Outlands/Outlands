@@ -20,9 +20,9 @@
 package net.minecraftforge.common.util;
 
 import java.util.BitSet;
-import java.util.LinkedList;
 import java.util.List;
-import java.util.Queue;
+
+import it.unimi.dsi.fastutil.ints.IntArrayFIFOQueue;
 
 import com.google.common.base.Predicate;
 
@@ -92,12 +92,12 @@ public class RecipeMatcher
     // This is bad... need to think of a better cascade, recursion instead of stack?
     private static boolean claim(int[] ret, BitSet data, int claimed, int elements)
     {
-        Queue<Integer> pending = new LinkedList<Integer>();
-        pending.add(claimed);
+        IntArrayFIFOQueue pending = new IntArrayFIFOQueue();
+        pending.enqueue(claimed);
 
-        while (pending.peek() != null)
+        while (!pending.isEmpty())
         {
-            int test = pending.poll();
+            int test = pending.dequeueInt();
             int offset = (test + 2) * elements;
             int used = data.nextSetBit(offset) - offset;
 
@@ -123,7 +123,7 @@ public class RecipeMatcher
                         return false; //Claiming this caused another test to lose its last match..
 
                     if (count == 1)
-                        pending.add(x);
+                        pending.enqueue(x);
                 }
             }
         }

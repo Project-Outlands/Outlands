@@ -2,7 +2,7 @@ package net.minecraftforge.fml.common.discovery.cache;
 
 import java.util.List;
 
-import com.google.common.primitives.Ints;
+import it.unimi.dsi.fastutil.ints.IntCollection;
 
 /**
  * The scan of one jar: every scanned class entry with its header and annotations, tagged with its ordinal among the
@@ -21,7 +21,7 @@ public record JarScanRecord(JarFingerprint fingerprint, boolean fromDisk, int[] 
         }
     }
 
-    public static JarScanRecord of(JarFingerprint fingerprint, List<Integer> indices, List<ClassScanRecord> records) {
-        return new JarScanRecord(fingerprint, false, Ints.toArray(indices), records.toArray(new ClassScanRecord[0]));
+    public static JarScanRecord of(JarFingerprint fingerprint, IntCollection indices, List<ClassScanRecord> records) {
+        return new JarScanRecord(fingerprint, false, indices.toIntArray(), records.toArray(new ClassScanRecord[0]));
     }
 }

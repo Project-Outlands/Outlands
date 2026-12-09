@@ -33,6 +33,9 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.HashMap;
+
+import it.unimi.dsi.fastutil.chars.Char2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.chars.CharOpenHashSet;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
@@ -323,7 +326,7 @@ public class CraftingHelper {
             throw new RuntimeException(err);
         }
 
-        HashMap<Character, Ingredient> itemMap = Maps.newHashMap();
+        Char2ObjectOpenHashMap<Ingredient> itemMap = new Char2ObjectOpenHashMap<>();
         itemMap.put(' ', Ingredient.EMPTY);
 
         for (; idx < recipe.length; idx += 2)
@@ -352,7 +355,7 @@ public class CraftingHelper {
 
         ret.input = NonNullList.withSize(ret.width * ret.height, Ingredient.EMPTY);
 
-        Set<Character> keys = Sets.newHashSet(itemMap.keySet());
+        CharOpenHashSet keys = new CharOpenHashSet(itemMap.keySet());
         keys.remove(' ');
 
         int x = 0;
@@ -472,7 +475,7 @@ public class CraftingHelper {
             //if (!group.isEmpty() && group.indexOf(':') == -1)
             //    group = context.getModId() + ":" + group;
 
-            Map<Character, Ingredient> ingMap = Maps.newHashMap();
+            Char2ObjectOpenHashMap<Ingredient> ingMap = new Char2ObjectOpenHashMap<>();
             for (Entry<String, JsonElement> entry : JsonUtils.getJsonObject(json, "key").entrySet())
             {
                 if (entry.getKey().length() != 1)
@@ -503,7 +506,7 @@ public class CraftingHelper {
             }
 
             NonNullList<Ingredient> input = NonNullList.withSize(pattern[0].length() * pattern.length, Ingredient.EMPTY);
-            Set<Character> keys = Sets.newHashSet(ingMap.keySet());
+            CharOpenHashSet keys = new CharOpenHashSet(ingMap.keySet());
             keys.remove(' ');
 
             int x = 0;

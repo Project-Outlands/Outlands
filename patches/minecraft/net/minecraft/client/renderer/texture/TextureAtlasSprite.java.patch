@@ -1,6 +1,14 @@
 --- before/net/minecraft/client/renderer/texture/TextureAtlasSprite.java
 +++ after/net/minecraft/client/renderer/texture/TextureAtlasSprite.java
-@@ -49,12 +49,10 @@
+@@ -12,6 +12,7 @@
+ import net.minecraft.crash.ICrashReportDetail;
+ import net.minecraft.util.ReportedException;
+ import net.minecraft.util.ResourceLocation;
++import net.minecraftforge.client.textures.SpritePrefetch;
+ import net.minecraftforge.fml.relauncher.Side;
+ import net.minecraftforge.fml.relauncher.SideOnly;
+ 
+@@ -49,12 +50,10 @@
          this.originX = originInX;
          this.originY = originInY;
          this.rotated = rotatedIn;
@@ -17,7 +25,108 @@
      }
  
      public void copyFrom(TextureAtlasSprite atlasSpirit)
-@@ -421,4 +419,39 @@
+@@ -249,19 +248,40 @@
+ 
+     public void loadSpriteFrames(IResource resource, int mipmaplevels) throws IOException
+     {
+-        BufferedImage bufferedimage = TextureUtil.readBufferedImage(resource.getInputStream());
++        // The pixels may already be decoded: an atlas load prefetches them in the order they will be asked for, and
++        // makes their mip levels while it is at it.
++        SpritePrefetch.Prefetched prefetched = SpritePrefetch.take(resource.getResourceLocation());
++        int[] pixels;
++        int imageHeight;
++        int[][][] mipmaps = null;
++
++        if (prefetched != null)
++        {
++            pixels = prefetched.pixels();
++            imageHeight = prefetched.height();
++            mipmaps = prefetched.mipmaps();
++        }
++        else
++        {
++            BufferedImage bufferedimage = TextureUtil.readBufferedImage(resource.getInputStream());
++            int imageWidth = bufferedimage.getWidth();
++            imageHeight = bufferedimage.getHeight();
++            pixels = new int[imageWidth * imageHeight];
++            bufferedimage.getRGB(0, 0, imageWidth, imageHeight, pixels, 0, imageWidth);
++        }
++
+         AnimationMetadataSection animationmetadatasection = resource.getMetadata("animation");
+         int[][] aint = new int[mipmaplevels][];
+-        aint[0] = new int[bufferedimage.getWidth() * bufferedimage.getHeight()];
+-        bufferedimage.getRGB(0, 0, bufferedimage.getWidth(), bufferedimage.getHeight(), aint[0], 0, bufferedimage.getWidth());
++        aint[0] = pixels;
+ 
+         if (animationmetadatasection == null)
+         {
+             this.framesTextureData.add(aint);
++            takeMipLevels(aint, mipmaps, 0);
+         }
+         else
+         {
+-            int i = bufferedimage.getHeight() / this.width;
++            int i = imageHeight / this.width;
+ 
+             if (animationmetadatasection.getFrameCount() > 0)
+             {
+@@ -273,7 +293,9 @@
+                     }
+ 
+                     this.allocateFrameTextureData(j);
+-                    this.framesTextureData.set(j, getFrameTextureData(aint, this.width, this.width, j));
++                    int[][] frame = getFrameTextureData(aint, this.width, this.width, j);
++                    takeMipLevels(frame, mipmaps, j);
++                    this.framesTextureData.set(j, frame);
+                 }
+ 
+                 this.animationMetadata = animationmetadatasection;
+@@ -284,7 +306,9 @@
+ 
+                 for (int k = 0; k < i; k++)
+                 {
+-                    this.framesTextureData.add(getFrameTextureData(aint, this.width, this.width, k));
++                    int[][] frame = getFrameTextureData(aint, this.width, this.width, k);
++                    takeMipLevels(frame, mipmaps, k);
++                    this.framesTextureData.add(frame);
+                     list.add(new AnimationFrame(k, -1));
+                 }
+ 
+@@ -295,6 +319,33 @@
+         }
+     }
+ 
++    /**
++     * Takes the levels below the first one of a frame from what the prefetch made, if it made them.
++     *
++     * <p>Whatever is still missing is made by {@link #generateMipmaps(int)} as before, so a frame the prefetch did not
++     * see costs what it always did and nothing else.
++     *
++     * @param mipmaps    the levels of every frame of the image, the first level of each left out, or {@code null}
++     * @param frameIndex which frame of the image this is
++     */
++    private static void takeMipLevels(int[][] frame, int[][][] mipmaps, int frameIndex)
++    {
++        if (mipmaps == null || frameIndex >= mipmaps.length)
++        {
++            return;
++        }
++
++        int[][] levels = mipmaps[frameIndex];
++
++        for (int i = 1; i < frame.length && i <= levels.length; i++)
++        {
++            if (frame[i] == null && levels[i - 1] != null)
++            {
++                frame[i] = levels[i - 1];
++            }
++        }
++    }
++
+     public void generateMipmaps(int level)
+     {
+         List<int[][]> list = Lists.newArrayList();
+@@ -421,4 +472,39 @@
                 + this.maxV
                 + '}';
      }

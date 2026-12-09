@@ -31,6 +31,8 @@ import net.minecraft.util.ResourceLocation;
 import net.minecraft.world.World;
 import net.minecraftforge.common.ForgeHooks;
 import net.minecraftforge.common.crafting.CraftingHelper;
+import it.unimi.dsi.fastutil.chars.Char2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.chars.CharOpenHashSet;
 import net.minecraftforge.common.crafting.CraftingHelper.ShapedPrimer;
 import net.minecraftforge.common.crafting.IShapedRecipe;
 import net.minecraftforge.registries.IForgeRegistryEntry;
@@ -199,7 +201,7 @@ public class ShapedOreRecipe extends IForgeRegistryEntry.Impl<IRecipe> implement
         //if (!group.isEmpty() && group.indexOf(':') == -1)
         //    group = context.getModId() + ":" + group;
 
-        Map<Character, Ingredient> ingMap = Maps.newHashMap();
+        Char2ObjectOpenHashMap<Ingredient> ingMap = new Char2ObjectOpenHashMap<>();
         for (Entry<String, JsonElement> entry : JsonUtils.getJsonObject(json, "key").entrySet())
         {
             if (entry.getKey().length() != 1)
@@ -232,7 +234,7 @@ public class ShapedOreRecipe extends IForgeRegistryEntry.Impl<IRecipe> implement
         primer.mirrored = JsonUtils.getBoolean(json, "mirrored", true);
         primer.input = NonNullList.withSize(primer.width * primer.height, Ingredient.EMPTY);
 
-        Set<Character> keys = Sets.newHashSet(ingMap.keySet());
+        CharOpenHashSet keys = new CharOpenHashSet(ingMap.keySet());
         keys.remove(' ');
 
         int x = 0;

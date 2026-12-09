@@ -48,6 +48,7 @@ import net.minecraft.world.storage.SaveHandler;
 import net.minecraft.world.storage.WorldInfo;
 import net.minecraftforge.classloading.FMLForgePlugin;
 import net.minecraftforge.client.ForgeClientHandler;
+import net.minecraftforge.client.model.ModelLoader;
 import net.minecraftforge.common.config.Config;
 import net.minecraftforge.common.config.ConfigCategory;
 import net.minecraftforge.common.config.ConfigManager;
@@ -396,8 +397,16 @@ public class ForgeModContainer extends DummyModContainer implements WorldAccessC
         prop.setLanguageKey("forge.configgui.maxTooltipNBTListLength");
         propOrder.add(prop.getName());
         
-        prop = config.get(Configuration.CATEGORY_CLIENT, "displayAdvancedTooltips", false,
-            "Whether to disable advanced tooltips (will also disable NBT data in tooltips).)");
+        prop = config.get(Configuration.CATEGORY_CLIENT, "parallelModelLoading", true,
+            "Whether the models are loaded on more than one thread. Turning this off makes a start slower, but it is "
+                + "the way out when a mod's model loader does something that does not survive two threads.");
+        ModelLoader.parallelModelLoading = prop.getBoolean();
+        prop.setLanguageKey("forge.configgui.parallelModelLoading");
+
+        prop = config.get(Configuration.CATEGORY_CLIENT, "displayAdvancedTooltips", true,
+            "Whether to show the extra tooltip lines Forge adds: burn time, ore dictionary names, the translation key"
+                + " and, with control held, the item's NBT. They only appear when the game is showing advanced"
+                + " tooltips (F3+H), and the values that cost something to look up are cached per item.");
         displayAdvancedTooltips = prop.getBoolean();
         prop.setLanguageKey("forge.configgui.displayAdvancedTooltips");
         propOrder.add(prop.getName());
@@ -682,10 +691,30 @@ public class ForgeModContainer extends DummyModContainer implements WorldAccessC
         FluidRegistry.loadFluidDefaults(tag);
     }
 
+    /**
+     * Runs a slice of the search corpus build, when one is pending.
+     *
+     * <p>The builder is asked every tick and does nothing when it has no work: the search strings come from
+     * tooltips, which run mod code and so have to be on this thread, and doing them in one go is a freeze.
+     */
+    @SubscribeEvent
+    public void buildSearchCorpus(net.minecraftforge.fml.common.gameevent.TickEvent.ClientTickEvent event)
+    {
+        if (event.phase == net.minecraftforge.fml.common.gameevent.TickEvent.Phase.END
+            && net.minecraftforge.fml.common.cache.SearchCorpusBuilder.isPending())
+        {
+            // In the menus there is nothing else to do; in a world the slice is a twentieth of the budget, which
+            // over a few minutes is still enough to finish - and small enough that no tick can be felt.
+            boolean menus = net.minecraft.client.Minecraft.getMinecraft().world == null;
+            net.minecraftforge.fml.common.cache.SearchCorpusBuilder.tick(menus ? 3_000_000L : 150_000L);
+        }
+    }
+
     @Subscribe
     public void mappingChanged(FMLModIdMappingEvent evt)
     {
         OreDictionary.rebakeMap();
+        net.minecraftforge.client.AdvancedTooltipCache.invalidate();
         StatList.reinit();
         Ingredient.invalidateAll();
         FMLCommonHandler.instance().resetClientRecipeBook();

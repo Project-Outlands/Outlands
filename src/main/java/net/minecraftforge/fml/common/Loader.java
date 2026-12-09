@@ -32,12 +32,15 @@ import java.io.Writer;
 import java.net.MalformedURLException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
 
+import it.unimi.dsi.fastutil.objects.Object2BooleanMap;
+import it.unimi.dsi.fastutil.objects.Object2BooleanOpenHashMap;
 import net.minecraftforge.mixin.MixinHooks;
 import net.minecraftforge.client.LoadingTracker;
 import net.minecraft.launchwrapper.Launch;
@@ -162,6 +165,12 @@ public class Loader
      * A named list of mods
      */
     private Map<String, ModContainer> namedMods;
+    /**
+     * The ids of the containers the loader itself adds: the loader, the mixin, minecraft and the mappings. They are
+     * not mods - their versions move with the loader, not with the pack - and anything that is keyed by the pack
+     * alone has to leave them out, or it is thrown away on every loader build.
+     */
+    private final Set<String> builtInModIds = new HashSet<>();
     /**
      * A reverse dependency graph for mods
      */
@@ -499,9 +508,17 @@ public class Loader
         injectedContainers.addAll(injectedModContainers);
         discoverer = ModDiscoverer.instance();
         discoverer.addBuiltInModContainers(mods, minecraft, mcp);
+        builtInModIds.clear();
+        for (ModContainer container : mods) {
+            builtInModIds.add(container.getModId());
+        }
         IdentifiedMods identifiedMods = discoverer.identifyMods(modClassLoader, injectedContainers, mods);
         // Discovery has written every cache entry for this launch; drop the ones whose jar is gone.
         RecordFile.sweep(Launch.minecraftHome);
+        // Same idea for the caches keyed by jar content (baked models, stitched atlases): an entry belongs to a
+        // fingerprint, so anything whose jar was removed replaced or rolled back is dropped here. Only when the
+        // fingerprint set is complete - sweeping with part of it would delete entries that are still live.
+        sweepAssetCaches();
         mods = identifiedMods.mods();
         identifyDuplicates(mods);
         namedMods = Maps.uniqueIndex(mods, ModContainer::getModId);
@@ -582,6 +599,34 @@ public class Loader
         modController.transition(LoaderState.PREINITIALIZATION, false);
     }
 
+    private void sweepAssetCaches()
+    {
+        if (discoverer == null || !discoverer.assetFingerprintsComplete())
+        {
+            return;
+        }
+
+        final net.minecraftforge.fml.common.cache.CacheRoot cache =
+            net.minecraftforge.fml.common.cache.CacheRoot.of(Launch.minecraftHome);
+
+        if (cache == null)
+        {
+            return;
+        }
+
+        // Run even when nothing is cached yet: the sweep is also what writes the manifest, and a cache whose
+        // entries were written without one is dropped as unreadable on the next start.
+
+        final net.minecraftforge.fml.common.cache.CacheSweep.Result result =
+            net.minecraftforge.fml.common.cache.CacheSweep.sweep(cache, discoverer.assetFingerprints(), null);
+
+        if (result.modelsRemoved() + result.atlasRemoved() + result.evicted() > 0)
+        {
+            FMLLog.log.debug("Asset cache: dropped {} model and {} atlas entries, evicted {}, {} bytes freed, {} left",
+                result.modelsRemoved(), result.atlasRemoved(), result.evicted(), result.bytesFreed(), result.remaining());
+        }
+    }
+
     public void preinitializeMods()
     {
         if (!modController.isInState(LoaderState.PREINITIALIZATION))
@@ -636,14 +681,15 @@ public class Loader
         modStates.putAll(sysPropertyStateList);
         FMLLog.log.debug("After merging, found state information for {} mods", modStates.size());
 
-        Map<String, Boolean> isEnabled = Maps.transformValues(modStates, Boolean::parseBoolean);
+        Object2BooleanOpenHashMap<String> isEnabled = new Object2BooleanOpenHashMap<>();
+        modStates.forEach((mod, state) -> isEnabled.put(mod, Boolean.parseBoolean(state)));
 
-        for (Map.Entry<String, Boolean> entry : isEnabled.entrySet())
+        for (Object2BooleanMap.Entry<String> entry : isEnabled.object2BooleanEntrySet())
         {
             if (namedMods.containsKey(entry.getKey()))
             {
-                FMLLog.log.info("Setting mod {} to enabled state {}", entry.getKey(), entry.getValue());
-                namedMods.get(entry.getKey()).setEnabledState(entry.getValue());
+                FMLLog.log.info("Setting mod {} to enabled state {}", entry.getKey(), entry.getBooleanValue());
+                namedMods.get(entry.getKey()).setEnabledState(entry.getBooleanValue());
             }
         }
     }
@@ -708,6 +754,16 @@ public class Loader
     public Map<String,ModContainer> getIndexedModList()
     {
         return namedMods != null ? ImmutableMap.copyOf(namedMods) : ImmutableMap.of();
+    }
+
+    /**
+     * Whether a mod id belongs to a container the loader itself added, rather than to a mod of the pack.
+     *
+     * @see #builtInModIds
+     */
+    public boolean isBuiltInMod(String modId)
+    {
+        return builtInModIds.contains(modId);
     }
 
     public void initializeMods()

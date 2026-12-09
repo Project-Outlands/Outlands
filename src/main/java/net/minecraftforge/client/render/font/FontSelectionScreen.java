@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
+import it.unimi.dsi.fastutil.objects.Object2LongOpenHashMap;
 import net.minecraft.client.gui.FontRenderer;
 import net.minecraft.client.gui.GuiButton;
 import net.minecraft.client.gui.GuiScreen;
@@ -17,7 +18,12 @@ public final class FontSelectionScreen extends GuiScreen {
     private final GuiScreen parent;
     private final EnumMap<FontRole, ResourceLocation> selection = new EnumMap<>(FontRole.class);
     private final EnumMap<FontRole, FontRenderer> previews = new EnumMap<>(FontRole.class);
-    private final EnumMap<FontRole, Long> versions = new EnumMap<>(FontRole.class);
+    private final Object2LongOpenHashMap<FontRole> versions = new Object2LongOpenHashMap<>();
+
+    {
+        // No layout version is ever this, so it is what a role that was never previewed reads as.
+        versions.defaultReturnValue(Long.MIN_VALUE);
+    }
     private final EnumMap<FontRole, String> errors = new EnumMap<>(FontRole.class);
     private CompletableFuture<Void> pending;
     private String applyError;
@@ -129,7 +135,7 @@ public final class FontSelectionScreen extends GuiScreen {
     private void updatePreview(FontRole role) {
         FontRenderer active = activeFont(role);
         long version = FontRenderers.layoutVersion(active);
-        if (!Long.valueOf(version).equals(versions.put(role, version))) {
+        if (versions.put(role, version) != version) {
             FontRenderers.release(previews.remove(role));
             errors.remove(role);
             if (!selection.get(role).equals(FontRenderers.activeId(role)))
@@ -152,7 +158,7 @@ public final class FontSelectionScreen extends GuiScreen {
             try {
                 FontRenderer active = activeFont(role);
                 if (!errors.containsKey(role)) {
-                    FontRenderer sample = Long.valueOf(FontRenderers.layoutVersion(active)).equals(versions.get(role))
+                    FontRenderer sample = FontRenderers.layoutVersion(active) == versions.getLong(role)
                             ? previews.getOrDefault(role, active) : active;
                     String text = I18n.format(role == FontRole.DEFAULT ? "outlands.font.sample" : "outlands.font.glyphs");
                     for (String line : sample.listFormattedStringToWidth(text, 288)) {

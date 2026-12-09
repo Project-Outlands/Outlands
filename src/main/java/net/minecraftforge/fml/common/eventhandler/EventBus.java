@@ -326,13 +326,55 @@ public class EventBus implements IEventExceptionHandler
     {
         if (shutdown) return false;
 
-        IEventListener[] listeners = event.getListenerList().getListeners(busID);
+        ListenerList list = event.getListenerList();
+        EventDispatcher dispatcher = list.getDispatcher(busID);
+        if (dispatcher != null)
+        {
+            // Generated for this list: each listener's Consumer.accept is in a call site of its own, where the loop
+            // below has one call site for all of them.
+            try
+            {
+                dispatcher.dispatch(event);
+            }
+            catch (Throwable throwable)
+            {
+                exceptionHandler.handleException(this, event, list.getListeners(busID), dispatcher.failedIndex(), throwable);
+                Throwables.throwIfUnchecked(throwable);
+                throw new RuntimeException(throwable);
+            }
+            return event.isCanceled() && event.isCancelable();
+        }
+
+        IEventListener[] listeners = list.getListeners(busID);
         int index = 0;
         try
         {
             for (; index < listeners.length; index++)
             {
-                listeners[index].invoke(event);
+                IEventListener listener = listeners[index];
+                // One call site that sees every listener class in the game is an interface call nothing can
+                // inline, and on a measured start that dispatch was most of what posting cost: capability
+                // gathering posts once per item stack, and every listener of that event paid for the indirect
+                // call twice over. The kinds an element of a baked list has - a phase marker, a mod listener, a
+                // mod listener behind a context setter - get a call with a known target instead. The tests are
+                // for the exact class, so a subclass that overrode invoke() stays on the interface path.
+                Class<?> kind = listener.getClass();
+                if (kind == ASMEventHandler.class)
+                {
+                    ((ASMEventHandler) listener).invokeDirect(event);
+                }
+                else if (kind == ContextSetterEventListener.class)
+                {
+                    ((ContextSetterEventListener) listener).invokeDirect(event);
+                }
+                else if (kind == EventPriority.class)
+                {
+                    ((EventPriority) listener).invoke(event);
+                }
+                else
+                {
+                    listener.invoke(event);
+                }
             }
         }
         catch (Throwable throwable)
@@ -341,7 +383,8 @@ public class EventBus implements IEventExceptionHandler
             Throwables.throwIfUnchecked(throwable);
             throw new RuntimeException(throwable);
         }
-        return event.isCancelable() && event.isCanceled();
+        // Same ordering as ASMEventHandler: and-ed terms, so the cheap field read first.
+        return event.isCanceled() && event.isCancelable();
     }
 
     public void shutdown()
@@ -362,20 +405,30 @@ public class EventBus implements IEventExceptionHandler
         }
     }
 
-    private record ContextSetterEventListener(
+    record ContextSetterEventListener(
         @Nullable ModContainer owner,
         IEventListener listener
     ) implements IEventListener {
 
         @Override
         public void invoke(Event e) {
+            invokeDirect(e);
+        }
+
+        /** What {@link #invoke} does, for the bus's loop; the record is final, so the call has one target. */
+        void invokeDirect(Event e) {
             var loader = Loader.instance();
             var old = loader.activeModContainer();
 
             loader.setActiveModContainer(owner);
             ((IContextSetter) e).setModContainer(owner);
 
-            listener.invoke(e);
+            // Same reason as in post(): what is behind this is nearly always an ASMEventHandler.
+            if (listener.getClass() == ASMEventHandler.class) {
+                ((ASMEventHandler) listener).invokeDirect(e);
+            } else {
+                listener.invoke(e);
+            }
 
             loader.setActiveModContainer(old);
         }

@@ -16,6 +16,8 @@ import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
 import java.util.jar.JarOutputStream;
 
+import it.unimi.dsi.fastutil.ints.IntArrayList;
+import it.unimi.dsi.fastutil.ints.IntLists;
 import net.minecraftforge.fml.common.discovery.asm.ASMModParser;
 import net.minecraftforge.fml.common.discovery.cache.ClassScanRecord;
 import net.minecraftforge.fml.common.discovery.cache.JarFingerprint;
@@ -44,7 +46,7 @@ public class JarScanCacheTest {
         writeSampleJar(jar);
 
         List<JarEntry> entries;
-        List<Integer> indices = new ArrayList<>();
+        IntArrayList indices = new IntArrayList();
         List<ClassScanRecord> records = new ArrayList<>();
         JarFingerprint fingerprint;
         try (JarFile jarFile = new JarFile(jar)) {
@@ -118,8 +120,30 @@ public class JarScanCacheTest {
         }
         assertEquals(a, b, "identical jars must fingerprint identically");
 
-        // a jar that is not below the game directory is outside the cache tree
-        assertNull(RecordFile.fileFor(temp.resolve("game").toFile(), first));
+        // a jar that is not below the game directory is cached too, under a name of its own
+        File game = temp.resolve("game").toFile();
+        File outside = RecordFile.fileFor(game, first);
+        assertNotNull(outside, "a jar outside the game directory is cached as well");
+        assertEquals(outside, RecordFile.fileFor(game, first), "the name of a jar is stable");
+        assertTrue(outside.getPath().contains("external"), "it lives in its own subtree: " + outside);
+    }
+
+    @Test
+    public void theCacheOfAJarOutsideTheGameDirectoryIsDroppedWhenTheJarIsGone(@TempDir Path temp) throws Exception {
+        File game = Files.createDirectories(temp.resolve("game")).toFile();
+        File outside = temp.resolve("outside.jar").toFile();
+        writeSampleJar(outside);
+
+        File cache = RecordFile.fileFor(game, outside);
+        assertNotNull(cache);
+        Files.writeString(cache.toPath(), "not really a record");
+        Files.writeString(new File(cache.getPath() + ".path").toPath(), outside.getAbsolutePath());
+
+        assertTrue(outside.delete(), "the jar goes away");
+
+        RecordFile.sweep(game);
+
+        assertFalse(cache.isFile(), "the record of a jar that is gone is dropped");
     }
 
     @Test
@@ -137,8 +161,8 @@ public class JarScanCacheTest {
         }
         File presentCache = RecordFile.fileFor(gameDir, present);
         File goneCache = RecordFile.fileFor(gameDir, gone);
-        RecordFile.write(presentCache, JarScanRecord.of(fingerprint, List.of(), List.of()));
-        RecordFile.write(goneCache, JarScanRecord.of(fingerprint, List.of(), List.of()));
+        RecordFile.write(presentCache, JarScanRecord.of(fingerprint, IntLists.emptyList(), List.of()));
+        RecordFile.write(goneCache, JarScanRecord.of(fingerprint, IntLists.emptyList(), List.of()));
         assertTrue(presentCache.isFile());
         assertTrue(goneCache.isFile());
 

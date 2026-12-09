@@ -20,6 +20,7 @@ import org.objectweb.asm.MethodVisitor;
 import org.objectweb.asm.Opcodes;
 
 import net.minecraftforge.fml.common.discovery.ITypeDiscoverer;
+import it.unimi.dsi.fastutil.ints.IntArrayList;
 import net.minecraftforge.fml.common.discovery.cache.ClassDetail;
 import net.minecraftforge.fml.common.discovery.cache.ClassScanRecord;
 import net.minecraftforge.fml.common.discovery.cache.DetailRecord;
@@ -74,7 +75,7 @@ final class VanillaIndex {
      */
     static Scanned scan(File archive, ClassNaming naming) throws IOException {
         final List<ZipEntry> entries = new ArrayList<>();
-        final List<Integer> indices = new ArrayList<>();
+        final IntArrayList indices = new IntArrayList();
         final List<ClassScanRecord> records = new ArrayList<>();
         final Map<String, MemberRecord[]> members = new HashMap<>();
         final Map<String, ClassDetail> details = new HashMap<>();
@@ -226,7 +227,10 @@ final class VanillaIndex {
                     : new ClassDetail.Inner(inner.outer() == null ? null : naming.type(inner.outer()),
                             inner.innerName(), inner.access());
             this.detail = new ClassDetail(
-                    signature == null ? null : naming.signature(signature, true),
+                    // A class signature is not a type signature: it starts with the type parameters and ends with the
+                    // superclass, so it is read as a whole. Reading it as a type is what the reader refuses - and
+                    // refusing it took the index of every jar with a generic class in it with it.
+                    signature == null ? null : naming.signature(signature, false),
                     mappedInner, enclosing, sourceFile,
                     memberDetails.isEmpty() ? Map.of() : Map.copyOf(memberDetails));
         }

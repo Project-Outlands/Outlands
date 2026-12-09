@@ -1,6 +1,155 @@
 --- before/net/minecraft/client/renderer/texture/Stitcher.java
 +++ after/net/minecraft/client/renderer/texture/Stitcher.java
-@@ -55,10 +55,12 @@
+@@ -52,13 +52,161 @@
+         this.setStitchHolders.add(stitcher$holder);
+     }
+ 
++    /**
++     * Where this run put each sprite: name to {x, y, width, height}, in the pixels the packing worked in.
++     *
++     * <p>Those are the slot's pixels, not the sprite's: with mipmaps a sprite is padded up to a whole mipmap edge
++     * (20x12 with four levels becomes 32x16), and a layout that records the unpadded size is refused by
++     * {@link #applyLayout} on the next run - which is a repack every launch.
++     */
++    public java.util.Map<String, int[]> layout()
++    {
++        java.util.Map<String, int[]> positions = new java.util.HashMap<>(this.setStitchHolders.size() * 2);
++        java.util.List<Stitcher.Slot> leaves = Lists.newArrayListWithCapacity(this.setStitchHolders.size());
++
++        for (Stitcher.Slot slot : this.stitchSlots)
++        {
++            leaves.clear();
++            slot.getAllStitchSlots(leaves);
++
++            for (Stitcher.Slot leaf : leaves)
++            {
++                positions.put(leaf.getStitchHolder().getAtlasSprite().getIconName(),
++                    new int[]{leaf.originX, leaf.originY, leaf.width, leaf.height});
++            }
++        }
++
++        return positions;
++    }
++
++    /** The sprites this stitcher holds, in no particular order. */
++    public java.util.Collection<TextureAtlasSprite> getSprites()
++    {
++        java.util.List<TextureAtlasSprite> sprites = Lists.newArrayListWithCapacity(this.setStitchHolders.size());
++
++        for (Stitcher.Holder holder : this.setStitchHolders)
++        {
++            sprites.add(holder.getAtlasSprite());
++        }
++
++        return sprites;
++    }
++
++    /**
++     * Places the sprites where a previous run placed them instead of packing them again.
++     *
++     * <p>The layout needs no relation to what this run would produce: any assignment that puts every sprite in a
++     * free rectangle of its own size inside the atlas draws the same picture. What it does need is to describe
++     * exactly this set - every sprite once, at the size the sprite has now, inside the atlas - because a layout that
++     * half fits would upload sprites on top of each other.
++     *
++     * <p>The rectangles are in the pixels of the packing, which with mipmaps are the sprite's size padded up to a
++     * whole mipmap edge; a turned sprite's rectangle is the turned one.
++     *
++     * <p>A layout may hold more sprites than this run has: mods that register a different number of sprites from
++     * one launch to the next (Immersive Engineering fetches a list of revolver skins over the network) would
++     * otherwise never hit. The sprites that are gone only leave holes, and the holes are bounded - a layout that
++     * wastes more than half of the atlas is not used, because keeping a bigger atlas is memory the smaller run
++     * would not have needed.
++     *
++     * @param positions sprite name to {x, y, width, height}
++     * @return whether the layout covered this set of sprites and was applied
++     */
++    public boolean applyLayout(java.util.Map<String, int[]> positions, int width, int height)
++    {
++        if (width <= 0 || height <= 0 || (width & (width - 1)) != 0 || (height & (height - 1)) != 0)
++        {
++            return false;
++        }
++
++        if (positions.size() < this.setStitchHolders.size())
++        {
++            return false;
++        }
++
++        long area = 0;
++
++        for (Stitcher.Holder holder : this.setStitchHolders)
++        {
++            int[] position = positions.get(holder.getAtlasSprite().getIconName());
++
++            if (position == null || position.length != 4)
++            {
++                return false;
++            }
++
++            int x = position[0];
++            int y = position[1];
++            int spriteWidth = position[2];
++            int spriteHeight = position[3];
++
++            if (spriteWidth != holder.getWidth() || spriteHeight != holder.getHeight())
++            {
++                // Packing turns a sprite on its side when that is what fits, and the slot then holds the turned
++                // rectangle. The holder is rebuilt from the sprite every run, so the turn has to come from the layout.
++                if (spriteWidth == holder.getHeight() && spriteHeight == holder.getWidth())
++                {
++                    holder.rotate();
++                }
++                else
++                {
++                    return false;
++                }
++            }
++
++            if (x < 0 || y < 0 || x + spriteWidth > width || y + spriteHeight > height)
++            {
++                return false;
++            }
++
++            area += (long) spriteWidth * spriteHeight;
++        }
++
++        if (area > (long) width * height)
++        {
++            return false;
++        }
++
++        long layoutArea = 0;
++
++        for (int[] position : positions.values())
++        {
++            if (position.length == 4 && position[2] > 0 && position[3] > 0)
++            {
++                layoutArea += (long) position[2] * position[3];
++            }
++        }
++
++        if (layoutArea > 2 * area)
++        {
++            return false;
++        }
++
++        this.currentWidth = width;
++        this.currentHeight = height;
++        // The slot tree of this run does not exist yet; one slot per sprite is all getStichSlots needs.
++        this.stitchSlots.clear();
++
++        for (Stitcher.Holder holder : this.setStitchHolders)
++        {
++            int[] position = positions.get(holder.getAtlasSprite().getIconName());
++            Stitcher.Slot slot = new Stitcher.Slot(position[0], position[1], position[2], position[3]);
++            slot.holder = holder;
++            this.stitchSlots.add(slot);
++        }
++
++        return true;
++    }
++
      public void doStitch()
      {
          Stitcher.Holder[] astitcher$holder = this.setStitchHolders.toArray(new Stitcher.Holder[this.setStitchHolders.size()]);
@@ -14,7 +163,7 @@
              if (!this.allocateSlot(stitcher$holder))
              {
                  String s = String.format(
-@@ -67,12 +69,16 @@
+@@ -67,12 +215,16 @@
                                 stitcher$holder.getAtlasSprite().getIconWidth(),
                                 stitcher$holder.getAtlasSprite().getIconHeight()
                             );
@@ -31,7 +180,7 @@
      }
  
      public List<TextureAtlasSprite> getStichSlots()
-@@ -155,7 +161,7 @@
+@@ -155,7 +307,7 @@
  
              if (flag3 ^ flag4)
              {
@@ -40,7 +189,7 @@
              }
              else
              {
-@@ -248,7 +254,7 @@
+@@ -248,7 +400,7 @@
              @Override
              public String toString()
              {

@@ -23,6 +23,10 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.regex.Pattern;
 
+import it.unimi.dsi.fastutil.booleans.BooleanArrayList;
+import it.unimi.dsi.fastutil.doubles.DoubleArrayList;
+import it.unimi.dsi.fastutil.ints.IntArrayList;
+
 import net.minecraftforge.fml.client.config.GuiConfig;
 import net.minecraftforge.fml.client.config.GuiConfigEntries;
 import net.minecraftforge.fml.client.config.GuiConfigEntries.IConfigEntry;
@@ -1013,7 +1017,7 @@ public class Property
      */
     public int[] getIntList()
     {
-        ArrayList<Integer> nums = new ArrayList<Integer>();
+        IntArrayList nums = new IntArrayList();
 
         for (String value : values)
         {
@@ -1028,7 +1032,7 @@ public class Property
 
         for (int i = 0; i < nums.size(); i++)
         {
-            primitives[i] = nums.get(i);
+            primitives[i] = nums.getInt(i);
         }
 
         return primitives;
@@ -1063,7 +1067,7 @@ public class Property
      */
     public boolean[] getBooleanList()
     {
-        ArrayList<Boolean> tmp = new ArrayList<Boolean>();
+        BooleanArrayList tmp = new BooleanArrayList();
         for (String value : values)
         {
             try
@@ -1077,7 +1081,7 @@ public class Property
 
         for (int i = 0; i < tmp.size(); i++)
         {
-            primitives[i] = tmp.get(i);
+            primitives[i] = tmp.getBoolean(i);
         }
 
         return primitives;
@@ -1109,7 +1113,7 @@ public class Property
      */
     public double[] getDoubleList()
     {
-        ArrayList<Double> tmp = new ArrayList<Double>();
+        DoubleArrayList tmp = new DoubleArrayList();
         for (String value : values)
         {
             try
@@ -1123,7 +1127,7 @@ public class Property
 
         for (int i = 0; i < tmp.size(); i++)
         {
-            primitives[i] = tmp.get(i);
+            primitives[i] = tmp.getDouble(i);
         }
 
         return primitives;

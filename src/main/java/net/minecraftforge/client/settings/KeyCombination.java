@@ -10,6 +10,8 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.TreeSet;
 
+import it.unimi.dsi.fastutil.ints.IntArrayList;
+import it.unimi.dsi.fastutil.ints.IntRBTreeSet;
 import net.minecraft.client.settings.GameSettings;
 import org.lwjgl.input.InputSnapshot;
 
@@ -73,7 +75,7 @@ public final class KeyCombination {
         }
 
         final EnumSet<KeyModifier> modifiers = EnumSet.noneOf(KeyModifier.class);
-        final List<Integer> additionalKeys = new ArrayList<>();
+        final IntArrayList additionalKeys = new IntArrayList();
         boolean triggerSeen = false;
         for (Integer keyCode : keyCodes) {
             if (keyCode == null || keyCode == 0) {
@@ -112,7 +114,7 @@ public final class KeyCombination {
         if (triggerModifier != KeyModifier.NONE) {
             newModifiers.remove(triggerModifier);
         }
-        final List<Integer> newAdditionalKeys = new ArrayList<>();
+        final IntArrayList newAdditionalKeys = new IntArrayList();
         for (int additionalKey : additionalKeys) {
             if (additionalKey != keyCode) {
                 newAdditionalKeys.add(additionalKey);
@@ -142,7 +144,7 @@ public final class KeyCombination {
             throw new IllegalArgumentException("An unbound key cannot have additional requirements");
         }
         requirePhysicalKey(triggerKeyCode);
-        final TreeSet<Integer> sortedKeys = new TreeSet<>();
+        final IntRBTreeSet sortedKeys = new IntRBTreeSet();
         for (Integer keyCode : additionalKeys) {
             if (keyCode == null) {
                 throw new IllegalArgumentException("Chord contains a null key");
@@ -158,12 +160,7 @@ public final class KeyCombination {
                 throw new IllegalArgumentException("Chord repeats additional key " + keyCode);
             }
         }
-        final int[] keys = new int[sortedKeys.size()];
-        int index = 0;
-        for (int keyCode : sortedKeys) {
-            keys[index++] = keyCode;
-        }
-        return new KeyCombination(triggerKeyCode, modifiers, keys);
+        return new KeyCombination(triggerKeyCode, modifiers, sortedKeys.toIntArray());
     }
 
     private static void requirePhysicalKey(int keyCode) {
@@ -347,7 +344,7 @@ public final class KeyCombination {
                 modifiers.add(modifier);
             }
         }
-        final List<Integer> additionalKeys = new ArrayList<>();
+        final IntArrayList additionalKeys = new IntArrayList();
         if (!parts[3].isEmpty()) {
             for (String keyCode : parts[3].split(",", -1)) {
                 additionalKeys.add(Integer.parseInt(keyCode));

@@ -1,0 +1,201 @@
+--- before/net/minecraft/client/resources/DefaultResourcePack.java
++++ after/net/minecraft/client/resources/DefaultResourcePack.java
+@@ -8,12 +8,15 @@
+ import java.io.IOException;
+ import java.io.InputStream;
+ import java.net.URL;
++import java.util.Map;
+ import java.util.Set;
++import java.util.concurrent.ConcurrentHashMap;
+ import javax.annotation.Nullable;
+ import net.minecraft.client.renderer.texture.TextureUtil;
+ import net.minecraft.client.resources.data.IMetadataSection;
+ import net.minecraft.client.resources.data.MetadataSerializer;
+ import net.minecraft.util.ResourceLocation;
++import net.minecraftforge.client.resource.ClasspathJar;
+ import net.minecraftforge.fml.relauncher.Side;
+ import net.minecraftforge.fml.relauncher.SideOnly;
+ 
+@@ -21,6 +24,8 @@
+ public class DefaultResourcePack implements IResourcePack
+ {
+     public static final Set<String> DEFAULT_RESOURCE_DOMAINS = ImmutableSet.of("minecraft", "realms");
++
++    private static final org.apache.logging.log4j.Logger LOGGER = org.apache.logging.log4j.LogManager.getLogger();
+     private final ResourceIndex resourceIndex;
+ 
+     public DefaultResourcePack(ResourceIndex resourceIndexIn)
+@@ -59,15 +64,157 @@
+         return file1 != null && file1.isFile() ? new FileInputStream(file1) : null;
+     }
+ 
++    /**
++     * Class path resource lookups, because each one is a walk over every class path entry until the entry that has
++     * the file answers. On the pack this was profiled on the client jar is the last of 112 entries, so every vanilla
++     * asset costs 112 archive lookups, and the same asset is asked for several times (resourceExists, then
++     * getInputStream, then again after a reload). The class path is complete before the first resource reload, so one
++     * answer per path is enough.
++     */
++    private static final Map<String, Object> CLASSPATH_RESOURCES = new ConcurrentHashMap<>();
++    private static final Object ABSENT = new Object();
++    private static final int CLASSPATH_RESOURCE_LIMIT = 1 << 16;
++
++    /** The jar the class path resolved the vanilla assets to, once one has been seen. */
++    private static volatile ClasspathJar assetsJar;
++
++    private static final Object ASSETS_JAR_LOCK = new Object();
++
++    /** Jars that were already looked at and did not carry the vanilla assets, so they are not opened again. */
++    private static final Set<String> REJECTED_JARS = new java.util.HashSet<>();
++
++    /** How the asset lookups were answered, reported once so the worth of the zip path is not a guess. */
++    private static final java.util.concurrent.atomic.AtomicInteger JAR_ANSWERS = new java.util.concurrent.atomic.AtomicInteger();
++    private static final java.util.concurrent.atomic.AtomicInteger CLASSPATH_ANSWERS = new java.util.concurrent.atomic.AtomicInteger();
++    private static final java.util.concurrent.atomic.AtomicInteger ANSWER_COUNTS_REPORTED = new java.util.concurrent.atomic.AtomicInteger();
++
++    /**
++     * One line per few thousand answers: the first lookups of a start are sounds and languages, which come from the
++     * asset index and are misses here, while the textures that the zip answers are read later - a single early line
++     * reads like a ratio and is not one.
++     */
++    private static void reportAnswerCounts()
++    {
++        int total = JAR_ANSWERS.get() + CLASSPATH_ANSWERS.get();
++        int step = total / 4000;
++
++        if (step >= 1 && ANSWER_COUNTS_REPORTED.getAndSet(step) < step)
++        {
++            LOGGER.info("Vanilla assets after {} lookups: {} from the client jar as a zip, {} from the class path",
++                total, JAR_ANSWERS.get(), CLASSPATH_ANSWERS.get());
++        }
++    }
++
++    /**
++     * Remembers the jar the class path answered from, when it turns out to be the one that carries the vanilla
++     * assets, so later lookups can be answered by a plain zip instead of another class path walk.
++     */
++    private static void adoptAssetsJar(@Nullable URL url)
++    {
++        if (url == null || !"jar".equals(url.getProtocol()))
++        {
++            return;
++        }
++
++        String descriptor = url.getPath();
++        int end = descriptor.indexOf("!/");
++        String jar = end < 0 ? descriptor : descriptor.substring(0, end);
++
++        synchronized (ASSETS_JAR_LOCK)
++        {
++            if (assetsJar != null || !REJECTED_JARS.add(jar))
++            {
++                return;
++            }
++
++            ClasspathJar candidate = ClasspathJar.of(url);
++
++            if (candidate != null && candidate.hasEntry(ClasspathJar.MARKER))
++            {
++                assetsJar = candidate;
++                // One line, once: whether the assets are served from a zip or from the class path is otherwise
++                // impossible to tell from the outside.
++                LOGGER.info("Serving vanilla assets from {}", jar);
++            }
++            else if (candidate != null)
++            {
++                candidate.close();
++                LOGGER.info("Not the vanilla jar, leaving its assets on the class path: {}", jar);
++            }
++            else
++            {
++                LOGGER.info("Could not read {} as a jar, leaving vanilla assets on the class path", url);
++            }
++        }
++    }
++
++    @Nullable
++    private static URL classpathResource(String path)
++    {
++        Object cached = CLASSPATH_RESOURCES.get(path);
++
++        if (cached == null)
++        {
++            ClasspathJar jar = assetsJar;
++            URL found = jar == null ? null : jar.urlFor(path);
++
++            if (found == null)
++            {
++                found = DefaultResourcePack.class.getResource(path);
++                adoptAssetsJar(found);
++                CLASSPATH_ANSWERS.incrementAndGet();
++            }
++            else
++            {
++                JAR_ANSWERS.incrementAndGet();
++            }
++
++            reportAnswerCounts();
++
++            cached = found == null ? ABSENT : found;
++
++            if (CLASSPATH_RESOURCES.size() < CLASSPATH_RESOURCE_LIMIT)
++            {
++                CLASSPATH_RESOURCES.put(path, cached);
++            }
++        }
++
++        URL url = cached == ABSENT ? null : (URL)cached;
++
++        // Only a file: URL can leave the class path entry it came from. Validation costs a
++        // File.getCanonicalPath, which resolves every path component with a syscall; on a launch that serves the
++        // vanilla assets out of the client jar that was measured at 1.8 s, all of it on jar: URLs, where the check
++        // cannot fail - a jar entry is looked up by name, so a ".." in the path is just a name that matches nothing.
++        if (url == null || !"file".equals(url.getProtocol()))
++        {
++            return url;
++        }
++
++        try
++        {
++            return FolderResourcePack.validatePath(new File(url.getFile()), path) ? url : null;
++        }
++        catch (IOException ioexception)
++        {
++            return url;
++        }
++    }
++
+     @Nullable
+     private InputStream getResourceStream(ResourceLocation location)
+     {
+         String s = "/assets/" + location.getNamespace() + "/" + location.getPath();
++        URL url = classpathResource(s);
++
++        if (url == null)
++        {
++            return null;
++        }
+ 
+         try
+         {
+-            URL url = DefaultResourcePack.class.getResource(s);
+-            return url != null && FolderResourcePack.validatePath(new File(url.getFile()), s) ? DefaultResourcePack.class.getResourceAsStream(s) : null;
++            // the URL already names the entry, so this does not repeat the class path walk the lookup did
++            return url.openStream();
+         }
+         catch (IOException ioexception)
+         {
+@@ -78,7 +225,12 @@
+     @Override
+     public boolean resourceExists(ResourceLocation location)
+     {
+-        return this.getResourceStream(location) != null || this.resourceIndex.isFileExisting(location);
++        String s = "/assets/" + location.getNamespace() + "/" + location.getPath();
++
++        // The index answers for the assets the launcher downloaded - the sounds and languages, which are most of
++        // the early lookups of a start - and asking it costs one file check. Asking the class path first meant
++        // walking every entry for those, and every one of them is a miss there.
++        return this.resourceIndex.isFileExisting(location) || classpathResource(s) != null;
+     }
+ 
+     @Override

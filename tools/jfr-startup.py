@@ -282,7 +282,20 @@ def off_cpu(path: str, thread: str) -> list[dict]:
     return out
 
 
-def cpu_load(path: str, thread: str, start: float, cut: float) -> float | None:
+def cores(path: str, override: int | None) -> int:
+    """ThreadCPULoad reports load relative to the whole machine, not to one core: a thread
+    burning one core flat reports 8.3% on a 12-core box. So the percentages have to be scaled."""
+    if override:
+        return override
+    for event in jfr_print(path, "jdk.CPUInformation", 0):
+        for key in ("cores", "hwThreads"):
+            value = event["fields"].get(key, "0")
+            if value.isdigit() and int(value) > 0:
+                return int(value)
+    return os.cpu_count() or 1
+
+
+def cpu_load(path: str, thread: str, start: float, cut: float, ncpu: int) -> float | None:
     """CPU seconds of the thread in the window, from the OS's thread clocks."""
     events = jfr_print(path, "jdk.ThreadCPULoad", 0)
     total = 0.0
@@ -293,7 +306,7 @@ def cpu_load(path: str, thread: str, start: float, cut: float) -> float | None:
         if not (start <= seconds(event["fields"]["startTime"]) < cut):
             continue
         total += (percent(event["fields"].get("user", "0%"))
-                  + percent(event["fields"].get("system", "0%"))) / 100
+                  + percent(event["fields"].get("system", "0%"))) / 100 * ncpu
         seen = True
     return total if seen else None
 
@@ -310,6 +323,7 @@ def main() -> int:
     parser.add_argument("--depth", type=int, default=48, help="stack depth to ask jfr for (default 48)")
     parser.add_argument("--timeline", type=int, default=1, help="timeline bucket in seconds, 0 off")
     parser.add_argument("--period", type=float, help="sampling period in ms (default: measured)")
+    parser.add_argument("--cores", type=int, help="CPU count for ThreadCPULoad scaling (default: from the recording)")
     args = parser.parse_args()
 
     java, native, period = load_sites(args.recording, args.depth)
@@ -345,7 +359,11 @@ def main() -> int:
 
     # --- composition ---------------------------------------------------------------------------
     sampled_cpu = len(mine) * period / 1000
-    load = cpu_load(args.recording, main_thread, start, cut)
+    # Pacing samples are CPU time too (Display.sync spins in Thread.yield), so they stay in the
+    # phase split; they are reported separately because they are not work the launcher chose to do.
+    pacing = [e for e in mine if e["pacing"]]
+    ncpu = cores(args.recording, args.cores)
+    load = cpu_load(args.recording, main_thread, start, cut, ncpu)
     if load is not None:
         on_cpu = load
         source = "jdk.ThreadCPULoad"
@@ -354,15 +372,27 @@ def main() -> int:
         on_cpu = max(0.0, window - sum(blocked.values()))
         source = "window minus blocking events"
 
+    gc = [dict(e, time=seconds(e["fields"]["startTime"]))
+          for e in jfr_print(args.recording, "jdk.GCPhasePause", 0)]
+    gc = [e for e in gc if start <= e["time"] < cut]
+    gc_s = sum(millis(e["fields"].get("duration", "0 ms")) for e in gc) / 1000
+
     print(f"## composition of {window:.1f} s")
     parts = [("on CPU", on_cpu)] + sorted(blocked.items(), key=lambda kv: -kv[1])
+    if gc_s > 0.01:
+        parts.append(("GC pauses", gc_s))
     accounted = sum(value for _, value in parts)
     parts.append(("not attributed", max(0.0, window - accounted)))
     for label, value in parts:
         share = 100 * value / max(window, 0.001)
-        print(f"   {label:26} {value:6.2f} s {share:5.1f}% {'#' * int(share / 2)}")
-    print(f"   on-CPU time from {source}; {len(mine)} samples = {sampled_cpu:.2f} s "
+        note = f" ({len(gc)} pauses)" if label == "GC pauses" else ""
+        print(f"   {label:26} {value:6.2f} s {share:5.1f}% {'#' * int(share / 2)}{note}")
+    print(f"   on-CPU time from {source} ({ncpu} CPUs); {len(mine)} samples = {sampled_cpu:.2f} s "
           f"(sampling yield {100 * sampled_cpu / max(on_cpu, 0.001):.0f}%)")
+    if pacing:
+        pace = len(pacing) * period / 1000 * (on_cpu / max(sampled_cpu, 0.001))
+        print(f"   {pace:.2f} s of that ({100 * pace / max(on_cpu, 0.001):.0f}%) is the frame "
+              f"limiter: Display.sync spins in Thread.yield")
     print(f"   the phase split below is scaled to the {on_cpu:.2f} s of CPU time")
     print()
 
@@ -423,12 +453,6 @@ def main() -> int:
     print()
 
     # --- gc and io -----------------------------------------------------------------------------
-    gc = [dict(e, time=seconds(e["fields"]["startTime"]))
-          for e in jfr_print(args.recording, "jdk.GCPhasePause", 0)]
-    gc = [e for e in gc if start <= e["time"] < cut]
-    if gc:
-        total = sum(millis(e["fields"].get("duration", "0 ms")) for e in gc)
-        print(f"## GC: {len(gc)} pauses, {total:.0f} ms total, {total / len(gc):.1f} ms average")
     for event, label in (("jdk.FileRead", "read"), ("jdk.FileWrite", "write")):
         io = [dict(e, time=seconds(e["fields"]["startTime"]))
               for e in jfr_print(args.recording, event, 0)]

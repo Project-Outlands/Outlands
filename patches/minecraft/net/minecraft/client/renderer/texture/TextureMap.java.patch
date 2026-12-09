@@ -1,6 +1,15 @@
 --- before/net/minecraft/client/renderer/texture/TextureMap.java
 +++ after/net/minecraft/client/renderer/texture/TextureMap.java
-@@ -44,6 +44,16 @@
+@@ -17,6 +17,8 @@
+ import net.minecraft.util.ReportedException;
+ import net.minecraft.util.ResourceLocation;
+ import net.minecraft.util.math.MathHelper;
++import net.minecraftforge.client.textures.SpriteLayout;
++import net.minecraftforge.client.textures.SpritePrefetch;
+ import net.minecraftforge.fml.relauncher.Side;
+ import net.minecraftforge.fml.relauncher.SideOnly;
+ import org.apache.commons.io.IOUtils;
+@@ -44,6 +46,16 @@
  
      public TextureMap(String basePathIn, @Nullable ITextureMapPopulator iconCreatorIn)
      {
@@ -17,7 +26,7 @@
          this.basePath = basePathIn;
          this.iconCreator = iconCreatorIn;
      }
-@@ -70,6 +80,7 @@
+@@ -70,6 +82,7 @@
      public void loadSprites(IResourceManager resourceManager, ITextureMapPopulator iconCreatorIn)
      {
          this.mapRegisteredSprites.clear();
@@ -25,7 +34,7 @@
          iconCreatorIn.registerSprites(this);
          this.initMissingImage();
          this.deleteGlTexture();
-@@ -84,29 +95,74 @@
+@@ -84,29 +97,149 @@
          this.listAnimatedSprites.clear();
          int j = Integer.MAX_VALUE;
          int k = 1 << this.mipmapLevels;
@@ -40,13 +49,79 @@
 +        net.minecraftforge.fml.common.ProgressManager.ProgressBar bar = net.minecraftforge.fml.common.ProgressManager.push("Texture stitching", this.mapRegisteredSprites.size());
 +        loadedSprites.clear();
 +
-+        for (Entry<String, TextureAtlasSprite> entry : Maps.newHashMap(this.mapRegisteredSprites).entrySet())
++        // The same map copy the loop walks, so the sprites are decoded in the order they will be asked for. The
++        // locations are the ones the loop will read - the map is keyed by icon name, and the file is that name
++        // below basePath with a .png suffix - because those are what a prefetch can look up.
++        Map<String, TextureAtlasSprite> registered = Maps.newHashMap(this.mapRegisteredSprites);
++        java.util.List<ResourceLocation> order = new java.util.ArrayList<>(registered.size());
++        java.util.Set<String> listed = new java.util.HashSet<>(registered.size());
++
++        for (Entry<String, TextureAtlasSprite> entry : registered.entrySet())
 +        {
-+            final ResourceLocation location = new ResourceLocation(entry.getKey());
-+            bar.step(location.toString());
-+            j = loadTexture(stitcher, resourceManager, location, entry.getValue(), bar, j, k);
++            this.listSprite(order, listed, resourceManager, entry.getKey(), entry.getValue());
 +        }
-+        finishLoading(stitcher, bar, j, k);
++
++        SpritePrefetch.start(resourceManager, order, this.mipmapLevels);
++
++        try
++        {
++            for (Entry<String, TextureAtlasSprite> entry : registered.entrySet())
++            {
++                final ResourceLocation location = new ResourceLocation(entry.getKey());
++                bar.step(location.toString());
++                j = loadTexture(stitcher, resourceManager, location, entry.getValue(), bar, j, k);
++            }
++
++            finishLoading(stitcher, bar, j, k, i);
++        }
++        finally
++        {
++            SpritePrefetch.stop();
++        }
++    }
++
++    /**
++     * Puts the file of a sprite on the prefetch order, the files of the sprites it depends on first.
++     *
++     * <p>That is the order {@link #loadTexture} asks for them in: it loads the dependencies of a sprite before the
++     * sprite itself, whatever the order the sprites were registered in. A prefetch that lists the sprites in
++     * registration order alone therefore misses every dependency - on one measured start 305 of 8550 sprites were
++     * asked for before the window had reached them, and the main thread decoded those itself.
++     *
++     * @param sprite the sprite, or {@code null} for one that is not registered yet and will be registered as a plain
++     *               sprite when it is loaded
++     */
++    private void listSprite(java.util.List<ResourceLocation> order, java.util.Set<String> listed, IResourceManager resourceManager, String name, @Nullable TextureAtlasSprite sprite)
++    {
++        // loadTexture loads a sprite once, whatever asks for it: a dependency that is on the order already is not
++        // asked for again.
++        if (!listed.add(name))
++        {
++            return;
++        }
++
++        java.util.Collection<ResourceLocation> dependencies = sprite == null ? java.util.Collections.emptyList() : sprite.getDependencies();
++
++        for (ResourceLocation dependency : dependencies)
++        {
++            String dependencyName = dependency.toString();
++
++            if (!listed.contains(dependencyName))
++            {
++                this.listSprite(order, listed, resourceManager, dependencyName, this.mapRegisteredSprites.get(dependencyName));
++            }
++        }
++
++        ResourceLocation location = sprite == null ? this.getResourceLocation(name) : this.getResourceLocation(sprite);
++
++        // A sprite with a custom loader is never read from a file, and asking for one anyway costs a walk over
++        // every pack - 3791 of the 9403 sprites on one measured pack answered that way. The loop makes the same
++        // check below, so nothing is asked twice on the path that actually loads the sprite. A sprite that is not
++        // registered yet is registered as a plain one, which has no custom loader.
++        if (sprite == null || !sprite.hasCustomLoader(resourceManager, location))
++        {
++            order.add(location);
++        }
 +    }
 +
 +    private int loadTexture(Stitcher stitcher, IResourceManager resourceManager, ResourceLocation location, TextureAtlasSprite textureatlassprite, net.minecraftforge.fml.common.ProgressManager.ProgressBar bar, int j, int k)
@@ -79,7 +154,8 @@
 +                j = loadTexture(stitcher, resourceManager, dependency, depSprite, bar, j, k);
 +            }
              try
-+            {
+             {
+-                PngSizeInfo pngsizeinfo = PngSizeInfo.makeFromResource(resourceManager.getResource(resourcelocation));
 +            if (textureatlassprite.hasCustomLoader(resourceManager, resourcelocation))
 +            {
 +                if (textureatlassprite.load(resourceManager, resourcelocation, l -> mapRegisteredSprites.get(l.toString())))
@@ -88,8 +164,17 @@
 +                }
 +            }
 +            else
-             {
-                 PngSizeInfo pngsizeinfo = PngSizeInfo.makeFromResource(resourceManager.getResource(resourcelocation));
++            {
++                // The size is in the header of the file the prefetch read already, when it read it: asking for the
++                // file again would walk the packs a second time, and the file is read whole a third time for the
++                // pixels.
++                PngSizeInfo pngsizeinfo = SpritePrefetch.size(resourcelocation);
++
++                if (pngsizeinfo == null)
++                {
++                    pngsizeinfo = PngSizeInfo.makeFromResource(resourceManager.getResource(resourcelocation));
++                }
++
                  iresource = resourceManager.getResource(resourcelocation);
                  boolean flag = iresource.getMetadata("animation") != null;
                  textureatlassprite.loadSprite(pngsizeinfo, flag);
@@ -111,7 +196,7 @@
              }
              finally
              {
-@@ -118,23 +174,36 @@
+@@ -118,23 +251,36 @@
  
              if (j1 < k)
              {
@@ -141,7 +226,7 @@
 +        }
 +    }
  
-+    private void finishLoading(Stitcher stitcher, net.minecraftforge.fml.common.ProgressManager.ProgressBar bar, int j, int k)
++    private void finishLoading(Stitcher stitcher, net.minecraftforge.fml.common.ProgressManager.ProgressBar bar, int j, int k, int maxTextureSize)
 +    {
 +        net.minecraftforge.fml.common.ProgressManager.pop(bar);
          int l = Math.min(j, k);
@@ -151,37 +236,155 @@
          if (i1 < this.mipmapLevels)
          {
              LOGGER.warn("{}: dropping miplevel from {} to {}, because of minimum power of two: {}", this.basePath, this.mipmapLevels, i1, l);
-@@ -143,9 +212,11 @@
+@@ -143,85 +289,155 @@
  
          this.missingImage.generateMipmaps(this.mipmapLevels);
          stitcher.addSprite(this.missingImage);
 +        bar = net.minecraftforge.fml.common.ProgressManager.push("Texture creation", 2);
++
++        // A layout from a previous run, when this one stitches the same sprites at the same sizes: packing is the
++        // expensive half of stitching and its result only has to be a correct assignment, not this run's.
++        final net.minecraftforge.fml.common.cache.CacheRoot cache =
++            net.minecraftforge.fml.common.cache.CacheRoot.of(net.minecraft.launchwrapper.Launch.minecraftHome);
++        final java.io.File layoutDir = cache == null ? null : cache.atlas().toFile();
++        final long layoutKey = layoutDir == null ? 0
++            : SpriteLayout.key(this.basePath, stitcher.getSprites(), maxTextureSize, maxTextureSize, this.mipmapLevels);
++        // The newest layouts are tried in order, not by key: a run whose sprite set changed by a few sprites can
++        // still use the previous layout, and a layout that does not cover every sprite is refused by the stitcher.
++        boolean layoutApplied = false;
++        long appliedKey = -1;
++
++        if (layoutDir != null)
++        {
++            java.util.List<java.nio.file.Path> candidates = SpriteLayout.candidates(layoutDir);
++
++            for (java.nio.file.Path candidate : candidates)
++            {
++                SpriteLayout loaded = SpriteLayout.load(candidate);
++
++                if (loaded == null)
++                {
++                    LOGGER.debug("Sprite layout {} is unreadable", candidate.getFileName());
++                    continue;
++                }
++
++                if (stitcher.applyLayout(loaded.positions(), loaded.width(), loaded.height()))
++                {
++                    appliedKey = SpriteLayout.keyOf(candidate);
++                    layoutApplied = true;
++                    break;
++                }
++
++                LOGGER.debug("Sprite layout {} does not describe this run's sprites", candidate.getFileName());
++            }
++
++            if (candidates.isEmpty())
++            {
++                LOGGER.debug("No sprite layout to reuse for {}-atlas", this.basePath);
++            }
++        }
  
          try
          {
+-            stitcher.doStitch();
 +            bar.step("Stitching");
-             stitcher.doStitch();
++
++            if (!layoutApplied)
++            {
++                stitcher.doStitch();
++            }
          }
          catch (StitcherException stitcherexception)
-@@ -154,12 +225,16 @@
+         {
+             throw stitcherexception;
          }
  
-         LOGGER.info("Created: {}x{} {}-atlas", stitcher.getCurrentWidth(), stitcher.getCurrentHeight(), this.basePath);
+-        LOGGER.info("Created: {}x{} {}-atlas", stitcher.getCurrentWidth(), stitcher.getCurrentHeight(), this.basePath);
++        LOGGER.info("Created: {}x{} {}-atlas{}", stitcher.getCurrentWidth(), stitcher.getCurrentHeight(), this.basePath,
++            layoutApplied ? " (layout from the previous run)" : "");
 +        bar.step("Allocating GL texture");
          TextureUtil.allocateTextureImpl(this.getGlTextureId(), this.mipmapLevels, stitcher.getCurrentWidth(), stitcher.getCurrentHeight());
          Map<String, TextureAtlasSprite> map = Maps.newHashMap(this.mapRegisteredSprites);
  
+-        for (TextureAtlasSprite textureatlassprite1 : stitcher.getStichSlots())
 +        net.minecraftforge.fml.common.ProgressManager.pop(bar);
-+        bar = net.minecraftforge.fml.common.ProgressManager.push("Texture mipmap and upload", stitcher.getStichSlots().size());
++        final java.util.List<TextureAtlasSprite> slots = stitcher.getStichSlots();
++        bar = net.minecraftforge.fml.common.ProgressManager.push("Texture mipmap and upload", slots.size());
 +
-         for (TextureAtlasSprite textureatlassprite1 : stitcher.getStichSlots())
++        for (TextureAtlasSprite textureatlassprite1 : slots)
          {
 -            if (textureatlassprite1 == this.missingImage || this.generateMipmaps(resourceManager, textureatlassprite1))
 +            bar.step(textureatlassprite1.getIconName());
++            String s = textureatlassprite1.getIconName();
++            map.remove(s);
++            this.mapUploadedSprites.put(s, textureatlassprite1);
++
++            if (textureatlassprite1.hasAnimationMetadata())
              {
-                 String s = textureatlassprite1.getIconName();
-                 map.remove(s);
-@@ -197,31 +272,40 @@
+-                String s = textureatlassprite1.getIconName();
+-                map.remove(s);
+-                this.mapUploadedSprites.put(s, textureatlassprite1);
+-
+-                try
+-                {
+-                    TextureUtil.uploadTextureMipmap(
+-                        textureatlassprite1.getFrameTextureData(0),
+-                        textureatlassprite1.getIconWidth(),
+-                        textureatlassprite1.getIconHeight(),
+-                        textureatlassprite1.getOriginX(),
+-                        textureatlassprite1.getOriginY(),
+-                        false,
+-                        false
+-                    );
+-                }
+-                catch (Throwable throwable)
+-                {
+-                    CrashReport crashreport = CrashReport.makeCrashReport(throwable, "Stitching texture atlas");
+-                    CrashReportCategory crashreportcategory = crashreport.makeCategory("Texture being stitched together");
+-                    crashreportcategory.addCrashSection("Atlas path", this.basePath);
+-                    crashreportcategory.addCrashSection("Sprite", textureatlassprite1);
+-                    throw new ReportedException(crashreport);
+-                }
+-
+-                if (textureatlassprite1.hasAnimationMetadata())
+-                {
+-                    this.listAnimatedSprites.add(textureatlassprite1);
+-                }
++                this.listAnimatedSprites.add(textureatlassprite1);
+             }
++        }
++
++        try
++        {
++            // One texture for all of them, one filter, and the pixels uploaded a band at a time rather than a sprite
++            // at a time: see TextureUtil.uploadTextureAtlas. Bound here because the steps above moved the bar, and
++            // the texture was bound before them.
++            TextureUtil.bindTexture(this.getGlTextureId());
++            TextureUtil.uploadTextureAtlas(slots, stitcher.getCurrentWidth(), stitcher.getCurrentHeight(), this.mipmapLevels);
++        }
++        catch (Throwable throwable)
++        {
++            CrashReport crashreport = CrashReport.makeCrashReport(throwable, "Stitching texture atlas");
++            CrashReportCategory crashreportcategory = crashreport.makeCategory("Texture being stitched together");
++            crashreportcategory.addCrashSection("Atlas path", this.basePath);
++            crashreportcategory.addCrashSection("Atlas size", stitcher.getCurrentWidth() + " x " + stitcher.getCurrentHeight());
++            crashreportcategory.addCrashSection("Sprites", Integer.toString(slots.size()));
++            throw new ReportedException(crashreport);
++        }
++
++        // Stored when this run packed, and also when a layout that did not describe this set exactly was used: the
++        // next run should hit without checking every older file first.
++        if (layoutDir != null && (!layoutApplied || appliedKey != layoutKey))
++        {
++            // The stitcher's own slots, not the sprites' icon sizes: with mipmaps those differ, and the layout has to
++            // be in the pixels applyLayout will compare against.
++            java.util.Map<String, int[]> positions = stitcher.layout();
++
++            SpriteLayout.store(layoutDir, layoutKey, stitcher.getCurrentWidth(), stitcher.getCurrentHeight(), positions);
++            cache.rememberAtlas(layoutKey);
+         }
+ 
+         for (TextureAtlasSprite textureatlassprite2 : map.values())
          {
              textureatlassprite2.copyFrom(this.missingImage);
          }
@@ -240,7 +443,22 @@
          }
  
          try
-@@ -295,7 +379,7 @@
+@@ -261,7 +477,13 @@
+ 
+     private ResourceLocation getResourceLocation(TextureAtlasSprite p_184396_1_)
+     {
+-        ResourceLocation resourcelocation = new ResourceLocation(p_184396_1_.getIconName());
++        return this.getResourceLocation(p_184396_1_.getIconName());
++    }
++
++    /** The file of a sprite that is named but not registered yet, whose icon name is {@code iconName}. */
++    private ResourceLocation getResourceLocation(String iconName)
++    {
++        ResourceLocation resourcelocation = new ResourceLocation(iconName);
+         return new ResourceLocation(resourcelocation.getNamespace(), String.format("%s/%s%s", this.basePath, resourcelocation.getPath(), ".png"));
+     }
+ 
+@@ -295,7 +517,7 @@
          }
          else
          {
@@ -249,7 +467,7 @@
  
              if (textureatlassprite == null)
              {
-@@ -321,5 +405,53 @@
+@@ -321,5 +543,53 @@
      public TextureAtlasSprite getMissingSprite()
      {
          return this.missingImage;

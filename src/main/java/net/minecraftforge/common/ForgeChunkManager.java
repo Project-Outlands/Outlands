@@ -34,6 +34,8 @@ import java.util.WeakHashMap;
 
 import javax.annotation.Nullable;
 
+import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
+
 import net.minecraft.entity.Entity;
 import net.minecraft.nbt.CompressedStreamTools;
 import net.minecraft.nbt.NBTTagCompound;
@@ -99,8 +101,8 @@ public class ForgeChunkManager
     private static boolean overridesEnabled;
 
     private static Map<World, Multimap<String, Ticket>> tickets = new MapMaker().weakKeys().makeMap();
-    private static Map<String, Integer> ticketConstraints = Maps.newHashMap();
-    private static Map<String, Integer> chunkConstraints = Maps.newHashMap();
+    private static Object2IntOpenHashMap<String> ticketConstraints = new Object2IntOpenHashMap<>();
+    private static Object2IntOpenHashMap<String> chunkConstraints = new Object2IntOpenHashMap<>();
 
     private static SetMultimap<String, Ticket> playerTickets = HashMultimap.create();
 
@@ -683,13 +685,13 @@ public class ForgeChunkManager
 
     public static int getMaxTicketLengthFor(String modId)
     {
-        int allowedCount = ticketConstraints.containsKey(modId) && overridesEnabled ? ticketConstraints.get(modId) : defaultMaxCount;
+        int allowedCount = ticketConstraints.containsKey(modId) && overridesEnabled ? ticketConstraints.getInt(modId) : defaultMaxCount;
         return allowedCount;
     }
 
     public static int getMaxChunkDepthFor(String modId)
     {
-        int allowedCount = chunkConstraints.containsKey(modId) && overridesEnabled ? chunkConstraints.get(modId) : defaultMaxChunks;
+        int allowedCount = chunkConstraints.containsKey(modId) && overridesEnabled ? chunkConstraints.getInt(modId) : defaultMaxChunks;
         return allowedCount;
     }
 

@@ -31,6 +31,11 @@ import java.util.Set;
 import net.minecraft.block.BlockPrismarine;
 import net.minecraft.util.NonNullList;
 import net.minecraft.util.ResourceLocation;
+import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.ints.IntArrayList;
+import it.unimi.dsi.fastutil.ints.IntList;
+import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
+import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
 import net.minecraftforge.fml.common.ModContainer;
 import org.apache.logging.log4j.Level;
 
@@ -63,11 +68,16 @@ public class OreDictionary
     private static final boolean DEBUG = false;
     private static boolean hasInit = false;
     private static List<String>          idToName = new ArrayList<String>();
-    private static Map<String, Integer>  nameToId = new HashMap<String, Integer>(128);
+    private static Object2IntOpenHashMap<String>  nameToId = new Object2IntOpenHashMap<>(128);
     private static List<NonNullList<ItemStack>> idToStack = Lists.newArrayList();
     private static List<NonNullList<ItemStack>> idToStackUn = Lists.newArrayList();
-    private static Map<Integer, List<Integer>> stackToId = Maps.newHashMapWithExpectedSize((int)(128 * 0.75));
+    private static Int2ObjectOpenHashMap<IntList> stackToId = new Int2ObjectOpenHashMap<>((int)(128 * 0.75));
     public static final NonNullList<ItemStack> EMPTY_LIST = NonNullList.create();
+
+    static {
+        // An ore id is never negative, so it is what a name that was never interned reads as.
+        nameToId.defaultReturnValue(-1);
+    }
 
     /**
      * Minecraft changed from -1 to Short.MAX_VALUE in 1.5 release for the "block wildcard". Use this in case it
@@ -468,8 +478,8 @@ public class OreDictionary
      */
     public static int getOreID(String name)
     {
-        Integer val = nameToId.get(name);
-        if (val == null)
+        int val = nameToId.getInt(name);
+        if (val < 0)
         {
             idToName.add(name);
             val = idToName.size() - 1; //0 indexed
@@ -503,7 +513,7 @@ public class OreDictionary
     {
         if (stack.isEmpty()) throw new IllegalArgumentException("Stack can not be invalid!");
 
-        Set<Integer> set = new HashSet<Integer>();
+        IntOpenHashSet set = new IntOpenHashSet();
 
         // HACK: use the registry name's ID. It is unique and it knows about substitutions. Fallback to a -1 value (what Item.getIDForItem would have returned) in the case where the registry is not aware of the item yet
         // IT should be noted that -1 will fail the gate further down, if an entry already exists with value -1 for this name. This is what is broken and being warned about.
@@ -519,16 +529,12 @@ public class OreDictionary
         {
             id = Item.REGISTRY.getIDForObject(stack.getItem().delegate.get());
         }
-        List<Integer> ids = stackToId.get(id);
+        IntList ids = stackToId.get(id);
         if (ids != null) set.addAll(ids);
         ids = stackToId.get(id | ((stack.getItemDamage() + 1) << 16));
         if (ids != null) set.addAll(ids);
 
-        Integer[] tmp = set.toArray(new Integer[set.size()]);
-        int[] ret = new int[tmp.length];
-        for (int x = 0; x < tmp.length; x++)
-            ret[x] = tmp[x];
-        return ret;
+        return set.toIntArray();
     }
 
     /**
@@ -566,7 +572,7 @@ public class OreDictionary
         if (alwaysCreateEntry) {
             return getOres(getOreID(name));
         }
-        return nameToId.get(name) != null ? getOres(getOreID(name)) : EMPTY_LIST;
+        return nameToId.getInt(name) >= 0 ? getOres(getOreID(name)) : EMPTY_LIST;
     }
 
     /**
@@ -581,7 +587,7 @@ public class OreDictionary
      */
     public static boolean doesOreNameExist(String name)
     {
-        return nameToId.get(name) != null;
+        return nameToId.getInt(name) >= 0;
     }
 
     /**
@@ -691,11 +697,11 @@ public class OreDictionary
         }
 
         //Add things to the baked version, and prevent duplicates
-        List<Integer> ids = stackToId.get(hash);
+        IntList ids = stackToId.get(hash);
         if (ids != null && ids.contains(oreID)) return;
         if (ids == null)
         {
-            ids = Lists.newArrayList();
+            ids = new IntArrayList();
             stackToId.put(hash, ids);
         }
         ids.add(oreID);
@@ -755,7 +761,7 @@ public class OreDictionary
                 {
                     hash |= ((ore.getItemDamage() + 1) << 16); // +1 so meta 0 is significant
                 }
-                List<Integer> ids = stackToId.computeIfAbsent(hash, k -> Lists.newArrayList());
+                IntList ids = stackToId.computeIfAbsent(hash, k -> new IntArrayList());
                 ids.add(id);
                 //System.out.println(id + " " + getOreName(id) + " " + Integer.toHexString(hash) + " " + ore);
             }

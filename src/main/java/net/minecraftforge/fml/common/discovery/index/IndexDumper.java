@@ -2,13 +2,12 @@ package net.minecraftforge.fml.common.discovery.index;
 
 import java.io.File;
 import java.time.Instant;
-import java.util.EnumMap;
 import java.util.EnumSet;
-import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
+import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
 import net.minecraftforge.fml.common.FMLLog;
 import net.minecraftforge.fml.common.discovery.DetailScanner;
 import net.minecraftforge.fml.common.discovery.cache.DetailFile;
@@ -51,7 +50,7 @@ final class IndexDumper implements IndexExport {
     }
 
     private Report run(EnumSet<Scope> scopes) {
-        final Map<Scope, Integer> counts = new EnumMap<>(Scope.class);
+        final Object2IntOpenHashMap<Scope> counts = new Object2IntOpenHashMap<>();
         final StringBuilder note = new StringBuilder();
         int files = 0;
         long bytes = 0;
