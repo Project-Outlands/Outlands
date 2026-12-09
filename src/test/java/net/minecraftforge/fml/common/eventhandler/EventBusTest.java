@@ -268,6 +268,57 @@ public class EventBusTest {
         Assertions.assertTrue(error.getMessage().contains("no-arg constructor"), error.getMessage());
     }
 
+    @Test
+    public void typedDispatchReachesEveryKindOfListenerInOrder() throws Exception {
+        var bus = new EventBus();
+        var order = new java.util.ArrayList<String>();
+
+        // A mod listener, which is exactly an ASMEventHandler: the kind the loop calls without the interface.
+        bus.register(new Recorder(order, "method"));
+        // A subclass that overrode invoke(): it has to stay on the interface path, or its override is skipped.
+        Method method = Recorder.class.getDeclaredMethod("onEvent", ExampleEvent.class);
+        bus.addListener(ExampleEvent.class, EventPriority.NORMAL, new OverridingHandler(new Recorder(order, "super"), method), null);
+        // Plain listeners, and with them the phase markers the baked list is interleaved with.
+        bus.addListener(ExampleEvent.class, EventPriority.LOWEST, e -> order.add("lambda:" + e.getPhase()), null);
+        bus.addListener(ExampleEvent.class, EventPriority.HIGHEST, e -> order.add("lambda:" + e.getPhase()), null);
+
+        bus.post(new ExampleEvent());
+
+        Assertions.assertEquals(
+            List.of("lambda:HIGHEST", "method:NORMAL", "override", "super:NORMAL", "lambda:LOWEST"), order);
+    }
+
+    public static class Recorder {
+        final List<String> order;
+        private final String name;
+
+        public Recorder(List<String> order, String name) {
+            this.order = order;
+            this.name = name;
+        }
+
+        @SubscribeEvent
+        public void onEvent(ExampleEvent event) {
+            order.add(name + ":" + event.getPhase());
+        }
+    }
+
+    /** An ASMEventHandler that overrode invoke(): the bus must not take the shortcut for it. */
+    public static class OverridingHandler extends ASMEventHandler {
+        private final List<String> order;
+
+        public OverridingHandler(Recorder target, Method method) throws Exception {
+            super(target, method, null);
+            this.order = target.order;
+        }
+
+        @Override
+        public void invoke(Event event) {
+            order.add("override");
+            super.invoke(event);
+        }
+    }
+
     private static class ParameterlessByConstruction extends Event {
         ParameterlessByConstruction(@SuppressWarnings("unused") int unused) {
         }

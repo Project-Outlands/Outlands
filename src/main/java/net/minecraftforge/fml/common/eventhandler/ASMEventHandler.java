@@ -70,6 +70,18 @@ public class ASMEventHandler implements IEventListener
     @Override
     public void invoke(Event event)
     {
+        invokeDirect(event);
+    }
+
+    /**
+     * What {@link #invoke} does, for a caller that has already checked this is exactly an {@code ASMEventHandler}.
+     *
+     * <p>{@code final} so the bus's loop over its listeners is a call with one possible target, which the JIT
+     * inlines. The interface call it replaces cannot be inlined: that one call site sees every listener class in the
+     * game, and on a measured start the dispatch was most of what posting an event cost.
+     */
+    public final void invokeDirect(Event event)
+    {
         if (GETCONTEXT)
             ThreadContext.put("mod", owner == null ? "" : owner.getName());
         if (handler != null)

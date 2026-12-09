@@ -332,7 +332,30 @@ public class EventBus implements IEventExceptionHandler
         {
             for (; index < listeners.length; index++)
             {
-                listeners[index].invoke(event);
+                IEventListener listener = listeners[index];
+                // One call site that sees every listener class in the game is an interface call nothing can
+                // inline, and on a measured start that dispatch was most of what posting cost: capability
+                // gathering posts once per item stack, and every listener of that event paid for the indirect
+                // call twice over. The kinds an element of a baked list has - a phase marker, a mod listener, a
+                // mod listener behind a context setter - get a call with a known target instead. The tests are
+                // for the exact class, so a subclass that overrode invoke() stays on the interface path.
+                Class<?> kind = listener.getClass();
+                if (kind == ASMEventHandler.class)
+                {
+                    ((ASMEventHandler) listener).invokeDirect(event);
+                }
+                else if (kind == ContextSetterEventListener.class)
+                {
+                    ((ContextSetterEventListener) listener).invokeDirect(event);
+                }
+                else if (kind == EventPriority.class)
+                {
+                    ((EventPriority) listener).invoke(event);
+                }
+                else
+                {
+                    listener.invoke(event);
+                }
             }
         }
         catch (Throwable throwable)
@@ -370,13 +393,23 @@ public class EventBus implements IEventExceptionHandler
 
         @Override
         public void invoke(Event e) {
+            invokeDirect(e);
+        }
+
+        /** What {@link #invoke} does, for the bus's loop; the record is final, so the call has one target. */
+        void invokeDirect(Event e) {
             var loader = Loader.instance();
             var old = loader.activeModContainer();
 
             loader.setActiveModContainer(owner);
             ((IContextSetter) e).setModContainer(owner);
 
-            listener.invoke(e);
+            // Same reason as in post(): what is behind this is nearly always an ASMEventHandler.
+            if (listener.getClass() == ASMEventHandler.class) {
+                ((ASMEventHandler) listener).invokeDirect(e);
+            } else {
+                listener.invoke(e);
+            }
 
             loader.setActiveModContainer(old);
         }
