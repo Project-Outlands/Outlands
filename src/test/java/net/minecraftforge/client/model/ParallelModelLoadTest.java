@@ -34,6 +34,40 @@ public class ParallelModelLoadTest {
     }
 
     @Test
+    public void aSubmittedTaskRunsNextToTheIndexedWork() throws Exception {
+        if (!ParallelModelLoad.isEnabled()) {
+            return; // a single core machine has nothing to show
+        }
+
+        CountDownLatch submittedStarted = new CountDownLatch(1);
+        CountDownLatch releaseSubmitted = new CountDownLatch(1);
+        java.util.concurrent.CompletableFuture<Void> submitted = ParallelModelLoad.submit(() -> {
+            submittedStarted.countDown();
+
+            try {
+                releaseSubmitted.await();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        });
+
+        // The indexed work cannot get past its body until the submitted task is running, and the submitted task is
+        // not released until the indexed work is done: only running them side by side gets through this.
+        ParallelModelLoad.run(1, null, index -> "", index -> {
+            try {
+                if (!submittedStarted.await(30, java.util.concurrent.TimeUnit.SECONDS)) {
+                    throw new IllegalStateException("the submitted task did not start");
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        });
+
+        releaseSubmitted.countDown();
+        submitted.join();
+    }
+
+    @Test
     public void theWorkReallyRunsOnMoreThanOneThread() {
         if (!ParallelModelLoad.isEnabled()) {
             return; // a single core machine has nothing to show

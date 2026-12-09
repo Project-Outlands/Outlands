@@ -131,6 +131,14 @@ public class OBJModel implements IModel
         return new OBJBakedModel(this, state, format, builder.build());
     }
 
+    @Override
+    public boolean isThreadSafe()
+    {
+        // It reads the material library it was built with and the sprites it is handed, and hands back a baked model
+        // of its own; nothing it was given is written to.
+        return true;
+    }
+
     public MaterialLibrary getMatLib()
     {
         return this.matLib;

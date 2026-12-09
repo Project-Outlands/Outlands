@@ -110,11 +110,13 @@ public class ModelLoaderRegistry
      * <p>The loaders the loader itself ships are audited for this: each of them reads a file, builds an object and
      * hands it over, and the state they keep - the set of domains they answer for - is filled before any model is
      * loaded. Every other loader belongs to a mod, and what a mod does in there is not ours to know, so those run one
-     * at a time: they hold the same lock, but they do not hold each other's model loading up.
+     * at a time: they hold the same lock, but they do not hold each other's model loading up - unless they say they
+     * are thread safe themselves, which a mod that knows its loader only reads can do.
      */
     static boolean isThreadSafe(ICustomModelLoader loader)
     {
-        return loader == B3DLoader.INSTANCE
+        return loader instanceof IThreadSafeModelLoader
+            || loader == B3DLoader.INSTANCE
             || loader == OBJLoader.INSTANCE
             || loader == ModelFluid.FluidLoader.INSTANCE
             || loader == ItemLayerModel.Loader.INSTANCE

@@ -92,6 +92,40 @@ public final class MultiLayerModel implements IModel
     }
 
     @Override
+    public boolean isThreadSafe()
+    {
+        // It bakes the models its layers name, so it is only as safe as they are.
+        for (IModel model : getSubModels())
+        {
+            if (!model.isThreadSafe())
+            {
+                return false;
+            }
+        }
+
+        IModel missing = ModelLoaderRegistry.getMissingModel();
+        return missing == null || missing.isThreadSafe();
+    }
+
+    /** The models the layers name, as {@link #bake} resolves them. */
+    List<IModel> getSubModels()
+    {
+        List<IModel> subModels = new java.util.ArrayList<>(models.size());
+
+        for (ModelResourceLocation location : models.values())
+        {
+            IModel model = ModelLoaderRegistry.getModelOrLogError(location, "Couldn't load MultiLayerModel dependency: " + location);
+
+            if (model != null)
+            {
+                subModels.add(model);
+            }
+        }
+
+        return subModels;
+    }
+
+    @Override
     public MultiLayerModel process(ImmutableMap<String, String> customData)
     {
         ImmutableMap.Builder<Optional<BlockRenderLayer>, ModelResourceLocation> builder = ImmutableMap.builder();

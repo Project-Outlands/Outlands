@@ -195,9 +195,9 @@ public final class ModelLoader extends ModelBakery
         }
         else
         {
-            // The models that belong to a mod are baked one at a time, and the ones the loader ships are baked
-            // together. Asking for the lock once per model made eleven threads spend more time handing it over
-            // than baking, so the mod's models are baked in one go under one lock.
+            // The models that belong to a mod are baked one at a time, on a thread of their own, and the ones the
+            // loader ships are baked together around them. Asking for the lock once per model made eleven threads
+            // spend more time handing it over than baking, so the mod's models are baked in one go under one lock.
             final List<IModel> safe = new java.util.ArrayList<>();
             final List<IModel> unsafe = new java.util.ArrayList<>();
 
@@ -218,22 +218,25 @@ public final class ModelLoader extends ModelBakery
             FancyMissingModel.prepare(DefaultVertexFormats.ITEM);
 
             long parallelAt = System.nanoTime();
-            ParallelModelLoad.run(safe.size(), bakeBar,
-                index -> bakeMessage(models, safe.get(index)),
-                index -> bakeModel(safe.get(index), missingModel, missingBaked, bakedModels, models));
-            long serialAt = System.nanoTime();
 
-            if (!unsafe.isEmpty())
+            // The mod models take about as long as all the others together, and baking them after those wasted that
+            // time: they are one thread's work whatever thread it is, so they go on the pool next to the rest
+            // instead. The lock they take is the loader lock, held for the whole run as before, so a model that
+            // loads another one while they bake waits for them - which is what it would have done anyway.
+            final java.util.concurrent.atomic.AtomicInteger modBaked = new java.util.concurrent.atomic.AtomicInteger();
+            final long[] modTook = new long[1];
+            java.util.concurrent.CompletableFuture<Void> modModels = unsafe.isEmpty() ? null : ParallelModelLoad.submit(() ->
             {
+                long started = System.nanoTime();
+
                 try
                 {
                     ModelLoaderRegistry.withUnsafeHeldOff(() ->
                     {
                         for (IModel model : unsafe)
                         {
-                            // The bar was pushed for every model, so the ones baked here have to move it as well.
-                            bakeBar.step(bakeMessage(models, model));
                             bakeModel(model, missingModel, missingBaked, bakedModels, models);
+                            modBaked.incrementAndGet();
                         }
 
                         return null;
@@ -243,13 +246,52 @@ public final class ModelLoader extends ModelBakery
                 {
                     FMLLog.log.error("Exception baking the models of a mod:", e);
                 }
+
+                modTook[0] = System.nanoTime() - started;
+            });
+
+            ParallelModelLoad.run(safe.size(), bakeBar,
+                index -> bakeMessage(models, safe.get(index)),
+                index -> bakeModel(safe.get(index), missingModel, missingBaked, bakedModels, models));
+
+            long parallelDone = System.nanoTime();
+
+            if (modModels != null)
+            {
+                // The bar was pushed for every model, so the ones baked on the other thread have to move it as
+                // well - from here, since stepping it pumps the window and is not something to do off this thread.
+                int stepped = 0;
+
+                while (!modModels.isDone())
+                {
+                    int finished = modBaked.get();
+
+                    while (stepped < finished)
+                    {
+                        bakeBar.step(bakeMessage(models, unsafe.get(stepped)));
+                        stepped++;
+                    }
+
+                    java.util.concurrent.locks.LockSupport.parkNanos(500_000L);
+                }
+
+                int finished = modBaked.get();
+
+                while (stepped < finished)
+                {
+                    bakeBar.step(bakeMessage(models, unsafe.get(stepped)));
+                    stepped++;
+                }
+
+                modModels.join();
             }
 
             long serialDone = System.nanoTime();
             // Worth two lines: the two halves take very different times, and which half a model lands in is decided
             // by a flag nobody can see from the outside.
-            FMLLog.log.info("Baking: {} thread-safe models in {} ms, {} other models in {} ms",
-                safe.size(), (serialAt - parallelAt) / 1_000_000L, unsafe.size(), (serialDone - serialAt) / 1_000_000L);
+            FMLLog.log.info("Baking: {} thread-safe models in {} ms, {} other models in {} ms on a thread of their own, {} ms in all",
+                safe.size(), (parallelDone - parallelAt) / 1_000_000L, unsafe.size(), modTook[0] / 1_000_000L,
+                (serialDone - parallelAt) / 1_000_000L);
 
             if (!unsafe.isEmpty())
             {
@@ -353,6 +395,11 @@ public final class ModelLoader extends ModelBakery
         if (model instanceof MultiModel)
         {
             return ((MultiModel) model).getSubModels();
+        }
+
+        if (model instanceof MultiLayerModel)
+        {
+            return ((MultiLayerModel) model).getSubModels();
         }
 
         return java.util.Collections.emptyList();

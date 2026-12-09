@@ -39,6 +39,17 @@ final class ParallelModelLoad {
     }
 
     /**
+     * Runs {@code body} on the pool, next to whatever {@link #run} is doing.
+     *
+     * <p>For work that has to stay on one thread and is long enough to be worth not waiting for: it takes a worker
+     * of its own for as long as it runs, and the indexed work goes on around it.
+     */
+    static java.util.concurrent.CompletableFuture<Void> submit(Runnable body)
+    {
+        return java.util.concurrent.CompletableFuture.runAsync(body, POOL);
+    }
+
+    /**
      * Runs {@code body} for every index below {@code count}.
      *
      * @param bar     the bar to move along, or {@code null} when there is none
