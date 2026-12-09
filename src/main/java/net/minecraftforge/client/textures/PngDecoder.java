@@ -40,10 +40,6 @@ public final class PngDecoder
             throw new IOException("Not a readable image");
         }
 
-        int width = image.getWidth();
-        int height = image.getHeight();
-        int[] argb = new int[width * height];
-        image.getRGB(0, 0, width, height, argb, 0, width);
-        return new Decoded(width, height, argb);
+        return new Decoded(image.getWidth(), image.getHeight(), ImagePixels.of(image));
     }
 }

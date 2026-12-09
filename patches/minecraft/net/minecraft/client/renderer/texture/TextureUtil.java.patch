@@ -320,16 +320,28 @@
          if (mipmapLevels >= 0)
          {
              GlStateManager.glTexParameteri(3553, 33085, mipmapLevels);
-@@ -244,7 +289,7 @@
+@@ -244,7 +289,10 @@
          int i = p_110993_0_.getWidth();
          int j = p_110993_0_.getHeight();
          int k = 4194304 / i;
 -        int[] aint = new int[k * i];
 +        int[] aint = uploadScratch(k * i);
++        // The pixels are taken the cheap way for the types ImageIO hands out; getRGB goes through the colour model
++        // once per pixel for most of them.
++        int[] pixels = net.minecraftforge.client.textures.ImagePixels.of(p_110993_0_);
          setTextureBlurred(p_110993_3_);
          setTextureClamped(p_110993_4_);
  
-@@ -336,6 +381,18 @@
+@@ -253,7 +301,7 @@
+             int i1 = l / i;
+             int j1 = Math.min(k, j - i1);
+             int k1 = i * j1;
+-            p_110993_0_.getRGB(0, i1, i, j1, aint, 0, i);
++            System.arraycopy(pixels, l, aint, 0, k1);
+             copyToBuffer(aint, k1);
+             GlStateManager.glTexSubImage2D(3553, 0, p_110993_1_, p_110993_2_ + i1, i, j1, 32993, 33639, DATA_BUFFER);
+         }
+@@ -336,6 +384,18 @@
          }
      }
  
@@ -348,7 +360,7 @@
      public static BufferedImage readBufferedImage(InputStream imageStream) throws IOException
      {
          try
-@@ -400,13 +457,5 @@
+@@ -400,13 +460,5 @@
          }
  
          MISSING_TEXTURE.updateDynamicTexture();
