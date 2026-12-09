@@ -31,9 +31,12 @@ import org.objectweb.asm.Type;
 
 public class ASMEventHandler implements IEventListener
 {
-    private static final boolean GETCONTEXT = Boolean.parseBoolean(System.getProperty("fml.LogContext", "false"));
+    static final boolean GETCONTEXT = Boolean.parseBoolean(System.getProperty("fml.LogContext", "false"));
 
+    /** The listener itself. Never null: the factory hands back a lambda or throws. */
     private final Consumer<Event> handler;
+    /** What the event's generic type has to be for this listener to want it; null when it takes any. */
+    private final java.lang.reflect.Type filter;
     private final SubscribeEvent subInfo;
     private final ModContainer owner;
     private final String readable;
@@ -50,21 +53,14 @@ public class ASMEventHandler implements IEventListener
         subInfo = method.getAnnotation(SubscribeEvent.class);
         readable = "ASM: " + target + " " + method.getName() + Type.getMethodDescriptor(method);
 
-        var rawHandler = EventListenerFactory.createRawListener(
+        this.handler = EventListenerFactory.createRawListener(
             method,
             Modifier.isStatic(method.getModifiers()),
             target
         );
-        if (isGeneric && method.getGenericParameterTypes()[0] instanceof ParameterizedType parameterized) {
-            var filter = parameterized.getActualTypeArguments()[0];
-            this.handler = event -> {
-                if (filter == ((IGenericEvent<?>) event).getGenericType()) {
-                    rawHandler.accept(event);
-                }
-            };
-        } else {
-            this.handler = rawHandler;
-        }
+        this.filter = isGeneric && method.getGenericParameterTypes()[0] instanceof ParameterizedType parameterized
+            ? parameterized.getActualTypeArguments()[0]
+            : null;
     }
 
     @Override
@@ -84,19 +80,37 @@ public class ASMEventHandler implements IEventListener
     {
         if (GETCONTEXT)
             ThreadContext.put("mod", owner == null ? "" : owner.getName());
-        if (handler != null)
+        // isCanceled() is a field read, isCancelable() resolves the event class through a
+        // ClassValue. An event that was never cancelled is dispatched either way, so asking the
+        // cheap one first keeps the lookup off the path every event takes. The three terms are
+        // ORed, so the order does not change the answer.
+        if (!event.isCanceled() || !event.isCancelable() || subInfo.receiveCanceled())
         {
-            // isCanceled() is a field read, isCancelable() resolves the event class through a
-            // ClassValue. An event that was never cancelled is dispatched either way, so asking the
-            // cheap one first keeps the lookup off the path every event takes. The three terms are
-            // ORed, so the order does not change the answer.
-            if (!event.isCanceled() || !event.isCancelable() || subInfo.receiveCanceled())
+            if (filter == null || filter == ((IGenericEvent<?>) event).getGenericType())
             {
                 handler.accept(event);
             }
         }
         if (GETCONTEXT)
             ThreadContext.remove("mod");
+    }
+
+    /** The listener itself, for {@link EventDispatcherFactory}. */
+    final Consumer<Event> handler()
+    {
+        return handler;
+    }
+
+    /** What the event's generic type has to be for this listener to want it; null when it takes any. */
+    final java.lang.reflect.Type filter()
+    {
+        return filter;
+    }
+
+    /** Whether this listener still wants an event that was cancelled. */
+    final boolean receiveCanceled()
+    {
+        return subInfo.receiveCanceled();
     }
 
     public EventPriority getPriority()

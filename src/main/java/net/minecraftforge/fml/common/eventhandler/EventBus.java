@@ -326,7 +326,26 @@ public class EventBus implements IEventExceptionHandler
     {
         if (shutdown) return false;
 
-        IEventListener[] listeners = event.getListenerList().getListeners(busID);
+        ListenerList list = event.getListenerList();
+        EventDispatcher dispatcher = list.getDispatcher(busID);
+        if (dispatcher != null)
+        {
+            // Generated for this list: each listener's Consumer.accept is in a call site of its own, where the loop
+            // below has one call site for all of them.
+            try
+            {
+                dispatcher.dispatch(event);
+            }
+            catch (Throwable throwable)
+            {
+                exceptionHandler.handleException(this, event, list.getListeners(busID), dispatcher.failedIndex(), throwable);
+                Throwables.throwIfUnchecked(throwable);
+                throw new RuntimeException(throwable);
+            }
+            return event.isCanceled() && event.isCancelable();
+        }
+
+        IEventListener[] listeners = list.getListeners(busID);
         int index = 0;
         try
         {
@@ -386,7 +405,7 @@ public class EventBus implements IEventExceptionHandler
         }
     }
 
-    private record ContextSetterEventListener(
+    record ContextSetterEventListener(
         @Nullable ModContainer owner,
         IEventListener listener
     ) implements IEventListener {

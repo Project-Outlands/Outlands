@@ -288,6 +288,226 @@ public class EventBusTest {
             List.of("lambda:HIGHEST", "method:NORMAL", "override", "super:NORMAL", "lambda:LOWEST"), order);
     }
 
+    /** Every scenario below runs twice: through the generated dispatcher, and through the loop in post(). */
+    private static void forEachDispatchMode(java.util.function.Consumer<String> body) {
+        for (boolean dispatchers : new boolean[]{true, false}) {
+            String mode = dispatchers ? "dispatcher" : "loop";
+            EventDispatcherFactory.enabled = dispatchers;
+            try {
+                body.accept(mode);
+            } finally {
+                EventDispatcherFactory.enabled = true;
+            }
+        }
+    }
+
+    @Test
+    public void aListOfModListenersGetsADispatcher() throws Exception {
+        var order = new java.util.ArrayList<String>();
+        Method method = Recorder.class.getDeclaredMethod("onEvent", ExampleEvent.class);
+        ASMEventHandler handler = new ASMEventHandler(new Recorder(order, "a"), method, null);
+
+        // Stated on its own: a dispatcher that could not be built here would make every other test pass
+        // without testing one.
+        EventDispatcher dispatcher = EventDispatcherFactory.create(new IEventListener[]{EventPriority.NORMAL, handler});
+        Assertions.assertNotNull(dispatcher);
+
+        dispatcher.dispatch(new ExampleEvent());
+        Assertions.assertEquals(List.of("a:NORMAL"), order);
+        Assertions.assertEquals(1, dispatcher.failedIndex());
+
+        // Nothing to specialize in a list without a mod listener.
+        Assertions.assertNull(EventDispatcherFactory.create(new IEventListener[]{EventPriority.NORMAL, e -> { }}));
+    }
+
+    @Test
+    public void dispatchersAndTheLoopAgreeOnEveryKindOfListener() {
+        forEachDispatchMode(mode -> {
+            try {
+                var bus = new EventBus();
+                var order = new java.util.ArrayList<String>();
+
+                // A mod listener, which is exactly an ASMEventHandler: the kind the dispatcher specializes.
+                bus.register(new Recorder(order, "method"));
+                // A subclass that overrode invoke(): it has to be called through the interface either way.
+                Method method = Recorder.class.getDeclaredMethod("onEvent", ExampleEvent.class);
+                bus.addListener(ExampleEvent.class, EventPriority.NORMAL, new OverridingHandler(new Recorder(order, "super"), method), null);
+                // Plain listeners, and with them the phase markers the baked list is interleaved with.
+                bus.addListener(ExampleEvent.class, EventPriority.LOWEST, e -> order.add("lambda:" + e.getPhase()), null);
+                bus.addListener(ExampleEvent.class, EventPriority.HIGHEST, e -> order.add("lambda:" + e.getPhase()), null);
+
+                bus.post(new ExampleEvent());
+
+                Assertions.assertEquals(
+                    List.of("lambda:HIGHEST", "method:NORMAL", "override", "super:NORMAL", "lambda:LOWEST"), order, mode);
+            } catch (Exception e) {
+                throw new RuntimeException(e);
+            }
+        });
+    }
+
+    @Test
+    public void aCancelledEventSkipsWhatItSkippedBefore() {
+        forEachDispatchMode(mode -> {
+            var bus = new EventBus();
+            var order = new java.util.ArrayList<String>();
+            Cancelling listeners = new Cancelling(order);
+            bus.register(listeners);
+
+            listeners.cancel = true;
+            Assertions.assertTrue(bus.post(new CancelableEvents.CancelableEvent()), mode);
+            Assertions.assertEquals(List.of("cancel", "receives"), order, mode);
+
+            order.clear();
+            listeners.cancel = false;
+            Assertions.assertFalse(bus.post(new CancelableEvents.CancelableEvent()), mode);
+            Assertions.assertEquals(List.of("cancel", "skipped", "receives", "lowest"), order, mode);
+        });
+    }
+
+    @Test
+    public void genericListenersOnlyGetTheirOwnType() {
+        forEachDispatchMode(mode -> {
+            var bus = new EventBus();
+            var order = new java.util.ArrayList<String>();
+            bus.register(new GenericListeners(order));
+
+            bus.post(new GenericExample());
+
+            Assertions.assertEquals(List.of("example"), order, mode);
+        });
+    }
+
+    @Test
+    public void aThrowingListenerIsReportedWithItsIndex() {
+        forEachDispatchMode(mode -> {
+            var order = new java.util.ArrayList<String>();
+            var reported = new java.util.ArrayList<Object>();
+            var bus = new EventBus((b, event, listeners, index, throwable) -> {
+                reported.add(index);
+                reported.add(listeners[index]);
+                reported.add(throwable);
+            });
+            bus.register(new Throwing(order));
+
+            // highest marker, first, normal marker, boom, lowest marker, last
+            var thrown = Assertions.assertThrows(IllegalStateException.class, () -> bus.post(new ExampleEvent()), mode);
+
+            Assertions.assertEquals(List.of("first", "boom"), order, mode);
+            Assertions.assertEquals(3, reported.get(0), mode);
+            Assertions.assertSame(thrown, reported.get(2), mode);
+            Assertions.assertTrue(reported.get(1).toString().contains("boom"), mode);
+        });
+    }
+
+    @Test
+    public void changingTheListRebuildsTheDispatcher() {
+        forEachDispatchMode(mode -> {
+            var bus = new EventBus();
+            var order = new java.util.ArrayList<String>();
+            Recorder a = new Recorder(order, "a");
+            Recorder b = new Recorder(order, "b");
+
+            bus.register(a);
+            bus.register(b);
+            bus.post(new ExampleEvent());
+
+            bus.unregister(a);
+            bus.post(new ExampleEvent());
+
+            bus.register(new Recorder(order, "c"));
+            bus.post(new ExampleEvent());
+
+            Assertions.assertEquals(
+                List.of("a:NORMAL", "b:NORMAL", "b:NORMAL", "b:NORMAL", "c:NORMAL"), order, mode);
+        });
+    }
+
+    public static class Cancelling {
+        final List<String> order;
+        boolean cancel = true;
+
+        public Cancelling(List<String> order) {
+            this.order = order;
+        }
+
+        @SubscribeEvent(priority = EventPriority.HIGHEST)
+        public void cancel(CancelableEvents.CancelableEvent event) {
+            order.add("cancel");
+            if (cancel) {
+                event.setCanceled(true);
+            }
+        }
+
+        @SubscribeEvent(priority = EventPriority.NORMAL)
+        public void skipped(CancelableEvents.CancelableEvent event) {
+            order.add("skipped");
+        }
+
+        @SubscribeEvent(priority = EventPriority.NORMAL, receiveCanceled = true)
+        public void receives(CancelableEvents.CancelableEvent event) {
+            order.add("receives");
+        }
+
+        @SubscribeEvent(priority = EventPriority.LOWEST)
+        public void lowest(CancelableEvents.CancelableEvent event) {
+            order.add("lowest");
+        }
+    }
+
+    public static class GenericExample extends GenericEvent<ExampleEvent> {
+        public GenericExample() {
+            super(ExampleEvent.class);
+        }
+    }
+
+    public static class GenericListeners {
+        final List<String> order;
+
+        public GenericListeners(List<String> order) {
+            this.order = order;
+        }
+
+        @SubscribeEvent
+        public void onExample(GenericEvent<ExampleEvent> event) {
+            order.add("example");
+        }
+
+        @SubscribeEvent
+        public void onString(GenericEvent<String> event) {
+            order.add("string");
+        }
+
+        @SubscribeEvent
+        public void onAnything(GenericEvent<?> event) {
+            order.add("anything");
+        }
+    }
+
+    public static class Throwing {
+        final List<String> order;
+
+        public Throwing(List<String> order) {
+            this.order = order;
+        }
+
+        @SubscribeEvent(priority = EventPriority.HIGHEST)
+        public void first(ExampleEvent event) {
+            order.add("first");
+        }
+
+        @SubscribeEvent(priority = EventPriority.NORMAL)
+        public void boom(ExampleEvent event) {
+            order.add("boom");
+            throw new IllegalStateException("boom");
+        }
+
+        @SubscribeEvent(priority = EventPriority.LOWEST)
+        public void last(ExampleEvent event) {
+            order.add("last");
+        }
+    }
+
     public static class Recorder {
         final List<String> order;
         private final String name;

@@ -140,6 +140,18 @@ public class ListenerList
         return lists[id].getListeners();
     }
 
+    /**
+     * The dispatcher for this bus, generated on first use and thrown away when the list changes.
+     *
+     * @return the dispatcher, or {@code null} when this list has none and {@link #getListeners(int)} is what to
+     *         walk
+     */
+    @Nullable
+    EventDispatcher getDispatcher(int id)
+    {
+        return lists[id].getDispatcher();
+    }
+
     public void register(int id, EventPriority priority, IEventListener listener)
     {
         lists[id].register(priority, listener);
@@ -165,6 +177,9 @@ public class ListenerList
 
         private boolean rebuild = true;
         private IEventListener[] listeners;
+        /** Built on the first post and dropped whenever the listeners are rebuilt; see {@link #getDispatcher()}. */
+        private volatile EventDispatcher dispatcher;
+        private boolean noDispatcher;
         private final ArrayList<IEventListener>[] priorities;
         private ListenerListInst parent;
         private List<ListenerListInst> children;
@@ -180,6 +195,7 @@ public class ListenerList
             Arrays.fill(priorities, null);
             parent = null;
             listeners = null;
+            dispatcher = null;
             if (children != null)
                 children.clear();
         }
@@ -236,6 +252,25 @@ public class ListenerList
             return listeners;
         }
 
+        /**
+         * @return a generated dispatcher for the baked list, or null when there is none to have: a list of nothing
+         *         but phase markers and plain listeners, a dispatcher that could not be built, or one that is turned
+         *         off
+         */
+        @Nullable
+        EventDispatcher getDispatcher()
+        {
+            if (shouldRebuild()) buildCache();
+            EventDispatcher baked = dispatcher;
+            if (baked == null && !noDispatcher)
+            {
+                baked = EventDispatcherFactory.create(listeners);
+                noDispatcher = baked == null;
+                dispatcher = baked;
+            }
+            return baked;
+        }
+
         protected boolean shouldRebuild()
         {
             return rebuild;// || (parent != null && parent.shouldRebuild());
@@ -279,6 +314,8 @@ public class ListenerList
                 }
             }
             listeners = ret.toArray(EMPTY_LISTENER_ARRAY);
+            dispatcher = null;
+            noDispatcher = false;
             rebuild = false;
         }
 
