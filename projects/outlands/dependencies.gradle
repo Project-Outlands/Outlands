@@ -47,7 +47,7 @@ configurations {
 }
 
 // Also expanded into mixin.info by build.gradle, so it is named once here rather than twice.
-ext.mixinVersion = '0.17.10+mixin.0.8.7'
+ext.mixinVersion = '0.17.11+mixin.0.8.7'
 
 dependencies {
     lwjglMinimumApi "org.lwjgl:lwjgl-opengl:$props.lwjgl_minimum_version"
