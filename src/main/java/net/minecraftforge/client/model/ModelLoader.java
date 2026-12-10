@@ -74,6 +74,7 @@ import net.minecraft.util.ResourceLocation;
 import net.minecraft.util.registry.IRegistry;
 import net.minecraftforge.client.model.animation.AnimationItemOverrideList;
 import net.minecraftforge.client.model.animation.ModelBlockAnimation;
+import net.minecraftforge.common.ForgeModContainer;
 import net.minecraftforge.common.model.IModelState;
 import net.minecraftforge.common.model.Models;
 import net.minecraftforge.common.model.TRSRTransformation;
@@ -132,14 +133,6 @@ public final class ModelLoader extends ModelBakery
         return isLoading;
     }
 
-    /**
-     * Whether the models are loaded on more than one thread.
-     *
-     * <p>Turning this off makes a start slower, but it is the way out when a mod's model loader does something that
-     * does not survive two threads - the log then says which model it was.
-     */
-    public static boolean parallelModelLoading = true;
-
     private final boolean enableVerboseMissingInfo = FMLLaunchHandler.isDeobfuscatedEnvironment() || Boolean.parseBoolean(System.getProperty("forge.verboseMissingModelLogging", "false"));
     private final int verboseMissingInfoCount = Integer.parseInt(System.getProperty("forge.verboseMissingModelLoggingCount", "5"));
 
@@ -183,7 +176,7 @@ public final class ModelLoader extends ModelBakery
 
         final List<IModel> toBake = new java.util.ArrayList<>(models.keySet());
 
-        if (!parallelModelLoading)
+        if (!ForgeModContainer.parallelModelLoading)
         {
             for (IModel model : toBake)
             {
@@ -492,7 +485,7 @@ public final class ModelLoader extends ModelBakery
 
         BlockStateMapper mapper = this.blockModelShapes.getBlockStateMapper();
 
-        if (!parallelModelLoading)
+        if (!ForgeModContainer.parallelModelLoading)
         {
             for (Block block : blocks)
             {
@@ -601,7 +594,7 @@ public final class ModelLoader extends ModelBakery
 
         ProgressBar itemBar = ProgressManager.push("ModelLoader: items", items.size(), false, net.minecraftforge.client.LoadingTracker.Phase.RELOAD_ITEMS);
 
-        if (!parallelModelLoading)
+        if (!ForgeModContainer.parallelModelLoading)
         {
             for (Item item : items)
             {

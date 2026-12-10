@@ -57,6 +57,7 @@ import net.minecraft.util.text.TextFormatting;
 import net.minecraftforge.client.event.RenderGameOverlayEvent;
 import net.minecraftforge.client.event.RenderGameOverlayEvent.ElementType;
 import net.minecraftforge.common.ForgeHooks;
+import net.minecraftforge.common.ForgeModContainer;
 import net.minecraftforge.common.MinecraftForge;
 
 import org.lwjgl.opengl.GL11;
@@ -95,6 +96,14 @@ public class GuiIngameForge extends GuiIngame
     public static boolean renderExperiance = true;
     public static boolean renderJumpBar = true;
     public static boolean renderObjective = true;
+
+    static
+    {
+        // The config is synced before any mod's mixins exist, so the sync must not be what loads this class: it keeps
+        // the HUD settings in ForgeModContainer, and this class takes them when the game first loads it.
+        ForgeModContainer.applyHudSettings();
+        ForgeModContainer.hudInitialised = true;
+    }
 
     public static int left_height = 39;
     public static int right_height = 39;
