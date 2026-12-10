@@ -9,6 +9,8 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.List;
+import java.util.Set;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CyclicBarrier;
 import java.util.jar.JarEntry;
@@ -17,6 +19,8 @@ import java.util.jar.JarOutputStream;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+
+import top.outlands.foundation.boot.ClassPathIndex;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -246,5 +250,77 @@ class NestedLibraryJarsTest {
         assertTrue(failures.isEmpty(), "every reader has to succeed: " + failures);
         assertEquals(readers, results.size());
         assertTrue(results.stream().allMatch(r -> r.equals("a") || r.equals("b")), "unexpected contents: " + results);
+    }
+
+    /** A walk over the class path asks every bundled library for names it does not have; that has to cost a probe. */
+    @Test
+    void aMissDoesNotOpenTheJar(@TempDir Path dir) throws IOException {
+        Path outer = outerWithInner(dir, "META-INF/libraries/inner.jar", "hello.txt", "hi");
+        URL base = NestedLibraryJars.urlFor(outer.toFile(), "META-INF/libraries/inner.jar");
+
+        assertThrows(IOException.class, () -> new URL(base, "nope.txt").openStream());
+        assertEquals(0, NestedLibraryJars.openFileSystems(), "a name the jar does not have must not open anything");
+
+        try (var in = new URL(base, "hello.txt").openStream()) {
+            assertEquals("hi", new String(in.readAllBytes(), StandardCharsets.UTF_8));
+        }
+        assertEquals(2, NestedLibraryJars.openFileSystems(), "reading it opens the outer jar and the one inside");
+    }
+
+    @Test
+    void theClassPathIndexAnswersFromTheBundledJar(@TempDir Path dir) throws IOException {
+        Path outer = outerWithInner(dir, "META-INF/libraries/inner.jar", "pkg/deep.txt", "deep", "top.txt", "top");
+        URL base = NestedLibraryJars.urlFor(outer.toFile(), "META-INF/libraries/inner.jar");
+
+        assertEquals(Set.of("", "pkg/"), Set.copyOf(NestedLibraryJars.source(base).packages()));
+
+        ClassPathIndex index = new ClassPathIndex(new URL[] {base});
+        assertEquals(-1, index.unknownFrom(), "an entry the index can open is not a barrier");
+        assertEquals(
+                new URL(base, "pkg/deep.txt").toExternalForm(),
+                ((URL) index.lookup("pkg/deep.txt")).toExternalForm());
+        assertNull(index.lookup("pkg/missing.txt"));
+        assertNull(index.lookup("missing.txt"));
+        assertEquals("deep", new String((byte[]) index.read("pkg/deep.txt"), StandardCharsets.UTF_8));
+        assertNull(index.read("pkg/missing.txt"));
+    }
+
+    /** The index has to answer what the class loader would, for a class path that mixes jars and bundled libraries. */
+    @Test
+    void theIndexAgreesWithTheClassLoader(@TempDir Path dir) throws IOException {
+        Path outer = outerWithInner(dir, "META-INF/libraries/inner.jar", "shared/a.txt", "nested", "shared/b.txt", "nested");
+        URL base = NestedLibraryJars.urlFor(outer.toFile(), "META-INF/libraries/inner.jar");
+        URL[] classpath = {
+                jar(dir, "before.jar", "shared/a.txt", "before", "only-before.txt", "before"),
+                base,
+                jar(dir, "after.jar", "shared/b.txt", "after", "only-after.txt", "after")};
+
+        ClassPathIndex index = new ClassPathIndex(classpath);
+        assertEquals(-1, index.unknownFrom());
+        try (URLClassLoader loader = new URLClassLoader(classpath, null)) {
+            for (String path : List.of("shared/a.txt", "shared/b.txt", "only-before.txt", "only-after.txt",
+                    "missing.txt", "shared/missing.txt")) {
+                URL expected = loader.findResource(path);
+                Object actual = index.lookup(path);
+                if (expected == null) {
+                    assertNull(actual, path);
+                } else {
+                    assertEquals(expected.toExternalForm(), ((URL) actual).toExternalForm(), path);
+                }
+            }
+        }
+    }
+
+    /** Writes a plain jar with the given name/content pairs. */
+    private static URL jar(Path dir, String name, String... entries) throws IOException {
+        Path file = dir.resolve(name);
+        try (JarOutputStream out = new JarOutputStream(Files.newOutputStream(file))) {
+            for (int i = 0; i < entries.length; i += 2) {
+                out.putNextEntry(new JarEntry(entries[i]));
+                out.write(entries[i + 1].getBytes(StandardCharsets.UTF_8));
+                out.closeEntry();
+            }
+        }
+        return file.toUri().toURL();
     }
 }

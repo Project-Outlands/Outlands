@@ -12,14 +12,24 @@ import java.nio.file.FileSystems;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
+import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.locks.ReadWriteLock;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
+import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
-import java.util.stream.Stream;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
 
 import javax.annotation.Nullable;
+
+import top.outlands.foundation.boot.ArchiveIndex;
+import top.outlands.foundation.boot.ArchiveSet;
+import top.outlands.foundation.boot.ClassPathIndex;
+import top.outlands.foundation.boot.ClassPathSource;
 
 /**
  * Serves a jar that is bundled inside another jar straight to the class loader, so it never has to be written to disk.
@@ -60,10 +70,19 @@ public final class NestedLibraryJars {
 
     /** Every jar that has been opened, by the key that names it: an outer jar, or an outer jar and the entry in it. */
     private static final Map<String, Opened> JARS = new ConcurrentHashMap<>();
+    /** What the bundled jars hold, by the same key; read from the outer jar, so that a miss opens nothing. */
+    private static final Map<String, NestedIndex> INDEXES = new ConcurrentHashMap<>();
     /** One lock per jar, so that two threads after the same jar open it once. */
     private static final Map<String, Object> OPENING = new ConcurrentHashMap<>();
     /** Jars may be opened at the same time; closing all of them has to wait until none is being opened. */
     private static final ReadWriteLock LIFECYCLE = new ReentrantReadWriteLock();
+
+    static {
+        // A class path index has to know how to open an entry of this protocol before the first one is added to a
+        // class path, or everything after it becomes unknown. Nothing can add one before urlFor has built it, and
+        // building it initializes this class, so registering here is early enough.
+        ClassPathIndex.registerSourceFactory(PROTOCOL, NestedLibraryJars::source);
+    }
 
     private NestedLibraryJars() {}
 
@@ -158,6 +177,7 @@ public final class NestedLibraryJars {
                 }
             }
             JARS.clear();
+            INDEXES.clear();
             OPENING.clear();
             ENTRIES.clear();
         } finally {
@@ -185,7 +205,7 @@ public final class NestedLibraryJars {
                 opened = JARS.get(key);
                 if (opened == null) {
                     FileSystem fileSystem = FileSystems.newFileSystem(jar);
-                    opened = new Opened(fileSystem, nested, nested ? EntryNames.of(fileSystem) : null);
+                    opened = new Opened(fileSystem, nested);
                     JARS.put(key, opened);
                 }
                 return opened;
@@ -196,34 +216,105 @@ public final class NestedLibraryJars {
     }
 
     /**
+     * @return the bundled jar {@code url} names, as the class path index sees it, or null when the URL is not one
+     *
+     * <p>The index asks this when a class path entry of this protocol is added. Null makes the index treat the entry
+     * as unknown, which is the lookup it had before anything was registered.
+     */
+    @Nullable
+    public static ClassPathSource source(URL url) {
+        Location location = parse(url);
+        if (location == null || location.entry.isEmpty()) {
+            return null;
+        }
+        try {
+            return new NestedSource(url, index(location.outerFile, location.entry));
+        } catch (IOException | RuntimeException e) {
+            return null;
+        }
+    }
+
+    /** @return how many file systems are open, which only a test that wants to see what a lookup opened needs */
+    static int openFileSystems() {
+        return JARS.size();
+    }
+
+    /**
+     * @return what the bundled jar {@code entry} of {@code outerFile} holds
+     *
+     * <p>Read from the outer jar, entry by entry, the first time the jar is asked about. A lookup is then a probe in
+     * a table, and a jar nobody reads is never opened - which a walk over the class path, that asks every bundled
+     * library for names most of them do not have, would otherwise do to all of them.
+     */
+    private static NestedIndex index(String outerFile, String entry) throws IOException {
+        String key = outerFile + "!/" + entry;
+        NestedIndex index = INDEXES.get(key);
+        if (index != null) {
+            return index;
+        }
+
+        LIFECYCLE.readLock().lock();
+        try {
+            synchronized (OPENING.computeIfAbsent(key, k -> new Object())) {
+                index = INDEXES.get(key);
+                if (index == null) {
+                    index = NestedIndex.read(outerFile, entry);
+                    INDEXES.put(key, index);
+                }
+                return index;
+            }
+        } finally {
+            LIFECYCLE.readLock().unlock();
+        }
+    }
+
+    /** The three parts of {@code <outer jar>!/<entry>!/<resource>}; the resource is empty for the class path root. */
+    private record Location(String outerFile, String entry, String resource) {}
+
+    @Nullable
+    private static Location parse(URL url) {
+        String path = url.getPath();
+        int entryAt = path.indexOf("!/");
+        if (entryAt < 0) {
+            return null;
+        }
+        int resourceAt = path.lastIndexOf("!/");
+        if (resourceAt == entryAt) {
+            return path.endsWith("!/")
+                    ? new Location(path.substring(0, entryAt), path.substring(entryAt + 2, path.length() - 2), "")
+                    : null;
+        }
+        return new Location(path.substring(0, entryAt), path.substring(entryAt + 2, resourceAt),
+                path.substring(resourceAt + 2));
+    }
+
+    /**
      * Reads {@code <outer jar>!/<entry>!/<resource>}.
      *
-     * <p>Both levels go through zipfs, so the entry being read is decompressed exactly as the jar reader would do it and
-     * nothing is copied to a temporary file on the way.
+     * <p>The names come from the index, which is read from the outer jar; zipfs is only opened for a jar whose bytes
+     * are actually read, so both levels are still decompressed exactly as the jar reader would do it and nothing is
+     * copied to a temporary file on the way.
      */
     private static InputStream open(URL url) throws IOException {
-        String path = url.getPath();
-        int resourceAt = path.lastIndexOf("!/");
-        int entryAt = path.indexOf("!/");
-        if (resourceAt < 0 || entryAt < 0 || resourceAt == entryAt) {
+        Location location = parse(url);
+        if (location == null) {
             throw new IOException("Not a nested jar URL: " + url);
         }
 
-        String outerFile = path.substring(0, entryAt);
-        String entry = path.substring(entryAt + 2, resourceAt);
-        String resource = path.substring(resourceAt + 2);
+        String outerFile = location.outerFile;
+        String entry = location.entry;
+        String resource = location.resource;
         if (resource.isEmpty()) {
             throw new IOException("Not a file inside a nested jar: " + url);
         }
 
         try {
-            Opened outer = opened(outerFile, Path.of(outerFile), false);
-            Path nestedJar = outer.fileSystem.getPath("/" + entry);
-            Opened nested = opened(outerFile + "!/" + entry, nestedJar, true);
-
-            if (!nested.entries.contains(resource)) {
+            if (!index(outerFile, entry).names.contains(resource)) {
                 throw new NoEntry(resource, entry, outerFile);
             }
+
+            Opened outer = opened(outerFile, Path.of(outerFile), false);
+            Opened nested = opened(outerFile + "!/" + entry, outer.fileSystem.getPath("/" + entry), true);
 
             // Read eagerly: the stream is handed to a class loader that may outlive this call and never close it, and a
             // FileSystem channel held open by an unclosed stream is worse than the bytes.
@@ -255,17 +346,105 @@ public final class NestedLibraryJars {
         }
     }
 
-    /** A jar that has been opened: its file system, and - when it is a jar inside another - the names of its files. */
+    /** A jar that has been opened: its file system, and whether it is one that lives inside another. */
     private static final class Opened {
         private final FileSystem fileSystem;
         private final boolean nested;
-        @Nullable
-        private final EntryNames entries;
 
-        private Opened(FileSystem fileSystem, boolean nested, @Nullable EntryNames entries) {
+        private Opened(FileSystem fileSystem, boolean nested) {
             this.fileSystem = fileSystem;
             this.nested = nested;
-            this.entries = entries;
+        }
+    }
+
+    /** A bundled jar as the class path index sees it: what it holds comes from the index, the bytes from the jar. */
+    private static final class NestedSource implements ClassPathSource {
+        private final URL base;
+        private final NestedIndex index;
+
+        private NestedSource(URL base, NestedIndex index) {
+            this.base = base;
+            this.index = index;
+        }
+
+        @Override
+        public List<String> packages() {
+            return index.packages;
+        }
+
+        @Override
+        public URL find(String path) {
+            if (!index.names.contains(path)) {
+                return null;
+            }
+            try {
+                return new URL(base, path);
+            } catch (MalformedURLException e) {
+                return null;
+            }
+        }
+
+        @Override
+        public byte[] read(String path) throws IOException {
+            URL url = find(path);
+            if (url == null) {
+                return null;
+            }
+            try (InputStream in = open(url)) {
+                return in.readAllBytes();
+            }
+        }
+    }
+
+    /**
+     * What a bundled jar holds: its file names as hashes, and the package directories they are in.
+     *
+     * <p>It is read from the outer jar, one entry at a time, so that asking a bundled jar for a name it does not have
+     * - which a walk over the class path does for every library it passes - neither opens a file system nor builds an
+     * exception. The names are hashes because a pack holds hundreds of thousands of them and they are only ever
+     * compared for equality; the package directories, which a lookup has to be able to enumerate, are kept.
+     */
+    private static final class NestedIndex {
+        private final EntryNames names;
+        private final List<String> packages;
+
+        private NestedIndex(EntryNames names, List<String> packages) {
+            this.names = names;
+            this.packages = packages;
+        }
+
+        private static NestedIndex read(String outerFile, String entry) throws IOException {
+            // the class loader's own handle when it has one, so the outer jar is not opened a second time
+            ArchiveIndex shared = ArchiveSet.classPath().of(Path.of(outerFile));
+            JarFile outer = shared != null ? shared.jarFile() : new JarFile(outerFile);
+            try (JarFile owned = shared == null ? outer : null) {
+                JarEntry nestedEntry = outer.getJarEntry(entry);
+                if (nestedEntry == null) {
+                    throw new IOException("No entry " + entry + " in " + outerFile);
+                }
+                try (InputStream in = outer.getInputStream(nestedEntry); ZipInputStream nested = new ZipInputStream(in)) {
+                    long[] hashes = new long[64];
+                    int size = 0;
+                    Set<String> packages = new LinkedHashSet<>();
+                    for (ZipEntry file; (file = nested.getNextEntry()) != null; ) {
+                        if (file.isDirectory()) {
+                            continue;
+                        }
+                        String name = file.getName();
+                        if (size == hashes.length) {
+                            hashes = Arrays.copyOf(hashes, size << 1);
+                        }
+                        hashes[size++] = EntryNames.hash(name);
+                        packages.add(packageOf(name));
+                    }
+                    return new NestedIndex(EntryNames.of(hashes, size), List.copyOf(packages));
+                }
+            }
+        }
+
+        private static String packageOf(String name) {
+            int slash = name.lastIndexOf('/');
+            return slash < 0 ? "" : name.substring(0, slash + 1);
         }
     }
 
@@ -290,13 +469,8 @@ public final class NestedLibraryJars {
     /**
      * The names of the files in a bundled jar, as 64-bit hashes in an open-addressed table.
      *
-     * <p>Asking the file system whether an entry is there costs an exception - zipfs builds a
-     * {@link java.nio.file.NoSuchFileException} with the whole stack under it - and a class path walk asks every
-     * bundled library for a name that most of them do not have. The names are read once, when the jar is opened, so
-     * that such a miss is a probe in this table. Hashes rather than the names themselves: a pack holds hundreds of
-     * thousands of these, and they are only ever compared for equality. A collision can only make the table claim an
-     * entry that is not there, which then fails in the read exactly as it did before; an entry that is there is never
-     * hidden.
+     * <p>A collision can only make the table claim an entry that is not there, which then fails in the read exactly
+     * as it did before; an entry that is there is never hidden.
      */
     private static final class EntryNames {
         private static final long EMPTY = 0L;
@@ -309,20 +483,8 @@ public final class NestedLibraryJars {
             this.mask = table.length - 1;
         }
 
-        /** @return the names of the regular files in {@code fileSystem} */
-        private static EntryNames of(FileSystem fileSystem) throws IOException {
-            long[] names = new long[64];
-            int size = 0;
-            try (Stream<Path> files = Files.find(fileSystem.getPath("/"), Integer.MAX_VALUE, (path, attrs) -> attrs.isRegularFile())) {
-                for (var it = files.iterator(); it.hasNext(); ) {
-                    String name = it.next().toString();
-                    if (size == names.length) {
-                        names = Arrays.copyOf(names, size << 1);
-                    }
-                    names[size++] = hash(name.startsWith("/") ? name.substring(1) : name);
-                }
-            }
-
+        /** @return the names whose hashes are the first {@code size} of {@code hashes} */
+        private static EntryNames of(long[] hashes, int size) {
             int capacity = 16;
             while (capacity - (capacity >>> 2) < size) {
                 capacity <<= 1;
@@ -330,11 +492,11 @@ public final class NestedLibraryJars {
             long[] table = new long[capacity];
             int mask = capacity - 1;
             for (int i = 0; i < size; i++) {
-                int at = (int) names[i] & mask;
+                int at = (int) hashes[i] & mask;
                 while (table[at] != EMPTY) {
                     at = (at + 1) & mask;
                 }
-                table[at] = names[i];
+                table[at] = hashes[i];
             }
             return new EntryNames(table);
         }
