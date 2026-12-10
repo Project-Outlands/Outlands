@@ -171,7 +171,7 @@ dependencies {
     installer 'jakarta.xml.ws:jakarta.xml.ws-api:4.0.3'
     installer 'jakarta.activation:jakarta.activation-api:2.1.4'
     installer 'jakarta.annotation:jakarta.annotation-api:3.0.0'
-    installer 'jakarta.xml.bind:jakarta.xml.bind-api:4.0.5'
+    installer 'jakarta.xml.bind:jakarta.xml.bind-api:4.0.6'
     installer 'jakarta.inject:jakarta.inject-api:2.0.1'
 
     // Logging
