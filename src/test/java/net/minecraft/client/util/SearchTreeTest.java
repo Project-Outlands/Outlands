@@ -5,6 +5,8 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import net.minecraft.util.ResourceLocation;
 
@@ -65,14 +67,35 @@ public class SearchTreeTest
     {
         this.names.put("stone", List.of("stone"));
 
-        SearchTree<String> tree = tree("stone");
+        // recalculate() starts a background build, and that build clears the flag again as soon as it is done - a
+        // one-element tree is indexed in microseconds. Holding the build inside the tooltip pass is what makes the
+        // flag readable: without it the assertion below is a race with the build, and it lost on CI.
+        AtomicBoolean hold = new AtomicBoolean();
+        CountDownLatch released = new CountDownLatch(1);
+        SearchTree<String> tree = new SearchTree<>(
+            element -> {
+                if (hold.get()) {
+                    try {
+                        released.await();
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    }
+                }
+                return this.names.getOrDefault(element, Collections.singletonList(element));
+            },
+            element -> Collections.singletonList(new ResourceLocation(element)));
+        tree.add("stone");
+
         Assertions.assertEquals(List.of(), tree.search("cobble"));
 
         // What a language reload looks like: the same element, a different tooltip.
         this.names.put("stone", List.of("stone", "cobblestone"));
+        hold.set(true);
         tree.recalculate();
 
         Assertions.assertTrue(tree.isStale());
+
+        released.countDown();
         Assertions.assertEquals(List.of("stone"), tree.search("cobble"));
     }
 
