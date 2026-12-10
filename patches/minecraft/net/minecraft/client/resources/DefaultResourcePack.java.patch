@@ -1,6 +1,6 @@
 --- before/net/minecraft/client/resources/DefaultResourcePack.java
 +++ after/net/minecraft/client/resources/DefaultResourcePack.java
-@@ -8,12 +8,15 @@
+@@ -8,19 +8,26 @@
  import java.io.IOException;
  import java.io.InputStream;
  import java.net.URL;
@@ -15,8 +15,10 @@
 +import net.minecraftforge.client.resource.ClasspathJar;
  import net.minecraftforge.fml.relauncher.Side;
  import net.minecraftforge.fml.relauncher.SideOnly;
++import top.outlands.foundation.boot.ActualClassLoader;
++import top.outlands.foundation.boot.ClassPathIndex;
  
-@@ -21,6 +24,8 @@
+ @SideOnly(Side.CLIENT)
  public class DefaultResourcePack implements IResourcePack
  {
      public static final Set<String> DEFAULT_RESOURCE_DOMAINS = ImmutableSet.of("minecraft", "realms");
@@ -25,7 +27,7 @@
      private final ResourceIndex resourceIndex;
  
      public DefaultResourcePack(ResourceIndex resourceIndexIn)
-@@ -59,15 +64,157 @@
+@@ -59,15 +66,215 @@
          return file1 != null && file1.isFile() ? new FileInputStream(file1) : null;
      }
  
@@ -51,6 +53,7 @@
 +    /** How the asset lookups were answered, reported once so the worth of the zip path is not a guess. */
 +    private static final java.util.concurrent.atomic.AtomicInteger JAR_ANSWERS = new java.util.concurrent.atomic.AtomicInteger();
 +    private static final java.util.concurrent.atomic.AtomicInteger CLASSPATH_ANSWERS = new java.util.concurrent.atomic.AtomicInteger();
++    private static final java.util.concurrent.atomic.AtomicInteger INDEX_ANSWERS = new java.util.concurrent.atomic.AtomicInteger();
 +    private static final java.util.concurrent.atomic.AtomicInteger ANSWER_COUNTS_REPORTED = new java.util.concurrent.atomic.AtomicInteger();
 +
 +    /**
@@ -60,13 +63,13 @@
 +     */
 +    private static void reportAnswerCounts()
 +    {
-+        int total = JAR_ANSWERS.get() + CLASSPATH_ANSWERS.get();
++        int total = JAR_ANSWERS.get() + INDEX_ANSWERS.get() + CLASSPATH_ANSWERS.get();
 +        int step = total / 4000;
 +
 +        if (step >= 1 && ANSWER_COUNTS_REPORTED.getAndSet(step) < step)
 +        {
-+            LOGGER.info("Vanilla assets after {} lookups: {} from the client jar as a zip, {} from the class path",
-+                total, JAR_ANSWERS.get(), CLASSPATH_ANSWERS.get());
++            LOGGER.info("Vanilla assets after {} lookups: {} from the client jar as a zip, {} from the class path index, {} from a class path walk",
++                total, JAR_ANSWERS.get(), INDEX_ANSWERS.get(), CLASSPATH_ANSWERS.get());
 +        }
 +    }
 +
@@ -125,7 +128,7 @@
 +
 +            if (found == null)
 +            {
-+                found = DefaultResourcePack.class.getResource(path);
++                found = classpathResource(DefaultResourcePack.class.getClassLoader(), path);
 +                adoptAssetsJar(found);
 +                CLASSPATH_ANSWERS.incrementAndGet();
 +            }
@@ -165,6 +168,63 @@
 +        }
 +    }
 +
++    /**
++     * What {@link Class#getResource(String)} answers for {@code path}, with the class path index standing in for the
++     * walk over the entries the loader itself has.
++     *
++     * <p>{@code Class.getResource} asks the parent loader first and then tries every entry of the loader, which on a
++     * modded class path is a hundred jars and every bundled library, for a file most of them do not have - 123 s of
++     * thread time on a measured start, most of it the parallel model and texture loaders. The index knows which
++     * entries hold the directory the path is in, so it answers the same thing by looking in those; what it cannot
++     * answer still goes the old way.
++     */
++    @Nullable
++    static URL classpathResource(ClassLoader loader, String path)
++    {
++        /* what Class.resolveName hands to the loader */
++        String name;
++
++        if (path.startsWith("/"))
++        {
++            name = path.substring(1);
++        }
++        else
++        {
++            String packageName = DefaultResourcePack.class.getPackageName();
++            name = packageName.isEmpty() ? path : packageName.replace('.', '/') + "/" + path;
++        }
++
++        if (loader == null)
++        {
++            return ClassLoader.getSystemResource(name);
++        }
++
++        if (!(loader instanceof ActualClassLoader))
++        {
++            return loader.getResource(name);
++        }
++
++        ActualClassLoader actual = (ActualClassLoader)loader;
++        /* the parent is not part of the index, and ClassLoader.getResource asks it first */
++        ClassLoader parent = actual.getParent();
++        URL found = parent == null ? null : parent.getResource(name);
++
++        if (found != null)
++        {
++            return found;
++        }
++
++        Object indexed = actual.lookupIndexed(name);
++
++        if (indexed == ClassPathIndex.UNKNOWN)
++        {
++            return actual.getResource(name);
++        }
++
++        INDEX_ANSWERS.incrementAndGet();
++        return (URL)indexed;
++    }
++
      @Nullable
      private InputStream getResourceStream(ResourceLocation location)
      {
@@ -185,7 +245,7 @@
          }
          catch (IOException ioexception)
          {
-@@ -78,7 +225,12 @@
+@@ -78,7 +285,12 @@
      @Override
      public boolean resourceExists(ResourceLocation location)
      {
