@@ -12,11 +12,14 @@ import java.nio.file.FileSystems;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.locks.ReadWriteLock;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
 import java.util.jar.JarEntry;
@@ -25,6 +28,8 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
 import javax.annotation.Nullable;
+
+import net.minecraftforge.fml.common.FMLLog;
 
 import top.outlands.foundation.boot.ArchiveIndex;
 import top.outlands.foundation.boot.ArchiveSet;
@@ -63,6 +68,9 @@ public final class NestedLibraryJars {
 
     /** Set to {@code extract} to go back to writing bundled libraries next to the mods. */
     private static final String MODE_PROPERTY = "outlands.nestedJars";
+
+    /** How many threads prepare the bundled libraries ahead of the first lookup; zero leaves every jar to that lookup. */
+    private static final String PREWARM_PROPERTY = "outlands.nestedJars.prewarm";
 
     private static final Handler HANDLER = new Handler();
     /** Entry lookups, keyed by jar and declared path. Content cannot change under a running game. */
@@ -237,6 +245,65 @@ public final class NestedLibraryJars {
     /** @return how many file systems are open, which only a test that wants to see what a lookup opened needs */
     static int openFileSystems() {
         return JARS.size();
+    }
+
+    /**
+     * Starts reading and opening the bundled libraries {@code mounted} names, on background threads.
+     *
+     * <p>Nothing needs them until a class or an asset is looked up, and the first lookup otherwise pays for its jar on
+     * the thread that asks - the main one, in the middle of loading mods, where a measured start spent 56 s opening
+     * them. A lookup that arrives before its jar is ready waits for that jar and nothing else.
+     *
+     * <p>The thread count is {@code outlands.nestedJars.prewarm}, two by default; zero does nothing and leaves every
+     * jar to the lookup that first needs it. That is the switch for a pack that bundles libraries it never reads:
+     * opening one writes a copy of it to disk, and a library nobody asks for never has to be opened at all.
+     *
+     * <p>Failures are logged and otherwise ignored: a library that cannot be opened here fails the same way when
+     * something asks for it.
+     */
+    public static void prewarm(Collection<URL> mounted)
+    {
+        int threads;
+        try
+        {
+            threads = Math.min(Integer.getInteger(PREWARM_PROPERTY, 2), 8);
+        }
+        catch (NumberFormatException e)
+        {
+            threads = 2;
+        }
+
+        if (threads <= 0 || mounted.isEmpty())
+        {
+            return;
+        }
+
+        ExecutorService pool = Executors.newFixedThreadPool(threads, runnable -> {
+            Thread thread = new Thread(runnable, "nested-jar-prewarm");
+            thread.setDaemon(true);
+            return thread;
+        });
+        for (URL url : mounted)
+        {
+            Location location = parse(url);
+            if (location == null || location.entry.isEmpty())
+            {
+                continue;
+            }
+            pool.execute(() -> {
+                try
+                {
+                    index(location.outerFile, location.entry);
+                    Opened outer = opened(location.outerFile, Path.of(location.outerFile), false);
+                    opened(location.outerFile + "!/" + location.entry, outer.fileSystem.getPath("/" + location.entry), true);
+                }
+                catch (IOException | RuntimeException e)
+                {
+                    FMLLog.log.warn("Could not prepare the bundled library {} of {}", location.entry, location.outerFile, e);
+                }
+            });
+        }
+        pool.shutdown();
     }
 
     /**

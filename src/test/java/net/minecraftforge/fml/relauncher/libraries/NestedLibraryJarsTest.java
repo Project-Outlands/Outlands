@@ -13,6 +13,8 @@ import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
 import java.util.jar.JarEntry;
 import java.util.jar.JarOutputStream;
 
@@ -43,6 +45,7 @@ class NestedLibraryJarsTest {
     void release() {
         NestedLibraryJars.closeAll();
         System.clearProperty("outlands.nestedJars");
+        System.clearProperty("outlands.nestedJars.prewarm");
     }
 
     /** Builds {@code outer.jar} containing {@code inner.jar}, which itself contains {@code entries}. */
@@ -308,6 +311,54 @@ class NestedLibraryJarsTest {
                     assertEquals(expected.toExternalForm(), ((URL) actual).toExternalForm(), path);
                 }
             }
+        }
+    }
+
+    /** Opening a bundled library ahead of time is what keeps the first lookup for one off the main thread. */
+    @Test
+    void prewarmingOpensTheJarsBeforeAnythingAsks(@TempDir Path dir) throws Exception {
+        Path outer = outerWithInner(dir, "META-INF/libraries/inner.jar", "hello.txt", "hi");
+        URL base = NestedLibraryJars.urlFor(outer.toFile(), "META-INF/libraries/inner.jar");
+
+        NestedLibraryJars.prewarm(List.of(base));
+
+        await(() -> NestedLibraryJars.openFileSystems() == 2);
+        assertEquals(2, NestedLibraryJars.openFileSystems(), "both file systems are open before anything asked");
+        try (var in = new URL(base, "hello.txt").openStream()) {
+            assertEquals("hi", new String(in.readAllBytes(), StandardCharsets.UTF_8));
+        }
+    }
+
+    @Test
+    void prewarmingCanBeTurnedOff(@TempDir Path dir) throws IOException {
+        Path outer = outerWithInner(dir, "META-INF/libraries/inner.jar", "hello.txt", "hi");
+        URL base = NestedLibraryJars.urlFor(outer.toFile(), "META-INF/libraries/inner.jar");
+        System.setProperty("outlands.nestedJars.prewarm", "0");
+
+        NestedLibraryJars.prewarm(List.of(base));
+
+        assertEquals(0, NestedLibraryJars.openFileSystems());
+    }
+
+    /** A library that is not there is logged and left alone; the ones that are there still open. */
+    @Test
+    void prewarmingSomethingThatIsNotThereIsIgnored(@TempDir Path dir) throws Exception {
+        Path outer = outerWithInner(dir, "META-INF/libraries/inner.jar", "hello.txt", "hi");
+        URL base = NestedLibraryJars.urlFor(outer.toFile(), "META-INF/libraries/inner.jar");
+
+        NestedLibraryJars.prewarm(List.of(
+                new URL("file:/not/a/bundled/library"),
+                new URL(base, "../absent.jar!/"),
+                base));
+
+        await(() -> NestedLibraryJars.openFileSystems() == 2);
+        assertEquals(2, NestedLibraryJars.openFileSystems(), "only the library that is there was opened");
+    }
+
+    private static void await(BooleanSupplier condition) throws InterruptedException {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
+        while (!condition.getAsBoolean() && System.nanoTime() < deadline) {
+            Thread.sleep(5);
         }
     }
 

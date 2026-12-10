@@ -46,6 +46,7 @@ import net.minecraftforge.client.LoadingTracker;
 import net.minecraft.launchwrapper.Launch;
 import net.minecraftforge.fml.common.discovery.ModDiscoverer;
 import net.minecraftforge.fml.relauncher.libraries.LibraryManager;
+import net.minecraftforge.fml.relauncher.libraries.NestedLibraryJars;
 import net.minecraftforge.fml.common.discovery.IdentifiedMods;
 import net.minecraftforge.fml.common.discovery.cache.RecordFile;
 import net.minecraft.util.ResourceLocation;
@@ -533,6 +534,9 @@ public class Loader
         mods = ImmutableList.copyOf(mods);
         // Bundled libraries that are served straight out of their parent jar. Ordinary mods have no other way in: the
         // extracted-file path reaches the class path through nonModLibs, and a mounted library is not a file at all.
+        // Reading and opening them starts here, in the background: mounting one asks the class path index what it
+        // holds, and the first lookup for a class or an asset otherwise opens it on the thread that asks.
+        NestedLibraryJars.prewarm(LibraryManager.mountedLibraries());
         for (URL mounted : LibraryManager.mountedLibraries())
         {
             FMLLog.log.info("Mounting the bundled library {} onto the classpath.", mounted);
