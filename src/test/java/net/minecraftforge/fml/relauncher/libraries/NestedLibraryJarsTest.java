@@ -8,6 +8,9 @@ import java.net.URLClassLoader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.CyclicBarrier;
 import java.util.jar.JarEntry;
 import java.util.jar.JarOutputStream;
 
@@ -157,5 +160,91 @@ class NestedLibraryJarsTest {
         assertEquals("a", new String(first, StandardCharsets.UTF_8));
         assertEquals("b", new String(second, StandardCharsets.UTF_8));
         assertEquals("a", new String(again, StandardCharsets.UTF_8), "a cached file system still reads correctly");
+    }
+
+    /**
+     * A class path walk asks every bundled library for names most of them do not have, so a miss has to stay cheap -
+     * and the stack trace is what makes one expensive at this depth.
+     */
+    @Test
+    void aMissDoesNotBuildAStackTrace(@TempDir Path dir) throws IOException {
+        Path outer = outerWithInner(dir, "META-INF/libraries/inner.jar", "hello.txt", "hi");
+        URL base = NestedLibraryJars.urlFor(outer.toFile(), "META-INF/libraries/inner.jar");
+
+        IOException miss = assertThrows(IOException.class, () -> new URL(base, "nope.txt").openStream());
+
+        assertEquals(0, miss.getStackTrace().length);
+        assertTrue(miss.getMessage().contains("nope.txt"), "the message still says what was missing: " + miss);
+    }
+
+    /** Only files are resources: the names are read once, and a directory among them would be handed out as bytes. */
+    @Test
+    void aDirectoryIsNotAResource(@TempDir Path dir) throws IOException {
+        Path outer = outerWithInner(dir, "META-INF/libraries/inner.jar", "pkg/", "", "pkg/deep.txt", "deep");
+        URL base = NestedLibraryJars.urlFor(outer.toFile(), "META-INF/libraries/inner.jar");
+
+        assertThrows(IOException.class, () -> new URL(base, "pkg").openStream());
+        assertThrows(IOException.class, () -> new URL(base, "pkg/").openStream());
+        try (var in = new URL(base, "pkg/deep.txt").openStream()) {
+            assertEquals("deep", new String(in.readAllBytes(), StandardCharsets.UTF_8));
+        }
+    }
+
+    /** Enough entries that the name table has to grow, in more than one directory. */
+    @Test
+    void aJarWithManyEntriesIsIndexed(@TempDir Path dir) throws IOException {
+        String[] entries = new String[600];
+        for (int i = 0; i < 300; i++) {
+            entries[i * 2] = "dir" + (i % 7) + "/e" + i + ".txt";
+            entries[i * 2 + 1] = "v" + i;
+        }
+        Path outer = outerWithInner(dir, "META-INF/libraries/inner.jar", entries);
+        URL base = NestedLibraryJars.urlFor(outer.toFile(), "META-INF/libraries/inner.jar");
+
+        for (int i = 0; i < 300; i++) {
+            try (var in = new URL(base, entries[i * 2]).openStream()) {
+                assertEquals("v" + i, new String(in.readAllBytes(), StandardCharsets.UTF_8));
+            }
+        }
+        assertThrows(IOException.class, () -> new URL(base, "dir0/e300.txt").openStream());
+        assertThrows(IOException.class, () -> new URL(base, "dir0/e1.txt.bak").openStream());
+    }
+
+    /**
+     * Loading models and textures in parallel means many threads asking for the same jar at once. Opening it twice
+     * would fail - a second file system on the same file is an error - so the readers have to agree on one.
+     */
+    @Test
+    void lookupsFromManyThreadsShareOneFileSystem(@TempDir Path dir) throws Exception {
+        Path outer = outerWithInner(dir, "META-INF/libraries/inner.jar", "a.txt", "a", "b.txt", "b");
+        URL base = NestedLibraryJars.urlFor(outer.toFile(), "META-INF/libraries/inner.jar");
+
+        int readers = 16;
+        var ready = new CyclicBarrier(readers);
+        var results = new ConcurrentLinkedQueue<String>();
+        var failures = new ConcurrentLinkedQueue<Throwable>();
+        var threads = new ArrayList<Thread>();
+        for (int i = 0; i < readers; i++) {
+            String name = i % 2 == 0 ? "a.txt" : "b.txt";
+            var thread = new Thread(() -> {
+                try {
+                    ready.await();
+                    try (var in = new URL(base, name).openStream()) {
+                        results.add(new String(in.readAllBytes(), StandardCharsets.UTF_8));
+                    }
+                } catch (Throwable t) {
+                    failures.add(t);
+                }
+            });
+            thread.start();
+            threads.add(thread);
+        }
+        for (var thread : threads) {
+            thread.join();
+        }
+
+        assertTrue(failures.isEmpty(), "every reader has to succeed: " + failures);
+        assertEquals(readers, results.size());
+        assertTrue(results.stream().allMatch(r -> r.equals("a") || r.equals("b")), "unexpected contents: " + results);
     }
 }
