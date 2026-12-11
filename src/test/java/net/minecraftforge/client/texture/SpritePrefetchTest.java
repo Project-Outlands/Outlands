@@ -18,6 +18,7 @@ import javax.imageio.ImageIO;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 
+import net.minecraftforge.client.textures.Mipmaps;
 import net.minecraftforge.client.textures.PngDecoder;
 import net.minecraftforge.client.textures.SpritePrefetch;
 import net.minecraft.client.resources.IResource;
@@ -31,6 +32,9 @@ import net.minecraft.util.ResourceLocation;
  */
 public class SpritePrefetchTest
 {
+    /** Not the game's blend: the levels are checked against the same loop run here with the same blend. */
+    private static final Mipmaps.Blend BLEND = (c0, c1, c2, c3, transparent) -> (c0 + c1 + c2 + c3) / 4;
+
     /** A resource manager that serves sprites from memory and counts what was asked of it. */
     private static final class FakeManager implements IResourceManager
     {
@@ -139,7 +143,7 @@ public class SpritePrefetchTest
         FakeManager manager = new FakeManager();
         List<ResourceLocation> locations = fill(manager, 200);
 
-        SpritePrefetch.start(manager, locations, 4);
+        SpritePrefetch.start(manager, locations, 4, BLEND);
 
         try
         {
@@ -166,7 +170,7 @@ public class SpritePrefetchTest
         FakeManager manager = new FakeManager();
         List<ResourceLocation> locations = fill(manager, 8);
 
-        SpritePrefetch.start(manager, locations, 4);
+        SpritePrefetch.start(manager, locations, 4, BLEND);
 
         try
         {
@@ -179,7 +183,7 @@ public class SpritePrefetchTest
                 Assertions.assertEquals(1, prefetched.mipmaps().length, "a square sprite is one frame");
 
                 int[][] expected = net.minecraftforge.client.textures.Mipmaps.generate(4, prefetched.width(),
-                    new int[][]{prefetched.pixels()});
+                    new int[][]{prefetched.pixels()}, BLEND);
 
                 for (int level = 1; level <= 4; level++)
                 {
@@ -203,7 +207,7 @@ public class SpritePrefetchTest
         manager.sprites.put(broken, new byte[]{1, 2, 3});
         locations.add(2, broken);
 
-        SpritePrefetch.start(manager, locations, 4);
+        SpritePrefetch.start(manager, locations, 4, BLEND);
 
         try
         {
@@ -229,7 +233,7 @@ public class SpritePrefetchTest
         FakeManager manager = new FakeManager();
         List<ResourceLocation> locations = fill(manager, 400); // more than the window holds
 
-        SpritePrefetch.start(manager, locations, 4);
+        SpritePrefetch.start(manager, locations, 4, BLEND);
 
         try
         {
@@ -259,7 +263,7 @@ public class SpritePrefetchTest
     public void spritesThatWereNeverPrefetchedAreNotInvented() throws Exception
     {
         FakeManager manager = new FakeManager();
-        SpritePrefetch.start(manager, fill(manager, 4), 4);
+        SpritePrefetch.start(manager, fill(manager, 4), 4, BLEND);
 
         try
         {

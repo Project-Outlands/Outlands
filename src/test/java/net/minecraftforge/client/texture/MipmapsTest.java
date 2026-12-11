@@ -1,11 +1,6 @@
 package net.minecraftforge.client.texture;
 
-import java.util.ArrayList;
-import java.util.List;
-import java.util.concurrent.Callable;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
@@ -13,11 +8,14 @@ import org.junit.jupiter.api.Test;
 import net.minecraftforge.client.textures.Mipmaps;
 
 /**
- * The mip levels are made on worker threads now, so what has to hold is that they come out the same whichever thread
- * makes them, and that a level somebody already made is not made again.
+ * The levels are made by a loop that belongs to no class in particular: what has to hold is that it fills the levels
+ * the image supports and no more, keeps a level somebody already made, and blends through what it was given.
  */
 public class MipmapsTest
 {
+    /** Not the game's blend: these tests are about the loop, and the blend is TextureUtil's. */
+    private static final Mipmaps.Blend AVERAGE = (c0, c1, c2, c3, transparent) -> (c0 + c1 + c2 + c3) / 4;
+
     private static int[] image(int width, int height, int colour)
     {
         int[] pixels = new int[width * height];
@@ -34,7 +32,7 @@ public class MipmapsTest
     public void everyLevelIsAQuarterOfTheOneAbove()
     {
         int[] pixels = image(8, 8, 0xFF102030);
-        int[][] levels = Mipmaps.generate(4, 8, new int[][]{pixels});
+        int[][] levels = Mipmaps.generate(4, 8, new int[][]{pixels}, AVERAGE);
 
         Assertions.assertSame(pixels, levels[0], "the first level is the pixels themselves");
         Assertions.assertEquals(16, levels[1].length);
@@ -48,73 +46,49 @@ public class MipmapsTest
     {
         int[] pixels = image(4, 4, 0xFF102030);
         int[] made = new int[]{1, 2, 3, 4};
-        int[][] levels = Mipmaps.generate(2, 4, new int[][]{pixels, made});
+        int[][] levels = Mipmaps.generate(2, 4, new int[][]{pixels, made}, AVERAGE);
 
         Assertions.assertSame(made, levels[1]);
         Assertions.assertEquals(1, levels[2].length);
     }
 
     @Test
-    public void fourOpaqueCornersOfOneColourBlendToThatColour()
+    public void theBlendItIsGivenIsTheOneThatRuns()
     {
-        int colour = 0xFF204060;
-        int[][] levels = Mipmaps.generate(1, 2, new int[][]{new int[]{colour, colour, colour, colour}});
-        int blended = levels[1][0];
-
-        for (int shift = 0; shift <= 24; shift += 8)
-        {
-            int channel = (blended >> shift) & 0xFF;
-            int expected = (colour >> shift) & 0xFF;
-            Assertions.assertTrue(Math.abs(channel - expected) <= 1,
-                "channel " + (shift / 8) + " is " + channel + ", expected about " + expected);
-        }
-    }
-
-    @Test
-    public void aTransparentCornerIsLeftOutOfTheBlend()
-    {
-        int opaque = 0xFF204060;
-        int[][] levels = Mipmaps.generate(1, 2, new int[][]{new int[]{opaque, opaque, opaque, 0}});
-        int alpha = (levels[1][0] >> 24) & 0xFF;
-
-        // Three corners of four count, and the blend is done in linear light, so the result is neither the alpha of
-        // the opaque corners nor the plain average of four.
-        Assertions.assertTrue(alpha > 0 && alpha < 255, "alpha of a three-corner blend is " + alpha);
-    }
-
-    @Test
-    public void theLevelsAreTheSameWhicheverThreadMakesThem() throws Exception
-    {
-        // A transparent image is the case that used to park its four colours in a static array on the way through the
-        // blend, which two threads would have overwritten for each other.
-        int[] pixels = image(64, 64, 0x80204060);
-        pixels[0] = 0;
-        pixels[1000] = 0;
-        int[][] expected = Mipmaps.generate(4, 64, new int[][]{pixels});
-
-        ExecutorService pool = Executors.newFixedThreadPool(8);
-        List<Callable<int[][]>> work = new ArrayList<>();
-
-        for (int i = 0; i < 64; i++)
-        {
-            work.add(() -> Mipmaps.generate(4, 64, new int[][]{pixels}));
-        }
-
-        try
-        {
-            for (Future<int[][]> result : pool.invokeAll(work))
+        // The game passes TextureUtil's blend, which is the one a mod replaces: a level made without it would look
+        // right to this loop and wrong to whoever replaced the blend.
+        AtomicInteger calls = new AtomicInteger();
+        int[][] levels = Mipmaps.generate(2, 4, new int[][]{image(4, 4, 0xFF102030)},
+            (c0, c1, c2, c3, transparent) ->
             {
-                int[][] levels = result.get();
+                calls.incrementAndGet();
+                return 0x5A5A5A5A;
+            });
 
-                for (int level = 0; level < expected.length; level++)
-                {
-                    Assertions.assertArrayEquals(expected[level], levels[level], "level " + level + " differs");
-                }
+        Assertions.assertEquals(5, calls.get(), "four pixels of the second level and one of the third");
+
+        for (int level = 1; level <= 2; level++)
+        {
+            for (int pixel : levels[level])
+            {
+                Assertions.assertEquals(0x5A5A5A5A, pixel, "level " + level + " was not made by the blend it was given");
             }
         }
-        finally
-        {
-            pool.shutdownNow();
-        }
+    }
+
+    @Test
+    public void theBlendIsToldWhetherTheImageHasATransparentPixel()
+    {
+        // Vanilla's blend leaves a fully transparent corner out when the image has one anywhere, and it learns that
+        // from this flag.
+        Mipmaps.Blend tells = (c0, c1, c2, c3, transparent) -> transparent ? 1 : 0;
+        int[] opaque = image(2, 2, 0xFF204060);
+
+        Assertions.assertEquals(0, Mipmaps.generate(1, 2, new int[][]{opaque}, tells)[1][0], "an opaque image");
+
+        int[] withOne = opaque.clone();
+        withOne[3] = 0;
+
+        Assertions.assertEquals(1, Mipmaps.generate(1, 2, new int[][]{withOne}, tells)[1][0], "an image with one");
     }
 }

@@ -81,6 +81,7 @@ public final class SpritePrefetch implements AutoCloseable
     private final IResourceManager manager;
     private final List<ResourceLocation> order;
     private final int mipmapLevels;
+    private final Mipmaps.Blend blend;
     /** The size of every sprite whose file was read, so the caller does not have to ask for the file again. */
     private final Map<ResourceLocation, PngSizeInfo> sizes = new HashMap<>();
     private final Map<ResourceLocation, Pending> inFlight = new HashMap<>();
@@ -95,11 +96,12 @@ public final class SpritePrefetch implements AutoCloseable
     private int hits;
     private int misses;
 
-    private SpritePrefetch(IResourceManager manager, Collection<ResourceLocation> order, int mipmapLevels)
+    private SpritePrefetch(IResourceManager manager, Collection<ResourceLocation> order, int mipmapLevels, Mipmaps.Blend blend)
     {
         this.manager = manager;
         this.order = new ArrayList<>(order);
         this.mipmapLevels = mipmapLevels;
+        this.blend = blend;
         int threads = Math.max(2, Math.min(8, Runtime.getRuntime().availableProcessors() - 2));
         this.pool = Executors.newFixedThreadPool(threads, new ThreadFactory()
         {
@@ -121,11 +123,13 @@ public final class SpritePrefetch implements AutoCloseable
      * Starts prefetching for an atlas load, in the order the sprites will be asked for.
      *
      * @param mipmapLevels how many levels below the first one the atlas wants
+     * @param blend        what four colours of a mip level blend into, which is TextureUtil's: the workers make the
+     *                     levels of several sprites at once, so it has to be safe to call from several threads
      */
-    public static void start(IResourceManager manager, Collection<ResourceLocation> order, int mipmapLevels)
+    public static void start(IResourceManager manager, Collection<ResourceLocation> order, int mipmapLevels, Mipmaps.Blend blend)
     {
         stop();
-        current = new SpritePrefetch(manager, order, mipmapLevels);
+        current = new SpritePrefetch(manager, order, mipmapLevels, blend);
         current.fill();
     }
 
@@ -259,16 +263,16 @@ public final class SpritePrefetch implements AutoCloseable
             this.cursor++;
             this.submitted++;
             this.inFlightPixels += pixels;
-            this.inFlight.put(location, new Pending(this.pool.submit(() -> decode(png, this.mipmapLevels)),
+            this.inFlight.put(location, new Pending(this.pool.submit(() -> decode(png, this.mipmapLevels, this.blend)),
                 (int) Math.min(pixels, Integer.MAX_VALUE)));
         }
     }
 
     /** Decodes the bytes and makes the mip levels, both on the calling thread. */
-    private static Prefetched decode(byte[] png, int mipmapLevels) throws IOException
+    private static Prefetched decode(byte[] png, int mipmapLevels, Mipmaps.Blend blend) throws IOException
     {
         PngDecoder.Decoded decoded = PngDecoder.decode(png);
-        return new Prefetched(decoded.width(), decoded.height(), decoded.pixels(), mipmaps(decoded, mipmapLevels));
+        return new Prefetched(decoded.width(), decoded.height(), decoded.pixels(), mipmaps(decoded, mipmapLevels, blend));
     }
 
     /**
@@ -279,7 +283,7 @@ public final class SpritePrefetch implements AutoCloseable
      * the image on its own.
      */
     @Nullable
-    private static int[][][] mipmaps(PngDecoder.Decoded decoded, int mipmapLevels)
+    private static int[][][] mipmaps(PngDecoder.Decoded decoded, int mipmapLevels, Mipmaps.Blend blend)
     {
         int width = decoded.width();
         int height = decoded.height();
@@ -303,7 +307,7 @@ public final class SpritePrefetch implements AutoCloseable
                 System.arraycopy(pixels, frame * square.length, square, 0, square.length);
             }
 
-            int[][] levels = Mipmaps.generate(mipmapLevels, width, new int[][]{square});
+            int[][] levels = Mipmaps.generate(mipmapLevels, width, new int[][]{square}, blend);
             mipmaps[frame] = java.util.Arrays.copyOfRange(levels, 1, levels.length);
         }
 

@@ -34,7 +34,7 @@
          iconCreatorIn.registerSprites(this);
          this.initMissingImage();
          this.deleteGlTexture();
-@@ -84,29 +97,149 @@
+@@ -84,29 +97,152 @@
          this.listAnimatedSprites.clear();
          int j = Integer.MAX_VALUE;
          int k = 1 << this.mipmapLevels;
@@ -61,7 +61,10 @@
 +            this.listSprite(order, listed, resourceManager, entry.getKey(), entry.getValue());
 +        }
 +
-+        SpritePrefetch.start(resourceManager, order, this.mipmapLevels);
++        // The workers blend through TextureUtil, which makes the missing texture while it initialises: that has to
++        // happen on this thread, the one that loads the atlas, and not on whichever worker gets there first.
++        TextureUtil.MISSING_TEXTURE.getGlTextureId();
++        SpritePrefetch.start(resourceManager, order, this.mipmapLevels, TextureUtil::blendMipmapColors);
 +
 +        try
 +        {
@@ -196,7 +199,7 @@
              }
              finally
              {
-@@ -118,23 +251,36 @@
+@@ -118,23 +254,36 @@
  
              if (j1 < k)
              {
@@ -236,7 +239,7 @@
          if (i1 < this.mipmapLevels)
          {
              LOGGER.warn("{}: dropping miplevel from {} to {}, because of minimum power of two: {}", this.basePath, this.mipmapLevels, i1, l);
-@@ -143,85 +289,155 @@
+@@ -143,85 +292,155 @@
  
          this.missingImage.generateMipmaps(this.mipmapLevels);
          stitcher.addSprite(this.missingImage);
@@ -443,7 +446,7 @@
          }
  
          try
-@@ -261,7 +477,13 @@
+@@ -261,7 +480,13 @@
  
      private ResourceLocation getResourceLocation(TextureAtlasSprite p_184396_1_)
      {
@@ -458,7 +461,7 @@
          return new ResourceLocation(resourcelocation.getNamespace(), String.format("%s/%s%s", this.basePath, resourcelocation.getPath(), ".png"));
      }
  
-@@ -295,7 +517,7 @@
+@@ -295,7 +520,7 @@
          }
          else
          {
@@ -467,7 +470,7 @@
  
              if (textureatlassprite == null)
              {
-@@ -321,5 +543,53 @@
+@@ -321,5 +546,53 @@
      public TextureAtlasSprite getMissingSprite()
      {
          return this.missingImage;
