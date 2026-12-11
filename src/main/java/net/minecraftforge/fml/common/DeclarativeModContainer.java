@@ -21,14 +21,15 @@ import javax.annotation.Nullable;
  * <ul>
  *   <li>{@link #getSource()} returns the real file. The server side calls {@code source.isDirectory()} while scanning
  *       resource packs, so a null source is a null pointer rather than "no resource pack".</li>
- *   <li>{@link #registerBus} returns true and loads the entry point. Returning false would leave the mod out of the
- *       active list and make the whole feature silently do nothing.</li>
+ *   <li>{@link #registerBus} returns true and subscribes the entry point's loader to the mod's channel. Returning
+ *       false would leave the mod out of the active list and make the whole feature silently do nothing.</li>
  *   <li>{@link #matches} stays false: {@code @Mod.Instance} must not hand out an object that was never constructed.</li>
  * </ul>
  *
- * <p>The entry point class is loaded here rather than during discovery, for the same reason a language provider is: at
- * discovery time the jar is not reliably on the classpath yet, and loading it early would also skip whatever a coremod
- * was going to install.
+ * <p>The entry point class is loaded by the first lifecycle event rather than during discovery or registration, for
+ * the same reason a language provider is: until construction the jar is not reliably on the classpath yet -
+ * registration happens while the mod list is built, which is before Loader adds the mod jars and their bundled
+ * libraries - and loading it early would also skip whatever a coremod was going to install.
  */
 public class DeclarativeModContainer extends DummyModContainer {
 
@@ -85,16 +86,23 @@ public class DeclarativeModContainer extends DummyModContainer {
 
     @Override
     public boolean registerBus(EventBus bus, LoadController controller) {
+        // The entry point is loaded by the first lifecycle event rather than here. This runs while the mod list is
+        // being built, which is before Loader has put the mod jars and their bundled libraries on the class path: a mod
+        // that is neither a coremod nor a mixin mod has nothing on the class path at this point, and a class that is
+        // asked for then is remembered as missing.
         EntrypointRegistrar registrar = new EntrypointRegistrar(this);
-        loadEntrypoint().register(registrar);
-        // Lifecycle events are posted to this mod's own Guava channel, which dispatches through @Subscribe, so the
-        // forwarding subscriber has to be a class we own - the entry point itself has nothing to annotate.
-        if (registrar.hasPhaseHandlers()) {
-            bus.register(new PhaseSubscriber(registrar));
+        bus.register(new PhaseSubscriber(registrar, () -> loadAndRegister(registrar)));
+        return true;
+    }
+
+    private void loadAndRegister(EntrypointRegistrar registrar) {
+        if (classLoader == null) {
+            // whatever asked for the class before the jar was on the class path was told it does not exist
+            Loader.instance().getModClassLoader().clearNegativeCacheFor(java.util.Set.of(entrypointClass));
         }
+        loadEntrypoint().register(registrar);
         this.listeners = List.copyOf(registrar.listeners());
         FMLLog.log.debug("Declarative mod {} registered from {}", getModId(), entrypointClass);
-        return true;
     }
 
     /**
@@ -142,17 +150,26 @@ public class DeclarativeModContainer extends DummyModContainer {
      *
      * <p>Takes {@link FMLEvent} rather than each concrete phase so one method sees them all: Guava resolves a post
      * against the handler's parameter type through the event's superclasses, so declaring the base type is enough.
+     * The subscriber has to exist before the entry point is loaded, because whether the entry point wants any phase
+     * at all is only known once it has registered; the first event is what loads it.
      */
     private static final class PhaseSubscriber {
 
         private final EntrypointRegistrar registrar;
+        private final Runnable load;
+        private boolean loaded;
 
-        PhaseSubscriber(EntrypointRegistrar registrar) {
+        PhaseSubscriber(EntrypointRegistrar registrar, Runnable load) {
             this.registrar = registrar;
+            this.load = load;
         }
 
         @Subscribe
         public void onPhase(FMLEvent event) {
+            if (!loaded) {
+                loaded = true;
+                load.run();
+            }
             registrar.dispatchPhase(event);
         }
     }

@@ -13,7 +13,6 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -28,12 +27,23 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class DeclarativeModContainerTest {
 
     private static DeclarativeModContainer container(String entrypointClass) {
+        return container(entrypointClass, DeclarativeModContainerTest.class.getClassLoader());
+    }
+
+    private static DeclarativeModContainer container(String entrypointClass, ClassLoader loader) {
         ModMetadata metadata = new ModMetadata();
         metadata.modId = "declared";
         metadata.name = "Declared";
         metadata.version = "1.0";
-        return new DeclarativeModContainer(metadata, new File("/mods/declared.jar"), entrypointClass,
-                DeclarativeModContainerTest.class.getClassLoader());
+        return new DeclarativeModContainer(metadata, new File("/mods/declared.jar"), entrypointClass, loader);
+    }
+
+    /**
+     * Guava hands a subscriber's exception to the bus's handler and swallows whatever the handler throws, which is why
+     * the game's buses report through theirs instead. A test has to read the exception back out of one.
+     */
+    private static EventBus busThatCaptures(java.util.concurrent.atomic.AtomicReference<Throwable> failure) {
+        return new EventBus((exception, context) -> failure.set(exception));
     }
 
     @Test
@@ -87,6 +97,34 @@ class DeclarativeModContainerTest {
     }
 
     @Test
+    void theEntrypointIsLoadedByTheFirstLifecycleEventNotAtRegistration() {
+        // Registration runs while the mod list is built, which is before Loader has put the mod jars and their bundled
+        // libraries on the class path. A loader that only knows the entry point once it is "on the class path" is what
+        // the mod class loader is at that point, and asking it then would leave the class remembered as missing.
+        DeclarativeStubEntrypoint.reset();
+        var onClasspath = new java.util.concurrent.atomic.AtomicBoolean();
+        ClassLoader loader = new ClassLoader(DeclarativeModContainerTest.class.getClassLoader()) {
+            @Override
+            protected Class<?> loadClass(String name, boolean resolve) throws ClassNotFoundException {
+                if (!onClasspath.get() && name.equals(DeclarativeStubEntrypoint.class.getName())) {
+                    throw new ClassNotFoundException(name);
+                }
+                return super.loadClass(name, resolve);
+            }
+        };
+        DeclarativeModContainer container = container(DeclarativeStubEntrypoint.class.getName(), loader);
+        EventBus channel = new EventBus();
+
+        container.registerBus(channel, null);
+        assertTrue(DeclarativeStubEntrypoint.PHASES.isEmpty(), "registration must not load the entry point");
+
+        onClasspath.set(true);
+        channel.post(new FMLPreInitializationEvent(null, null));
+        assertTrue(DeclarativeStubEntrypoint.PHASES.contains("FMLPreInitializationEvent"),
+                "the first lifecycle event loads it and is delivered: " + DeclarativeStubEntrypoint.PHASES);
+    }
+
+    @Test
     void lifecycleEventsReachTheEntrypointThroughItsOwnChannel() {
         DeclarativeStubEntrypoint.reset();
         DeclarativeModContainer container = container(DeclarativeStubEntrypoint.class.getName());
@@ -105,21 +143,29 @@ class DeclarativeModContainerTest {
     @Test
     void anEntrypointThatDoesNotImplementTheInterfaceFailsWithBothNames() {
         DeclarativeModContainer container = container(String.class.getName());
+        var failure = new java.util.concurrent.atomic.AtomicReference<Throwable>();
+        EventBus channel = busThatCaptures(failure);
+        container.registerBus(channel, null);
 
-        LoaderException failure = assertThrows(LoaderException.class, () -> container.registerBus(new EventBus(), null));
+        channel.post(new FMLPreInitializationEvent(null, null));
 
-        assertTrue(failure.getMessage().contains(String.class.getName()), failure.getMessage());
-        assertTrue(failure.getMessage().contains("declared"), failure.getMessage());
-        assertTrue(failure.getMessage().contains("IDeclarativeEntrypoint"), failure.getMessage());
+        assertTrue(failure.get() instanceof LoaderException, String.valueOf(failure.get()));
+        assertTrue(failure.get().getMessage().contains(String.class.getName()), failure.get().getMessage());
+        assertTrue(failure.get().getMessage().contains("declared"), failure.get().getMessage());
+        assertTrue(failure.get().getMessage().contains("IDeclarativeEntrypoint"), failure.get().getMessage());
     }
 
     @Test
     void aMissingEntrypointClassFailsAndNamesTheJar() {
         DeclarativeModContainer container = container("com.example.NotThere");
+        var failure = new java.util.concurrent.atomic.AtomicReference<Throwable>();
+        EventBus channel = busThatCaptures(failure);
+        container.registerBus(channel, null);
 
-        LoaderException failure = assertThrows(LoaderException.class, () -> container.registerBus(new EventBus(), null));
+        channel.post(new FMLPreInitializationEvent(null, null));
 
-        assertTrue(failure.getMessage().contains("com.example.NotThere"), failure.getMessage());
-        assertTrue(failure.getMessage().contains("declared.jar"), failure.getMessage());
+        assertTrue(failure.get() instanceof LoaderException, String.valueOf(failure.get()));
+        assertTrue(failure.get().getMessage().contains("com.example.NotThere"), failure.get().getMessage());
+        assertTrue(failure.get().getMessage().contains("declared.jar"), failure.get().getMessage());
     }
 }
