@@ -27,7 +27,7 @@
      private final ResourceIndex resourceIndex;
  
      public DefaultResourcePack(ResourceIndex resourceIndexIn)
-@@ -59,15 +66,215 @@
+@@ -59,15 +66,216 @@
          return file1 != null && file1.isFile() ? new FileInputStream(file1) : null;
      }
  
@@ -68,8 +68,9 @@
 +
 +        if (step >= 1 && ANSWER_COUNTS_REPORTED.getAndSet(step) < step)
 +        {
-+            LOGGER.info("Vanilla assets after {} lookups: {} from the client jar as a zip, {} from the class path index, {} from a class path walk",
-+                total, JAR_ANSWERS.get(), INDEX_ANSWERS.get(), CLASSPATH_ANSWERS.get());
++            LOGGER.info("Vanilla assets after {} lookups: {} from the client jar as a zip, {} from the class path index, {} from a class path walk; the index cannot model class path entries from position {} (-1 when it models all of them)",
++                total, JAR_ANSWERS.get(), INDEX_ANSWERS.get(), CLASSPATH_ANSWERS.get(),
++                net.minecraft.launchwrapper.Launch.classLoader.classPathUnknownFrom());
 +        }
 +    }
 +
@@ -245,7 +246,7 @@
          }
          catch (IOException ioexception)
          {
-@@ -78,7 +285,12 @@
+@@ -78,7 +286,12 @@
      @Override
      public boolean resourceExists(ResourceLocation location)
      {
