@@ -27,7 +27,7 @@
      private final ResourceIndex resourceIndex;
  
      public DefaultResourcePack(ResourceIndex resourceIndexIn)
-@@ -59,15 +66,216 @@
+@@ -59,15 +66,222 @@
          return file1 != null && file1.isFile() ? new FileInputStream(file1) : null;
      }
  
@@ -50,7 +50,11 @@
 +    /** Jars that were already looked at and did not carry the vanilla assets, so they are not opened again. */
 +    private static final Set<String> REJECTED_JARS = new java.util.HashSet<>();
 +
-+    /** How the asset lookups were answered, reported once so the worth of the zip path is not a guess. */
++    /**
++     * How the asset lookups were answered, reported once so the worth of the zip path is not a guess.
++     * CLASSPATH_ANSWERS counts the lookups the zip did not answer and that were put to the class path; of those,
++     * INDEX_ANSWERS is the part the index answered without walking the class path.
++     */
 +    private static final java.util.concurrent.atomic.AtomicInteger JAR_ANSWERS = new java.util.concurrent.atomic.AtomicInteger();
 +    private static final java.util.concurrent.atomic.AtomicInteger CLASSPATH_ANSWERS = new java.util.concurrent.atomic.AtomicInteger();
 +    private static final java.util.concurrent.atomic.AtomicInteger INDEX_ANSWERS = new java.util.concurrent.atomic.AtomicInteger();
@@ -63,13 +67,15 @@
 +     */
 +    private static void reportAnswerCounts()
 +    {
-+        int total = JAR_ANSWERS.get() + INDEX_ANSWERS.get() + CLASSPATH_ANSWERS.get();
++        int classpath = CLASSPATH_ANSWERS.get();
++        int indexed = INDEX_ANSWERS.get();
++        int total = JAR_ANSWERS.get() + classpath;
 +        int step = total / 4000;
 +
 +        if (step >= 1 && ANSWER_COUNTS_REPORTED.getAndSet(step) < step)
 +        {
 +            LOGGER.info("Vanilla assets after {} lookups: {} from the client jar as a zip, {} from the class path index, {} from a class path walk; the index cannot model class path entries from position {} (-1 when it models all of them)",
-+                total, JAR_ANSWERS.get(), INDEX_ANSWERS.get(), CLASSPATH_ANSWERS.get(),
++                total, JAR_ANSWERS.get(), indexed, classpath - indexed,
 +                net.minecraft.launchwrapper.Launch.classLoader.classPathUnknownFrom());
 +        }
 +    }
@@ -246,7 +252,7 @@
          }
          catch (IOException ioexception)
          {
-@@ -78,7 +286,12 @@
+@@ -78,7 +292,12 @@
      @Override
      public boolean resourceExists(ResourceLocation location)
      {
