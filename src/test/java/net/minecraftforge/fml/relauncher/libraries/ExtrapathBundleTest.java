@@ -38,11 +38,9 @@ class ExtrapathBundleTest {
 
     @Test
     void theBundleOfAnUnmanagedJarIsUnpackedAndDiscovered(@TempDir Path home, @TempDir Path outside) throws IOException {
-        // The mod list lookup reads the launch arguments on every call, even when nothing set --mods.
         // The tweaker is the only thing that says which side a launch is, and this test stands in for it.
         FMLLaunchHandler.setSide(Side.CLIENT);
         Launch.blackboard = new HashMap<>();
-        Launch.blackboard.put("forgeLaunchArgs", new HashMap<String, String>());
         Files.createDirectories(home.resolve("mods"));
 
         File parent = extrasPathJar(outside);

@@ -47,13 +47,13 @@ import org.apache.maven.artifact.versioning.ArtifactVersion;
 
 import com.google.common.io.ByteStreams;
 import com.google.common.io.Files;
-import net.minecraft.launchwrapper.Launch;
 import net.minecraftforge.common.ForgeEarlyConfig;
 import net.minecraftforge.common.ForgeVersion;
 import net.minecraftforge.fml.common.FMLLog;
 import net.minecraftforge.fml.common.discovery.BundledLibrarySelection;
 import net.minecraftforge.fml.common.discovery.JarDeclaration;
 import net.minecraftforge.fml.common.discovery.JarMetadata;
+import net.minecraftforge.fml.common.launcher.FMLTweaker;
 import net.minecraftforge.fml.relauncher.FMLLaunchHandler;
 
 public class LibraryManager
@@ -974,9 +974,8 @@ public class LibraryManager
             }
         }
 
-        @SuppressWarnings("unchecked")
-        Map<String,String> args = (Map<String, String>)Launch.blackboard.get("forgeLaunchArgs");
-        String extraMods = args.get("--mods");
+        Map<String,String> args = FMLTweaker.forgeLaunchArgs;
+        String extraMods = args == null ? null : args.get("--mods");
         if (extraMods != null)
         {
             FMLLog.log.info("Found mods from the command line:");

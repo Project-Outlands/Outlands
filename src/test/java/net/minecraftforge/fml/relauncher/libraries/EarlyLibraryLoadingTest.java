@@ -169,7 +169,6 @@ class EarlyLibraryLoadingTest {
         }
         Launch.minecraftHome = home.toFile();
         Launch.blackboard = new HashMap<>();
-        Launch.blackboard.put("forgeLaunchArgs", Map.of());
         FMLLaunchHandler.setSide(Side.CLIENT);
         // a library is stored outside the mods directory, which for a test means outside the home it is given
         System.setProperty(BundledLibraryStore.DIRECTORY_PROPERTY, home.resolve("store").toString());

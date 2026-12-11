@@ -50,7 +50,6 @@ public class ServerLaunchWrapper {
         try
         {
             launchwrapper = Class.forName("top.outlands.foundation.boot.Foundation",true,getClass().getClassLoader());
-            Class.forName("org.objectweb.asm.Type",true,getClass().getClassLoader());
         }
         catch (Exception e)
         {

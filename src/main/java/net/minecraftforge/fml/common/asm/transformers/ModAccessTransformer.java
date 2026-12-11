@@ -40,7 +40,7 @@ import org.jspecify.annotations.NonNull;
 public class ModAccessTransformer extends AccessTransformer
 {
     public static final Attributes.Name FMLAT = JarDeclaration.MANIFEST_ACCESS_TRANSFORMERS;
-    private static final Map<String, String> embedded = Maps.newHashMap(); //Needs to be primitive so that both classloaders get the same class.
+    private static final Map<String, String> embedded = Maps.newHashMap(); // What the scanned jars declared, as text and keyed by jar and entry: a jar is scanned before this transformer is built.
     public ModAccessTransformer() throws Exception
     {
         super(ModAccessTransformer.class);
