@@ -10,9 +10,7 @@ import java.util.List;
 import java.util.jar.JarEntry;
 import java.util.jar.JarOutputStream;
 
-import net.minecraftforge.fml.relauncher.libraries.NestedLibraryJars;
 
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -27,22 +25,14 @@ import static org.junit.jupiter.api.Assertions.assertNull;
  */
 class DefaultResourcePackClasspathTest {
 
-    @AfterEach
-    void release() {
-        NestedLibraryJars.closeAll();
-    }
-
     @Test
     void theIndexAnswersWhatTheClassLoaderAnswers(@TempDir Path dir) throws Exception {
         URL before = jar(dir, "before.jar", "assets/one/a.txt", "before", "assets/shared/s.txt", "before");
-        URL nested = NestedLibraryJars.urlFor(
-                outerWithInner(dir, "META-INF/libraries/inner.jar",
-                        "assets/one/b.txt", "nested", "assets/shared/s.txt", "nested").toFile(),
-                "META-INF/libraries/inner.jar");
+        URL middle = jar(dir, "middle.jar", "assets/one/b.txt", "middle", "assets/shared/s.txt", "middle");
         URL after = jar(dir, "after.jar", "assets/two/c.txt", "after");
 
         try (ActualClassLoader loader = new ActualClassLoader(
-                new URL[] {before, nested, after}, new URLClassLoader(new URL[0], null))) {
+                new URL[] {before, middle, after}, new URLClassLoader(new URL[0], null))) {
             for (String path : List.of("/assets/one/a.txt", "/assets/one/b.txt", "/assets/two/c.txt",
                     "/assets/shared/s.txt", "/assets/one/missing.txt", "/assets/missing.txt")) {
                 assertEquals(
@@ -103,20 +93,6 @@ class DefaultResourcePackClasspathTest {
 
     private static String form(URL url) {
         return url == null ? null : url.toExternalForm();
-    }
-
-    /** Builds {@code outer.jar} containing {@code inner.jar}, which itself contains {@code entries}. */
-    private static Path outerWithInner(Path dir, String innerEntry, String... entries) throws IOException {
-        Path inner = dir.resolve("inner.jar");
-        write(inner, entries);
-
-        Path outer = dir.resolve("outer.jar");
-        try (JarOutputStream out = new JarOutputStream(Files.newOutputStream(outer))) {
-            out.putNextEntry(new JarEntry(innerEntry));
-            out.write(Files.readAllBytes(inner));
-            out.closeEntry();
-        }
-        return outer;
     }
 
     /** Writes a plain jar with the given name/content pairs. */

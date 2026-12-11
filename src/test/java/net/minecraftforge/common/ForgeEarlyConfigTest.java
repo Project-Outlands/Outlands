@@ -28,6 +28,7 @@ class ForgeEarlyConfigTest {
     void reset() {
         ForgeConfig.reset();
         ForgeEarlyConfig.resetForTesting();
+        ForgeEarlyConfig.sharedBundledLibraries = true;
     }
 
     private static Path configDir(Path root) throws IOException {
@@ -63,6 +64,8 @@ class ForgeEarlyConfigTest {
         assertEquals("auto", prop(cfg, "early", "linuxVideoDriver").getString());
         assertEquals(1.0D, prop(cfg, "early", "inputScrollSpeed").getDouble(), 1e-9);
         assertEquals("FLAT", prop(cfg, "early", "modScanDepth").getString());
+        assertTrue(prop(cfg, "early", "sharedBundledLibraries").getBoolean());
+        assertTrue(prop(cfg, "early", "sharedBundledLibraries").requiresMcRestart());
         assertEquals(8, prop(cfg, "early", "loadingPluginBlacklist").getStringList().length);
         assertTrue(prop(cfg, "early", "openglVersionMajor").requiresMcRestart());
         assertFalse(prop(cfg, "early", "commandCompletion").requiresMcRestart());
@@ -105,6 +108,14 @@ class ForgeEarlyConfigTest {
 
         assertEquals(ForgeEarlyConfig.ModScanDepth.FLAT, ForgeEarlyConfig.modScanDepth);
         assertEquals("FLAT", prop(ForgeConfig.get(dir.toFile()), "early", "modScanDepth").getString());
+    }
+
+    @Test
+    void bundledLibrariesAreSharedUnlessTheConfigSaysOtherwise(@TempDir Path root) throws IOException {
+        Path dir = configDir(root);
+        write(dir.resolve("forge.cfg"), "early {\n    B:sharedBundledLibraries=false\n}\n");
+        ForgeEarlyConfig.loadEarly(dir.toFile());
+        assertFalse(ForgeEarlyConfig.sharedBundledLibraries);
     }
 
     @Test

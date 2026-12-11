@@ -47,6 +47,7 @@ class ExtrapathBundleTest {
 
         File parent = extrasPathJar(outside);
         System.setProperty("outlands.dev.extrapath", parent.getAbsolutePath());
+        System.setProperty(BundledLibraryStore.DIRECTORY_PROPERTY, outside.resolve("store").toString());
         try {
             LibraryManager.setup(home.toFile());
             List<File> candidates = LibraryManager.getCandidates();
@@ -58,15 +59,16 @@ class ExtrapathBundleTest {
                     "an unpacked jar has to be a candidate of this launch, not of the next one");
             assertTrue(candidates.contains(parent.getAbsoluteFile()), "the extras-path jar is scanned as usual");
 
-            // The library is mounted inside its parent when that mode is on, and unpacked beside the mods when it is
+            // The library is stored in the shared directory when that mode is on, and unpacked beside the mods when it
             // not; either way it must not be silently dropped.
             assertTrue(LibraryManager.bundledLibraryNamed("extralib.jar") != null
-                            || !LibraryManager.mountedLibraries().isEmpty(),
+                            || !LibraryManager.sharedLibraries().isEmpty(),
                     "a bundled library must end up reachable from the classpath");
 
             assertSame(candidates, LibraryManager.getCandidates(), "the candidate list is decided once");
         } finally {
             System.clearProperty("outlands.dev.extrapath");
+            System.clearProperty(BundledLibraryStore.DIRECTORY_PROPERTY);
         }
     }
 

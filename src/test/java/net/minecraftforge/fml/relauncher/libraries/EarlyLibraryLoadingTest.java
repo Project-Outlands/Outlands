@@ -37,6 +37,7 @@ class EarlyLibraryLoadingTest {
     private final Map<String, Object> previousBlackboard = Launch.blackboard;
     private final File previousHome = Launch.minecraftHome;
     private final String previousMode = System.getProperty("outlands.nestedJars");
+    private final String previousStore = System.getProperty(BundledLibraryStore.DIRECTORY_PROPERTY);
 
     @AfterEach
     void restoreLaunch() {
@@ -47,11 +48,15 @@ class EarlyLibraryLoadingTest {
         } else {
             System.setProperty("outlands.nestedJars", previousMode);
         }
-        NestedLibraryJars.closeAll();
+        if (previousStore == null) {
+            System.clearProperty(BundledLibraryStore.DIRECTORY_PROPERTY);
+        } else {
+            System.setProperty(BundledLibraryStore.DIRECTORY_PROPERTY, previousStore);
+        }
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"zipfs", "extract"})
+    @ValueSource(strings = {"shared", "extract"})
     void legacyLibrariesAreVisibleBeforeCoremodLoading(String mode, @TempDir Path home) throws Exception {
         System.setProperty("outlands.nestedJars", mode);
         String first = "first-" + home.getFileName() + ".jar";
@@ -71,19 +76,19 @@ class EarlyLibraryLoadingTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"zipfs", "extract"})
+    @ValueSource(strings = {"shared", "extract"})
     void falseLegacyFlagKeepsDependenciesOutOfTheEarlyClasspath(String mode, @TempDir Path home) throws Exception {
         verifyLegacyFlagDoesNotInject(home, mode, "false");
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"zipfs", "extract"})
+    @ValueSource(strings = {"shared", "extract"})
     void absentLegacyFlagKeepsDependenciesOutOfTheEarlyClasspath(String mode, @TempDir Path home) throws Exception {
         verifyLegacyFlagDoesNotInject(home, mode, null);
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"zipfs", "extract"})
+    @ValueSource(strings = {"shared", "extract"})
     void structuredDependencyKindsOverrideTheLegacyFlag(String mode, @TempDir Path home) throws Exception {
         System.setProperty("outlands.nestedJars", mode);
         String mod = "mod-" + home.getFileName() + ".jar";
@@ -119,7 +124,7 @@ class EarlyLibraryLoadingTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"zipfs", "extract"})
+    @ValueSource(strings = {"shared", "extract"})
     void skippedLibrariesAreExcludedByDeclaredPathResolvedPathAndFileName(String mode, @TempDir Path home) throws Exception {
         System.setProperty("outlands.nestedJars", mode);
         String name = "skipped-" + home.getFileName() + ".jar";
@@ -166,6 +171,8 @@ class EarlyLibraryLoadingTest {
         Launch.blackboard = new HashMap<>();
         Launch.blackboard.put("forgeLaunchArgs", Map.of());
         FMLLaunchHandler.setSide(Side.CLIENT);
+        // a library is stored outside the mods directory, which for a test means outside the home it is given
+        System.setProperty(BundledLibraryStore.DIRECTORY_PROPERTY, home.resolve("store").toString());
         LibraryManager.setup(home.toFile());
         assertTrue(LibraryManager.getCandidates().contains(source));
         return source;

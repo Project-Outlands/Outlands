@@ -93,11 +93,9 @@ public class LibraryManager
      */
     private static final Set<File> pendingBundledDeps = new LinkedHashSet<>();
     /**
-     * Bundled jars a declaration marked as libraries: extracted next to the mods, but never offered as candidates.
+     * Bundled jars a declaration marked as libraries: extracted, but never offered as candidates.
      *
-     * <p>Kept so the early classpath injection can find them. They are on disk rather than virtual because a coremod may
-     * want a {@code File} for its own reasons, and because not extracting them would only pay off together with the rest
-     * of the zip filesystem work.
+     * <p>Kept so the early classpath injection can find them, whichever directory they were extracted into.
      */
     private static final Set<File> bundledLibraries = new LinkedHashSet<>();
     /**
@@ -114,11 +112,12 @@ public class LibraryManager
     private static BundledLibrarySelection bundledSelection = BundledLibrarySelection.empty();
 
     /**
-     * Bundled libraries that are served straight out of their parent jar rather than extracted.
+     * Bundled libraries stored outside the mods directory, by the file name the declaration names.
      *
-     * <p>Keyed by the file name the declaration names, which is also how the early injection looks them up.
+     * <p>They are not where the mods scan looks, so nothing else puts them on the class path: the loader adds these
+     * itself, and the early injection looks them up here by name.
      */
-    private static final Map<String, URL> mountedLibraries = new LinkedHashMap<>();
+    private static final Map<String, URL> sharedLibraries = new LinkedHashMap<>();
     /** The list bundled jars are registered with once extraction runs, kept from setup so the two phases agree. */
     private static ModList deferredModList;
 
@@ -223,8 +222,8 @@ public class LibraryManager
             FMLLog.log.warn(note);
         }
         // Named once per launch so a bug report says which mode produced it.
-        FMLLog.log.info("Bundled libraries are handled by {}", NestedLibraryJars.enabled()
-                ? "serving them from inside their parent jar (no extraction)"
+        FMLLog.log.info("Bundled libraries are handled by {}", BundledLibraryStore.shared()
+                ? "extracting them to " + BundledLibraryStore.directory() + " (shared between instances)"
                 : "extracting them next to the mods (-Doutlands.nestedJars=extract)");
 
         File mods = new File(minecraftHome, "mods");
@@ -421,8 +420,8 @@ public class LibraryManager
     }
 
     /**
-     * @return the classpath URL for a bundled library, whether it is mounted inside its parent jar or extracted to disk,
-     *         or {@code null} when neither exists
+     * @return the classpath URL for a bundled library, whether it is stored in the shared directory or extracted next
+     *         to the mods, or {@code null} when neither exists
      */
     @javax.annotation.Nullable
     public static URL bundledLibraryUrl(File source, JarDeclaration.ContainedDep dep)
@@ -433,19 +432,19 @@ public class LibraryManager
 
     private static URL bundledLibraryUrl(String fileName) throws MalformedURLException
     {
-        URL mounted = mountedLibraries.get(fileName);
-        if (mounted != null)
+        URL shared = sharedLibraries.get(fileName);
+        if (shared != null)
         {
-            return mounted;
+            return shared;
         }
         File extracted = bundledLibraryNamed(fileName);
         return extracted == null ? null : extracted.getAbsoluteFile().toURI().toURL();
     }
 
-    /** @return the bundled libraries that are served from inside their parent jar, in the order they were found */
-    public static List<URL> mountedLibraries()
+    /** @return the bundled libraries that live outside the mods directory, in the order they were found */
+    public static List<URL> sharedLibraries()
     {
-        return List.copyOf(mountedLibraries.values());
+        return List.copyOf(sharedLibraries.values());
     }
 
     /**
@@ -525,7 +524,7 @@ public class LibraryManager
         for (String path : paths)
         {
             if (!declaresAsLibrary(attrs, declaration, path)
-                    || isSkippedContainedDep(path, NestedLibraryJars.entryInside(source, path), skipped))
+                    || isSkippedContainedDep(path, BundledLibraryStore.entryInside(source, path), skipped))
             {
                 continue;
             }
@@ -686,7 +685,7 @@ public class LibraryManager
                 }
 
                 String declaredPath = dep;
-                String resolvedPath = NestedLibraryJars.entryInside(new File(jar.getName()), dep);
+                String resolvedPath = BundledLibraryStore.entryInside(jar, dep);
                 if (isSkippedContainedDep(declaredPath, resolvedPath, skipContainedDeps))
                 {
                     FMLLog.log.error("Skipping dep at request: {}", declaredPath);
@@ -711,27 +710,28 @@ public class LibraryManager
                 {
                     FMLLog.log.debug("Not extracting {} from {}: a higher version of \"{}\" is bundled elsewhere ({})",
                             dep, new File(jar.getName()).getName(), declared.id(), bundledSelection.winnerVersion(declared.id()));
-                    // a reader that indexes nested jars would otherwise pick up the copy the game leaves out
-                    net.minecraftforge.fml.common.discovery.SkippedJars.record(
-                            jar.getName() + "!/" + dep,
-                            "shadowed by bundled " + declared.id() + " " + bundledSelection.winnerVersion(declared.id()));
                     continue;
                 }
 
-                // A bundled library can stay inside its parent jar while zipfs mounting is enabled.
                 boolean library = declaresAsLibrary(attrs, declaration, dep);
                 String depEndName = new File(dep).getName();
-                if (library && NestedLibraryJars.enabled())
+                if (library && BundledLibraryStore.shared())
                 {
-                    URL mounted = NestedLibraryJars.urlFor(new File(jar.getName()), dep);
-                    if (mounted != null)
+                    // A library goes where the mods scan does not look, so the loader has to put it on the class path
+                    // itself; the same bytes are stored once however many instances bundle them.
+                    try
                     {
-                        mountedLibraries.put(depEndName, mounted);
-                        FMLLog.log.debug("Mounted the bundled library {} from {} without extracting it", dep, new File(jar.getName()).getName());
+                        File stored = BundledLibraryStore.materialize(jar, depEntry, declared);
+                        sharedLibraries.put(depEndName, stored.toURI().toURL());
+                        bundledLibraries.add(stored);
+                        FMLLog.log.debug("Extracted the bundled library {} from {} to {}", dep, new File(jar.getName()).getName(), stored);
                         continue;
                     }
-                    FMLLog.log.warn("{} declares the bundled library {}, but the entry is missing; extracting instead",
-                            new File(jar.getName()).getName(), dep);
+                    catch (IOException | RuntimeException e)
+                    {
+                        FMLLog.log.warn("Could not store the bundled library {} of {} in {}; extracting it next to the mods instead",
+                                dep, new File(jar.getName()).getName(), BundledLibraryStore.directory(), e);
+                    }
                 }
 
                 Attributes meta = null;

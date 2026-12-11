@@ -46,7 +46,6 @@ import net.minecraftforge.client.LoadingTracker;
 import net.minecraft.launchwrapper.Launch;
 import net.minecraftforge.fml.common.discovery.ModDiscoverer;
 import net.minecraftforge.fml.relauncher.libraries.LibraryManager;
-import net.minecraftforge.fml.relauncher.libraries.NestedLibraryJars;
 import net.minecraftforge.fml.common.discovery.IdentifiedMods;
 import net.minecraftforge.fml.common.discovery.cache.RecordFile;
 import net.minecraft.util.ResourceLocation;
@@ -532,15 +531,13 @@ public class Loader
         ModAPIManager.INSTANCE.cleanupAPIContainers(modController.getActiveModList());
         ModAPIManager.INSTANCE.cleanupAPIContainers(mods);
         mods = ImmutableList.copyOf(mods);
-        // Bundled libraries that are served straight out of their parent jar. Ordinary mods have no other way in: the
-        // extracted-file path reaches the class path through nonModLibs, and a mounted library is not a file at all.
-        // Reading and opening them starts here, in the background: mounting one asks the class path index what it
-        // holds, and the first lookup for a class or an asset otherwise opens it on the thread that asks.
-        NestedLibraryJars.prewarm(LibraryManager.mountedLibraries());
-        for (URL mounted : LibraryManager.mountedLibraries())
+        // Bundled libraries that were stored outside the mods directory. A library extracted next to the mods reaches
+        // the class path through the mods scan; one in the shared directory is not where the scan looks, so it is added
+        // here. They are files by the time this runs: storing them is part of discovery.
+        for (URL library : LibraryManager.sharedLibraries())
         {
-            FMLLog.log.info("Mounting the bundled library {} onto the classpath.", mounted);
-            modClassLoader.addURL(mounted);
+            FMLLog.log.info("Adding the bundled library {} to the classpath.", library);
+            modClassLoader.addURL(library);
         }
         for (File nonMod : identifiedMods.nonModLibs())
         {
