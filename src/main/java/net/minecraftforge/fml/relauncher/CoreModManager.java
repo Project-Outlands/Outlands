@@ -33,6 +33,7 @@ import net.minecraftforge.fml.common.CertificateHelper;
 import net.minecraftforge.fml.common.FMLLog;
 import net.minecraftforge.fml.common.asm.ASMTransformerWrapper;
 import net.minecraftforge.fml.common.launcher.FMLInjectionAndSortingTweaker;
+import top.outlands.foundation.TransformerDelegate;
 import net.minecraftforge.fml.common.launcher.FMLTweaker;
 import net.minecraftforge.fml.relauncher.IFMLLoadingPlugin.*;
 import org.apache.logging.log4j.LogManager;
@@ -110,7 +111,7 @@ public class CoreModManager {
             if (asmTransformerClass != null) for (String transformer : asmTransformerClass)
             {
                 FMLLog.log.trace("Registering transformer {}", transformer);
-                classLoader.registerTransformer(ASMTransformerWrapper.getTransformerWrapper(classLoader, transformer, name));
+                TransformerDelegate.registerTransformer(new ASMTransformerWrapper.TransformerWrapper(transformer, name));
                 ts.add(transformer);
             }
             if(!rootNames.contains(name))
