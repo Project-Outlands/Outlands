@@ -20,6 +20,7 @@
 package net.minecraftforge.oredict;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -513,8 +514,6 @@ public class OreDictionary
     {
         if (stack.isEmpty()) throw new IllegalArgumentException("Stack can not be invalid!");
 
-        IntOpenHashSet set = new IntOpenHashSet();
-
         // HACK: use the registry name's ID. It is unique and it knows about substitutions. Fallback to a -1 value (what Item.getIDForItem would have returned) in the case where the registry is not aware of the item yet
         // IT should be noted that -1 will fail the gate further down, if an entry already exists with value -1 for this name. This is what is broken and being warned about.
         // APPARENTLY it's quite common to do this. OreDictionary should be considered alongside Recipes - you can't make them properly until you've registered with the game.
@@ -529,12 +528,39 @@ public class OreDictionary
         {
             id = Item.REGISTRY.getIDForObject(stack.getItem().delegate.get());
         }
-        IntList ids = stackToId.get(id);
-        if (ids != null) set.addAll(ids);
-        ids = stackToId.get(id | ((stack.getItemDamage() + 1) << 16));
-        if (ids != null) set.addAll(ids);
+        IntList byItem = stackToId.get(id);
+        IntList byMeta = stackToId.get(id | ((stack.getItemDamage() + 1) << 16));
+        // A stack is nearly always registered for one kind of key only, and then a copy of that list is the whole
+        // answer; a set built first would cost more than the two lookups did.
+        if (byItem == null || byItem.isEmpty()) return byMeta == null || byMeta.isEmpty() ? new int[0] : byMeta.toIntArray();
+        if (byMeta == null || byMeta.isEmpty()) return byItem.toIntArray();
 
-        return set.toIntArray();
+        int[] ids = byItem.toIntArray();
+        int[] extra = byMeta.toIntArray();
+        if ((long) ids.length * extra.length > 2048)
+        {
+            // Both lists are long: hashing beats scanning one list for every id of the other.
+            IntOpenHashSet set = new IntOpenHashSet(ids.length + extra.length);
+            set.addAll(byItem);
+            set.addAll(byMeta);
+            return set.toIntArray();
+        }
+        int[] merged = Arrays.copyOf(ids, ids.length + extra.length);
+        int n = ids.length;
+        for (int k : extra)
+        {
+            boolean seen = false;
+            for (int i = 0; i < n; i++)
+            {
+                if (merged[i] == k)
+                {
+                    seen = true;
+                    break;
+                }
+            }
+            if (!seen) merged[n++] = k;
+        }
+        return n == merged.length ? merged : Arrays.copyOf(merged, n);
     }
 
     /**
