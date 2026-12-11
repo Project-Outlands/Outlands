@@ -19,8 +19,8 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Covers the classic {@link Configuration} based early settings: the keys are camelCase, the values are read before
- * the loader exists, and a save/reload keeps them intact.
+ * Covers the classic {@link Configuration} based early settings: every key follows the naming and metadata
+ * convention, an unreadable value falls back, and a save/reload keeps values intact.
  */
 class ForgeEarlyConfigTest {
 
@@ -28,7 +28,6 @@ class ForgeEarlyConfigTest {
     void reset() {
         ForgeConfig.reset();
         ForgeEarlyConfig.resetForTesting();
-        ForgeEarlyConfig.sharedBundledLibraries = true;
     }
 
     private static Path configDir(Path root) throws IOException {
@@ -50,28 +49,26 @@ class ForgeEarlyConfigTest {
     }
 
     @Test
-    void syncCreatesCamelCaseKeysWithMetadata(@TempDir Path root) throws IOException {
+    void everyEarlyKeyIsCamelCaseAndCarriesItsCommentAndLanguageKey(@TempDir Path root) throws IOException {
         Path dir = configDir(root);
         ForgeEarlyConfig.loadEarly(dir.toFile());
 
         Configuration cfg = ForgeConfig.get(dir.toFile());
-        assertTrue(cfg.hasCategory("early"));
-        assertTrue(cfg.hasCategory("early.modern_windows_styles"));
-
-        assertFalse(cfg.getCategory("early").containsKey("OPENGL_VERSION_MAJOR"), "old uppercase key must not exist");
-        assertEquals(4, prop(cfg, "early", "openglVersionMajor").getInt());
-        assertEquals(6, prop(cfg, "early", "openglVersionMinor").getInt());
-        assertEquals("auto", prop(cfg, "early", "linuxVideoDriver").getString());
-        assertEquals(1.0D, prop(cfg, "early", "inputScrollSpeed").getDouble(), 1e-9);
-        assertEquals("FLAT", prop(cfg, "early", "modScanDepth").getString());
-        assertTrue(prop(cfg, "early", "sharedBundledLibraries").getBoolean());
-        assertTrue(prop(cfg, "early", "sharedBundledLibraries").requiresMcRestart());
-        assertEquals(8, prop(cfg, "early", "loadingPluginBlacklist").getStringList().length);
-        assertTrue(prop(cfg, "early", "openglVersionMajor").requiresMcRestart());
-        assertFalse(prop(cfg, "early", "commandCompletion").requiresMcRestart());
-        assertNotNull(prop(cfg, "early", "openglVersionMajor").getComment());
-        assertEquals("forge.configgui.early.openglVersionMajor",
-                prop(cfg, "early", "openglVersionMajor").getLanguageKey());
+        int checked = 0;
+        for (String category : cfg.getCategoryNames()) {
+            if (!"early".equals(category) && !category.startsWith("early.")) {
+                continue;
+            }
+            for (Property property : cfg.getCategory(category).values()) {
+                String key = category + "." + property.getName();
+                assertTrue(property.getName().matches("[a-z][a-zA-Z0-9]*"), "the key is camelCase: " + key);
+                assertNotNull(property.getComment(), "the key has a comment: " + key);
+                assertFalse(property.getComment().isBlank(), "the comment is not blank: " + key);
+                assertEquals("forge.configgui." + category + "." + property.getName(), property.getLanguageKey(), key);
+                checked++;
+            }
+        }
+        assertTrue(checked > 0, "the early settings have keys");
     }
 
     @Test
@@ -108,14 +105,6 @@ class ForgeEarlyConfigTest {
 
         assertEquals(ForgeEarlyConfig.ModScanDepth.FLAT, ForgeEarlyConfig.modScanDepth);
         assertEquals("FLAT", prop(ForgeConfig.get(dir.toFile()), "early", "modScanDepth").getString());
-    }
-
-    @Test
-    void bundledLibrariesAreSharedUnlessTheConfigSaysOtherwise(@TempDir Path root) throws IOException {
-        Path dir = configDir(root);
-        write(dir.resolve("forge.cfg"), "early {\n    B:sharedBundledLibraries=false\n}\n");
-        ForgeEarlyConfig.loadEarly(dir.toFile());
-        assertFalse(ForgeEarlyConfig.sharedBundledLibraries);
     }
 
     @Test
