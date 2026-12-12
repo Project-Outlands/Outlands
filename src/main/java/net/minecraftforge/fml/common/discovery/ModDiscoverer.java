@@ -92,8 +92,6 @@ import java.util.zip.ZipEntry;
 
 public final class ModDiscoverer {
 
-    private static final ModDiscoverer INSTANCE = new ModDiscoverer();
-
     private static final String TWEAK_CLASS = ManifestAttributes.TWEAKER;
     private static final String MIXIN_CONFIGS = ManifestAttributes.MIXINCONFIGS;
     private static final String MIXIN_CONNECTOR = ManifestAttributes.MIXINCONNECTOR;
@@ -113,7 +111,23 @@ public final class ModDiscoverer {
     private static final String CLEANROOMMODTYPE = "CRL";
 
     public static ModDiscoverer instance() {
-        return INSTANCE;
+        return Instance.INSTANCE;
+    }
+
+    /**
+     * Created by the first {@link #instance()} call: {@link #hasDiscovered()} has to answer without starting discovery.
+     */
+    private static final class Instance {
+        static final ModDiscoverer INSTANCE = new ModDiscoverer();
+    }
+
+    private static volatile boolean discovered;
+
+    /**
+     * @return whether {@link #instance()} has finished discovering; asking does not start it
+     */
+    public static boolean hasDiscovered() {
+        return discovered;
     }
 
     private final List<ModContainer> builtInMods = List.of(new MixinBooterModContainer(), new ConfigAnytimeContainer());
@@ -165,6 +179,7 @@ public final class ModDiscoverer {
 
     private ModDiscoverer() {
         this.discover();
+        discovered = true;
     }
 
     public boolean isModPresent(String modId) {

@@ -31,9 +31,11 @@ import net.minecraft.launchwrapper.Launch;
 import net.minecraft.launchwrapper.LaunchClassLoader;
 import net.minecraftforge.fml.common.CertificateHelper;
 import net.minecraftforge.fml.common.FMLLog;
-import net.minecraftforge.fml.common.asm.ASMTransformerWrapper;
 import net.minecraftforge.fml.common.launcher.FMLInjectionAndSortingTweaker;
+import net.minecraft.launchwrapper.IClassTransformer;
+import top.outlands.foundation.IExplicitTransformer;
 import top.outlands.foundation.TransformerDelegate;
+import top.outlands.foundation.TransformerInfoProvider;
 import net.minecraftforge.fml.common.launcher.FMLTweaker;
 import net.minecraftforge.fml.relauncher.IFMLLoadingPlugin.*;
 import org.apache.logging.log4j.LogManager;
@@ -42,8 +44,12 @@ import org.apache.logging.log4j.core.LoggerContext;
 import java.io.*;
 import java.lang.reflect.InvocationTargetException;
 import java.net.MalformedURLException;
+import java.net.URI;
+import java.net.URL;
+import java.security.CodeSource;
 import java.security.cert.Certificate;
 import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.ToIntFunction;
 import java.util.jar.JarFile;
 
@@ -59,6 +65,10 @@ public class CoreModManager {
     private static List<String> accessTransformers = Lists.newArrayList();
     private static Set<String> rootNames = Sets.newHashSet();
 
+    /** Which coremod registered each transformer instance, and which coremod named each transformer class. */
+    private static final Map<IClassTransformer, String> transformerCoremods = Collections.synchronizedMap(new IdentityHashMap<>());
+    private static final Map<String, String> transformerClassCoremods = new ConcurrentHashMap<>();
+
     static boolean deobfuscatedEnvironment;
 
     static
@@ -67,6 +77,7 @@ public class CoreModManager {
         {
             rootNames.add(cls.substring(cls.lastIndexOf('.') + 1));
         }
+        TransformerDelegate.registerInfoProvider(new CoremodTransformerInfo());
     }
 
     public static final class FMLPluginWrapper implements ITweaker {
@@ -111,7 +122,7 @@ public class CoreModManager {
             if (asmTransformerClass != null) for (String transformer : asmTransformerClass)
             {
                 FMLLog.log.trace("Registering transformer {}", transformer);
-                TransformerDelegate.registerTransformer(new ASMTransformerWrapper.TransformerWrapper(transformer, name));
+                registerCoremodTransformer(transformer, name);
                 ts.add(transformer);
             }
             if(!rootNames.contains(name))
@@ -172,6 +183,117 @@ public class CoreModManager {
             return new String[0];
         }
 
+    }
+
+    /**
+     * Registers a transformer a coremod named, and remembers which coremod that was, so that a failure of the
+     * transformer can be blamed on it.
+     */
+    static void registerCoremodTransformer(String transformerClass, String coreMod)
+    {
+        IClassTransformer transformer;
+        try
+        {
+            transformer = (IClassTransformer) Launch.classLoader.loadClass(transformerClass).getConstructor().newInstance();
+        }
+        catch (Exception e)
+        {
+            throw new RuntimeException(e);
+        }
+        TransformerDelegate.registerTransformer(transformer);
+        transformerCoremods.put(transformer, coreMod);
+        transformerClassCoremods.putIfAbsent(transformerClass, coreMod);
+    }
+
+    /**
+     * Names the transformer that failed: the coremod that registered it, else the mod whose jar it lives in, else
+     * that jar.
+     *
+     * <p>Mixin's own transformers are left alone: they say what went wrong themselves.
+     */
+    static final class CoremodTransformerInfo implements TransformerInfoProvider
+    {
+        @Override
+        public String describe(IClassTransformer transformer)
+        {
+            String coremod = transformerCoremods.get(transformer);
+            if (coremod == null)
+            {
+                coremod = transformerClassCoremods.get(transformer.getClass().getName());
+            }
+            return coremod != null ? "coremod " + coremod : describeSource(transformer.getClass());
+        }
+
+        @Override
+        public String describe(IExplicitTransformer transformer)
+        {
+            return describeSource(transformer.getClass());
+        }
+
+        static boolean isMixinsOwn(Class<?> type)
+        {
+            return type.getName().startsWith("org.spongepowered.asm.");
+        }
+
+        private static String describeSource(Class<?> type)
+        {
+            if (isMixinsOwn(type))
+            {
+                return null;
+            }
+            File source = sourceOf(type);
+            if (source == null || !ModDiscoverer.hasDiscovered())
+            {
+                return null;
+            }
+            Set<String> modIds = ModDiscoverer.instance().modsFromSource(source);
+            if (!modIds.isEmpty())
+            {
+                return "mod " + String.join(", ", modIds);
+            }
+            return source.isFile() ? "jar " + source.getName() : null;
+        }
+
+        private static File sourceOf(Class<?> type)
+        {
+            CodeSource codeSource = type.getProtectionDomain().getCodeSource();
+            if (codeSource != null)
+            {
+                File file = toFile(codeSource.getLocation());
+                if (file != null)
+                {
+                    return file;
+                }
+            }
+            if (Launch.classLoader == null)
+            {
+                return null;
+            }
+            Object indexed = Launch.classLoader.lookupIndexed(type.getName().replace('.', '/') + ".class");
+            return indexed instanceof URL url ? toFile(url) : null;
+        }
+
+        private static File toFile(URL url)
+        {
+            if (url == null)
+            {
+                return null;
+            }
+            try
+            {
+                if ("jar".equals(url.getProtocol()))
+                {
+                    String path = url.getPath();
+                    int separator = path.indexOf("!/");
+                    return new File(URI.create(separator < 0 ? path : path.substring(0, separator)));
+                }
+                return new File(url.toURI());
+            }
+            catch (Exception e)
+            {
+                return null;
+            }
+        }
     }
 
     public static void handleLaunch(File mcDir, LaunchClassLoader classLoader, FMLTweaker tweaker)

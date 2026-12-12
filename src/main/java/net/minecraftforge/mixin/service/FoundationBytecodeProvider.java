@@ -1,6 +1,7 @@
 package net.minecraftforge.mixin.service;
 
 import com.google.common.io.ByteStreams;
+import net.minecraft.launchwrapper.IClassTransformer;
 import net.minecraft.launchwrapper.Launch;
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.tree.ClassNode;
@@ -8,6 +9,7 @@ import org.spongepowered.asm.service.IClassBytecodeProvider;
 import org.spongepowered.asm.service.ILegacyClassTransformer;
 import org.spongepowered.asm.transformers.MixinClassReader;
 import org.spongepowered.asm.util.ReEntranceLock;
+import top.outlands.foundation.TransformerDelegate;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -73,13 +75,32 @@ final class FoundationBytecodeProvider implements IClassBytecodeProvider {
         }
         for (ILegacyClassTransformer legacyTransformer : this.transformerProvider.getDelegatedLegacyTransformers()) {
             this.lock.clear();
-            basicClass = legacyTransformer.transformClassBytes(name, transformedName, basicClass);
+            try
+            {
+                basicClass = legacyTransformer.transformClassBytes(name, transformedName, basicClass);
+            }
+            catch (Throwable t)
+            {
+                // A transformer that fails here is named the way it is when a class load fails, or fails as it is
+                // when nobody can name it.
+                throw TransformerDelegate.transformerFailed(actualTransformer(legacyTransformer), transformedName, t);
+            }
             if (this.lock.isSet()) {
                 this.transformerProvider.addTransformerExclusion(legacyTransformer.getName());
                 this.lock.clear();
             }
         }
         return basicClass;
+    }
+
+    /** The transformer behind a replayed one: the replay goes through handles, and only the transformer itself was registered. */
+    private static IClassTransformer actualTransformer(ILegacyClassTransformer transformer)
+    {
+        if (transformer instanceof FoundationTransformerHandle handle)
+        {
+            return handle.transformer();
+        }
+        return transformer instanceof IClassTransformer regular ? regular : null;
     }
 
 }

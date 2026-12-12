@@ -23,6 +23,11 @@ final class FoundationTransformerHandle implements ILegacyClassTransformer {
         this.transformer = transformer;
     }
 
+    /** The transformer this presents, which is the one a provider knows by its own registration. */
+    IClassTransformer transformer() {
+        return this.transformer;
+    }
+
     @Override
     public String getName() {
         return this.transformer.getClass().getName();
