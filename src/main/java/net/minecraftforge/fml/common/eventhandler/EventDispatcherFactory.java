@@ -21,6 +21,11 @@ import net.minecraftforge.fml.common.FMLLog;
  * {@link Consumer#accept(Object)}. That method's call site only ever sees one lambda class, so the JIT inlines it;
  * the loop in {@link EventBus#post}, whose one call site sees every listener in the game, cannot.
  *
+ * <p>Nothing of a post is kept on the generated class. It is shared by every thread that posts its event, so the
+ * event's generic type is a local of {@code dispatch} and the index of a listener that throws travels with the
+ * throwable ({@link EventDispatcher.Failure}). In a field, either would be one post's state read by another: with the
+ * generic type, that handed a listener an event of a type it never asked for.
+ *
  * <p>What is generated for each element of the list, in the list's order:
  * <ul>
  *   <li>a phase marker: {@code event.setPhase(...)};</li>
@@ -42,6 +47,7 @@ final class EventDispatcherFactory
     private static final String GENERIC = PACKAGE + "IGenericEvent";
     private static final String PRIORITY = PACKAGE + "EventPriority";
     private static final String CONTEXT_SETTER = PACKAGE + "EventBus$ContextSetterEventListener";
+    private static final String FAILURE = PACKAGE + "EventDispatcher$Failure";
     private static final String TYPE = "Ljava/lang/reflect/Type;";
     private static final String CONSUMER = "Ljava/util/function/Consumer;";
     private static final String CONSUMER_ARRAY = "[Ljava/util/function/Consumer;";
@@ -145,7 +151,8 @@ final class EventDispatcherFactory
     private static byte[] generate(String self, IEventListener[] listeners, boolean anyFilter)
     {
         // No COMPUTE_FRAMES: it resolves the common supertype of merged references by loading classes, which for
-        // generated code is both slow and a way to load mod classes early. The frames here are all F_SAME.
+        // generated code is both slow and a way to load mod classes early. The frames here are written out: dispatch
+        // keeps its state in locals, so every jump target states them.
         ClassWriter writer = new ClassWriter(0);
         writer.visit(Opcodes.V1_8, Opcodes.ACC_PUBLIC | Opcodes.ACC_FINAL | Opcodes.ACC_SUPER, self, null,
             "java/lang/Object", new String[]{PACKAGE + "EventDispatcher"});
@@ -153,8 +160,6 @@ final class EventDispatcherFactory
         field(writer, Opcodes.ACC_PRIVATE | Opcodes.ACC_FINAL, "filters", TYPE_ARRAY);
         field(writer, Opcodes.ACC_PRIVATE | Opcodes.ACC_FINAL, "receiveCanceled", "[Z");
         field(writer, Opcodes.ACC_PRIVATE | Opcodes.ACC_FINAL, "others", LISTENER_ARRAY);
-        field(writer, Opcodes.ACC_PRIVATE, "failed", "I");
-        field(writer, Opcodes.ACC_PRIVATE, "type", TYPE);
 
         MethodVisitor init = writer.visitMethod(Opcodes.ACC_PUBLIC, "<init>", INIT_DESCRIPTOR, null, null);
         init.visitCode();
@@ -172,24 +177,37 @@ final class EventDispatcherFactory
         init.visitVarInsn(Opcodes.ALOAD, 0);
         init.visitVarInsn(Opcodes.ALOAD, 4);
         init.visitFieldInsn(Opcodes.PUTFIELD, self, "others", LISTENER_ARRAY);
-        init.visitVarInsn(Opcodes.ALOAD, 0);
-        init.visitInsn(Opcodes.ICONST_M1);
-        init.visitFieldInsn(Opcodes.PUTFIELD, self, "failed", "I");
         init.visitInsn(Opcodes.RETURN);
         init.visitMaxs(2, 5);
         init.visitEnd();
 
+        // dispatch(Event) keeps what belongs to one post in locals - the event's generic type when a listener filters
+        // on it, and the index of the listener being called - and nothing on the class. The dispatcher is shared by
+        // every thread that posts this event, and a field would hold one post's state while another is dispatching.
+        int typeSlot = 2;
+        int indexSlot = anyFilter ? 3 : 2;
+        int throwableSlot = indexSlot + 1;
+        Object[] locals = anyFilter
+            ? new Object[]{ self, EVENT, "java/lang/reflect/Type", Opcodes.INTEGER }
+            : new Object[]{ self, EVENT, Opcodes.INTEGER };
+
         MethodVisitor dispatch = writer.visitMethod(Opcodes.ACC_PUBLIC, "dispatch", "(L" + EVENT + ";)V", null, null);
+        Label start = new Label();
+        Label end = new Label();
+        Label failed = new Label();
         dispatch.visitCode();
+        dispatch.visitTryCatchBlock(start, end, failed, null);
         if (anyFilter)
         {
             // The event's generic type does not change while it is dispatched, so it is read once.
-            dispatch.visitVarInsn(Opcodes.ALOAD, 0);
             dispatch.visitVarInsn(Opcodes.ALOAD, 1);
             dispatch.visitTypeInsn(Opcodes.CHECKCAST, GENERIC);
             dispatch.visitMethodInsn(Opcodes.INVOKEINTERFACE, GENERIC, "getGenericType", "()" + TYPE, true);
-            dispatch.visitFieldInsn(Opcodes.PUTFIELD, self, "type", TYPE);
+            dispatch.visitVarInsn(Opcodes.ASTORE, typeSlot);
         }
+        dispatch.visitInsn(Opcodes.ICONST_M1);
+        dispatch.visitVarInsn(Opcodes.ISTORE, indexSlot);
+        dispatch.visitLabel(start);
 
         for (int i = 0; i < listeners.length; i++)
         {
@@ -197,9 +215,8 @@ final class EventDispatcherFactory
             Class<?> kind = listener.getClass();
 
             // So that a throw names the listener it came from, the way the loop's index does.
-            dispatch.visitVarInsn(Opcodes.ALOAD, 0);
             dispatch.visitLdcInsn(i);
-            dispatch.visitFieldInsn(Opcodes.PUTFIELD, self, "failed", "I");
+            dispatch.visitVarInsn(Opcodes.ISTORE, indexSlot);
 
             if (kind == EventPriority.class)
             {
@@ -209,7 +226,7 @@ final class EventDispatcherFactory
             }
             else if (kind == ASMEventHandler.class)
             {
-                handler(dispatch, self, i, anyFilter);
+                handler(dispatch, self, i, anyFilter, typeSlot, locals);
             }
             else if (kind == EventBus.ContextSetterEventListener.class)
             {
@@ -231,8 +248,20 @@ final class EventDispatcherFactory
                 dispatch.visitMethodInsn(Opcodes.INVOKEINTERFACE, LISTENER, "invoke", "(L" + EVENT + ";)V", true);
             }
         }
+        dispatch.visitLabel(end);
         dispatch.visitInsn(Opcodes.RETURN);
-        dispatch.visitMaxs(4, 2);
+
+        // catch (Throwable throwable) { throw new EventDispatcher.Failure(index, throwable); }
+        dispatch.visitLabel(failed);
+        dispatch.visitFrame(Opcodes.F_FULL, locals.length, locals, 1, new Object[]{ "java/lang/Throwable" });
+        dispatch.visitVarInsn(Opcodes.ASTORE, throwableSlot);
+        dispatch.visitTypeInsn(Opcodes.NEW, FAILURE);
+        dispatch.visitInsn(Opcodes.DUP);
+        dispatch.visitVarInsn(Opcodes.ILOAD, indexSlot);
+        dispatch.visitVarInsn(Opcodes.ALOAD, throwableSlot);
+        dispatch.visitMethodInsn(Opcodes.INVOKESPECIAL, FAILURE, "<init>", "(ILjava/lang/Throwable;)V", false);
+        dispatch.visitInsn(Opcodes.ATHROW);
+        dispatch.visitMaxs(4, throwableSlot + 1);
         dispatch.visitEnd();
 
         for (int i = 0; i < listeners.length; i++)
@@ -253,20 +282,12 @@ final class EventDispatcherFactory
             call.visitEnd();
         }
 
-        MethodVisitor failedIndex = writer.visitMethod(Opcodes.ACC_PUBLIC, "failedIndex", "()I", null, null);
-        failedIndex.visitCode();
-        failedIndex.visitVarInsn(Opcodes.ALOAD, 0);
-        failedIndex.visitFieldInsn(Opcodes.GETFIELD, self, "failed", "I");
-        failedIndex.visitInsn(Opcodes.IRETURN);
-        failedIndex.visitMaxs(1, 1);
-        failedIndex.visitEnd();
-
         writer.visitEnd();
         return writer.toByteArray();
     }
 
     /** One listener of the list: the cancel check, then the generic filter, then the call. */
-    private static void handler(MethodVisitor mv, String self, int index, boolean anyFilter)
+    private static void handler(MethodVisitor mv, String self, int index, boolean anyFilter, int typeSlot, Object[] locals)
     {
         Label cancelled = new Label();
         Label go = new Label();
@@ -279,7 +300,7 @@ final class EventDispatcherFactory
         mv.visitJumpInsn(Opcodes.IFNE, cancelled);
         mv.visitJumpInsn(Opcodes.GOTO, go);
         mv.visitLabel(cancelled);
-        mv.visitFrame(Opcodes.F_SAME, 0, null, 0, null);
+        mv.visitFrame(Opcodes.F_FULL, locals.length, locals, 0, null);
         mv.visitVarInsn(Opcodes.ALOAD, 1);
         mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, EVENT, "isCancelable", "()Z", false);
         mv.visitJumpInsn(Opcodes.IFEQ, go);
@@ -289,7 +310,7 @@ final class EventDispatcherFactory
         mv.visitInsn(Opcodes.BALOAD);
         mv.visitJumpInsn(Opcodes.IFEQ, skip);
         mv.visitLabel(go);
-        mv.visitFrame(Opcodes.F_SAME, 0, null, 0, null);
+        mv.visitFrame(Opcodes.F_FULL, locals.length, locals, 0, null);
 
         if (anyFilter)
         {
@@ -303,11 +324,10 @@ final class EventDispatcherFactory
             mv.visitFieldInsn(Opcodes.GETFIELD, self, "filters", TYPE_ARRAY);
             mv.visitLdcInsn(index);
             mv.visitInsn(Opcodes.AALOAD);
-            mv.visitVarInsn(Opcodes.ALOAD, 0);
-            mv.visitFieldInsn(Opcodes.GETFIELD, self, "type", TYPE);
+            mv.visitVarInsn(Opcodes.ALOAD, typeSlot);
             mv.visitJumpInsn(Opcodes.IF_ACMPNE, skip);
             mv.visitLabel(call);
-            mv.visitFrame(Opcodes.F_SAME, 0, null, 0, null);
+            mv.visitFrame(Opcodes.F_FULL, locals.length, locals, 0, null);
         }
 
         mv.visitVarInsn(Opcodes.ALOAD, 0);
@@ -317,7 +337,7 @@ final class EventDispatcherFactory
         mv.visitVarInsn(Opcodes.ALOAD, 1);
         mv.visitMethodInsn(Opcodes.INVOKESTATIC, self, "call" + index, "(" + CONSUMER + "L" + EVENT + ";)V", false);
         mv.visitLabel(skip);
-        mv.visitFrame(Opcodes.F_SAME, 0, null, 0, null);
+        mv.visitFrame(Opcodes.F_FULL, locals.length, locals, 0, null);
     }
 
     private static void field(ClassWriter writer, int access, String name, String descriptor)

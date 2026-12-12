@@ -314,7 +314,15 @@ public class EventBusTest {
 
         dispatcher.dispatch(new ExampleEvent());
         Assertions.assertEquals(List.of("a:NORMAL"), order);
-        Assertions.assertEquals(1, dispatcher.failedIndex());
+
+        // A listener that throws takes its index with it: nothing of a post is kept on the dispatcher.
+        Method boom = Throwing.class.getDeclaredMethod("boom", ExampleEvent.class);
+        EventDispatcher failing = EventDispatcherFactory.create(new IEventListener[]{
+                EventPriority.NORMAL, new ASMEventHandler(new Throwing(order), boom, null)});
+        EventDispatcher.Failure failure = Assertions.assertThrows(EventDispatcher.Failure.class,
+                () -> failing.dispatch(new ExampleEvent()));
+        Assertions.assertEquals(1, failure.index);
+        Assertions.assertInstanceOf(IllegalStateException.class, failure.getCause());
 
         // Nothing to specialize in a list without a mod listener.
         Assertions.assertNull(EventDispatcherFactory.create(new IEventListener[]{EventPriority.NORMAL, e -> { }}));
@@ -376,6 +384,67 @@ public class EventBusTest {
 
             Assertions.assertEquals(List.of("example"), order, mode);
         });
+    }
+
+    @Test
+    public void genericListenersOnlyGetTheirOwnTypeWhenPostsOverlap() {
+        forEachDispatchMode(mode -> {
+            // A dispatcher is shared by every thread that posts its event, and AttachCapabilitiesEvent is posted for
+            // item stacks, worlds, chunks and tile entities from different threads at once. The generic type of a
+            // post has to stay with that post, or a listener gets an event of a type it never asked for.
+            var bus = new EventBus();
+            var listeners = new TypeChecking();
+            bus.register(listeners);
+
+            runFor(500,
+                    () -> bus.post(new GenericOf<>(ExampleEvent.class, new ExampleEvent())),
+                    () -> bus.post(new GenericOf<>(String.class, "s")));
+
+            Assertions.assertEquals(0, listeners.wrong.get(), "a listener got an event of another generic type, " + mode);
+            Assertions.assertTrue(listeners.examples.get() > 0 && listeners.strings.get() > 0, "both types were posted, " + mode);
+        });
+    }
+
+    @Test
+    public void genericListenersOnlyGetTheirOwnTypeWhenAListenerPostsInside() {
+        forEachDispatchMode(mode -> {
+            var bus = new EventBus();
+            var listener = new Reposter(bus);
+            bus.register(listener);
+
+            bus.post(new GenericOf<>(ExampleEvent.class, new ExampleEvent()));
+
+            // "string:String" is the nested post, which the lowest listener does want. The outer event is an
+            // ExampleEvent and must not reach it, although a String event has just been dispatched from inside.
+            Assertions.assertEquals(List.of("example", "string:String"), listener.seen, mode);
+        });
+    }
+
+    /** Runs each body in its own thread until {@code millis} have passed, then waits for the threads to stop. */
+    private static void runFor(long millis, Runnable... bodies) {
+        var stop = new java.util.concurrent.atomic.AtomicBoolean();
+        var threads = new java.util.ArrayList<Thread>();
+        for (Runnable body : bodies) {
+            var thread = new Thread(() -> {
+                while (!stop.get()) {
+                    body.run();
+                }
+            });
+            threads.add(thread);
+            thread.start();
+        }
+        try {
+            Thread.sleep(millis);
+            stop.set(true);
+            for (Thread thread : threads) {
+                thread.join();
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new AssertionError(e);
+        } finally {
+            stop.set(true);
+        }
     }
 
     @Test
@@ -481,6 +550,57 @@ public class EventBusTest {
         @SubscribeEvent
         public void onAnything(GenericEvent<?> event) {
             order.add("anything");
+        }
+    }
+
+    /** One generic event class for many types, the way AttachCapabilitiesEvent is. */
+    public static class GenericOf<T> extends GenericEvent<T> {
+        final T object;
+
+        public GenericOf(Class<T> type, T object) {
+            super(type);
+            this.object = object;
+        }
+    }
+
+    public static class TypeChecking {
+        final java.util.concurrent.atomic.AtomicInteger examples = new java.util.concurrent.atomic.AtomicInteger();
+        final java.util.concurrent.atomic.AtomicInteger strings = new java.util.concurrent.atomic.AtomicInteger();
+        final java.util.concurrent.atomic.AtomicInteger wrong = new java.util.concurrent.atomic.AtomicInteger();
+
+        @SubscribeEvent
+        public void onExample(GenericOf<ExampleEvent> event) {
+            if (event.object instanceof ExampleEvent) examples.incrementAndGet(); else wrong.incrementAndGet();
+        }
+
+        @SubscribeEvent
+        public void onString(GenericOf<String> event) {
+            if (event.object instanceof String) strings.incrementAndGet(); else wrong.incrementAndGet();
+        }
+    }
+
+    /** Posts a String event from inside the dispatch of an ExampleEvent one. */
+    public static class Reposter {
+        final EventBus bus;
+        final List<String> seen = new java.util.ArrayList<>();
+        private boolean posted;
+
+        public Reposter(EventBus bus) {
+            this.bus = bus;
+        }
+
+        @SubscribeEvent(priority = EventPriority.HIGHEST)
+        public void onExample(GenericOf<ExampleEvent> event) {
+            seen.add("example");
+            if (!posted) {
+                posted = true;
+                bus.post(new GenericOf<>(String.class, "s"));
+            }
+        }
+
+        @SubscribeEvent(priority = EventPriority.LOWEST)
+        public void onString(GenericOf<String> event) {
+            seen.add("string:" + event.object.getClass().getSimpleName());
         }
     }
 

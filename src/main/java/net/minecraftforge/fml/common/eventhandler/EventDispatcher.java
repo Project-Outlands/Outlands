@@ -16,8 +16,22 @@ interface EventDispatcher
     void dispatch(Event event);
 
     /**
-     * @return the index in the baked list of the listener that was being called when {@link #dispatch} threw, or
-     *         {@code -1} when it threw before reaching the first one
+     * What {@link #dispatch} throws in place of the throwable a listener raised, carrying the index of that listener.
+     *
+     * <p>A dispatcher is shared by every thread that posts its event, so it keeps nothing that belongs to one post:
+     * the index travels with the throwable. {@link EventBus#post} takes the listener's own throwable back out.
      */
-    int failedIndex();
+    final class Failure extends RuntimeException
+    {
+        private static final long serialVersionUID = 1L;
+
+        /** The index in the baked list of the listener that threw; {@code -1} when it threw before the first one. */
+        final int index;
+
+        Failure(int index, Throwable cause)
+        {
+            super(cause);
+            this.index = index;
+        }
+    }
 }

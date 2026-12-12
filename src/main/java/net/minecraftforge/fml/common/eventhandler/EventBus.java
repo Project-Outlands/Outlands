@@ -37,7 +37,6 @@ import net.minecraftforge.fml.common.ModContainer;
 import com.google.common.base.Preconditions;
 import com.google.common.base.Throwables;
 import com.google.common.collect.MapMaker;
-import com.google.common.collect.Sets;
 import com.google.common.reflect.TypeToken;
 import org.jspecify.annotations.NonNull;
 
@@ -45,8 +44,8 @@ public class EventBus implements IEventExceptionHandler
 {
     private static int maxID = 0;
 
-    private ConcurrentHashMap<Object, ArrayList<IEventListener>> listeners = new ConcurrentHashMap<Object, ArrayList<IEventListener>>();
-    private Map<Object,ModContainer> listenerOwners = new MapMaker().weakKeys().weakValues().makeMap();
+    private final ConcurrentHashMap<Object, ArrayList<IEventListener>> listeners = new ConcurrentHashMap<>();
+    private final Map<Object,ModContainer> listenerOwners = new MapMaker().weakKeys().weakValues().makeMap();
     private final int busID = maxID++;
     private IEventExceptionHandler exceptionHandler;
     private boolean shutdown;
@@ -338,9 +337,18 @@ public class EventBus implements IEventExceptionHandler
             }
             catch (Throwable throwable)
             {
-                exceptionHandler.handleException(this, event, list.getListeners(busID), dispatcher.failedIndex(), throwable);
-                Throwables.throwIfUnchecked(throwable);
-                throw new RuntimeException(throwable);
+                // A listener that throws takes its index with it, because the dispatcher is shared by every thread
+                // that posts this event and keeps nothing of a post. Anything else failed before the first listener.
+                Throwable root = throwable;
+                int index = -1;
+                if (root instanceof EventDispatcher.Failure failure)
+                {
+                    index = failure.index;
+                    root = failure.getCause();
+                }
+                exceptionHandler.handleException(this, event, list.getListeners(busID), index, root);
+                Throwables.throwIfUnchecked(root);
+                throw new RuntimeException(root);
             }
             return event.isCanceled() && event.isCancelable();
         }
