@@ -30,7 +30,7 @@ from semver import Version, next_prerelease, next_stable, parse_release_tag, par
 
 DEFAULT_PUBLIC_BASE = "https://updates.arcseekers.com"
 DEFAULT_MAVEN_METADATA = "https://maven.outlands.top/releases/top/outlands/outlands/maven-metadata.xml"
-DEFAULT_MIRROR_BASE = "https://nexus.jsdu.cn/repository/top/outlands/outlands"
+DEFAULT_MIRROR_BASE = "https://maven.arcseekers.com/releases/top/outlands/outlands"
 DEFAULT_GITHUB_REPOSITORY = "Project-Outlands/Outlands"
 FIRST_BASELINE = "0.13.0"
 
@@ -343,6 +343,35 @@ def render_release(args: argparse.Namespace) -> dict[str, Any]:
     return manifest
 
 
+def verify_maven(args: argparse.Namespace) -> None:
+    version = Version.parse(args.version)
+    base = args.mirror_base.rstrip("/")
+    artifacts = [
+        ("universal", Path(args.universal_jar), f"{base}/{version}/{Path(args.universal_jar).name}"),
+        ("installer", Path(args.installer_jar), f"{base}/{version}/outlands-{version}-installer.jar"),
+        ("mmc", Path(args.mmc_zip), f"{base}/{version}/outlands-{version}-mmc.zip"),
+    ]
+    for name, local_path, url in artifacts:
+        request = urllib.request.Request(url, headers={"User-Agent": "Outlands-Release-CI/1.0"})
+        digest = hashlib.sha256()
+        size = 0
+        with urllib.request.urlopen(request, timeout=180) as response:
+            while True:
+                chunk = response.read(1024 * 1024)
+                if not chunk:
+                    break
+                size += len(chunk)
+                digest.update(chunk)
+        local_size = local_path.stat().st_size
+        local_digest = sha256(local_path)
+        if size != local_size or digest.hexdigest() != local_digest:
+            raise ReleaseError(
+                f"Maven artifact mismatch for {name}: "
+                f"local={local_size}/{local_digest}, maven={size}/{digest.hexdigest()}"
+            )
+        print(f"Maven {name} matches {local_size}/{local_digest}")
+
+
 def update_index(args: argparse.Namespace) -> dict[str, Any]:
     current = read_json(args.current_index, args.index_url) or {"schema": 1, "releases": []}
     releases = index_releases(current)
@@ -575,6 +604,14 @@ def build_parser() -> argparse.ArgumentParser:
     render.add_argument("--mirror-base", default=DEFAULT_MIRROR_BASE)
     render.add_argument("--github-repository", default=DEFAULT_GITHUB_REPOSITORY)
     render.set_defaults(func=render_release)
+
+    verify = sub.add_parser("verify-maven", help="verify Maven artifacts match the local build by size and SHA256")
+    verify.add_argument("--version", required=True)
+    verify.add_argument("--universal-jar", required=True)
+    verify.add_argument("--installer-jar", required=True)
+    verify.add_argument("--mmc-zip", required=True)
+    verify.add_argument("--mirror-base", default=DEFAULT_MIRROR_BASE)
+    verify.set_defaults(func=verify_maven)
 
     index = sub.add_parser("update-index", help="add a release to release-index.json")
     index.add_argument("--manifest", required=True)

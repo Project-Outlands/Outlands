@@ -123,6 +123,9 @@ python3 tools/release/release.py validate \
 # validate R2 endpoint, credentials and bucket access before a release
 python3 tools/release/release.py r2-check
 
+# verify the published Maven files match the local build
+python3 tools/release/release.py verify-maven --help
+
 # render a version manifest from built artifacts
 python3 tools/release/release.py render-release --help
 ```

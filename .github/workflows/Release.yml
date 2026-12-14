@@ -252,6 +252,18 @@ jobs:
           TOKEN: ${{ secrets.OUTLANDS_MAVEN_TOKEN }}
         run: ./gradlew publish -PreleaseVersion="$VERSION" -Prelease -PoutlandsUsername=fg -PoutlandsToken="$TOKEN"
 
+      - name: Verify Maven artifacts match the build
+        if: ${{ !inputs.dry_run }}
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          python3 tools/release/release.py verify-maven \
+            --version "$VERSION" \
+            --universal-jar "projects/outlands/build/libs/outlands-$VERSION.jar" \
+            --installer-jar "projects/outlands/build/libs/outlands-$VERSION-installer.jar" \
+            --mmc-zip "projects/outlands/build/libs/outlands-$VERSION-mmc.zip"
+
       - name: Create or verify the release tag
         if: ${{ !inputs.dry_run }}
         env:
