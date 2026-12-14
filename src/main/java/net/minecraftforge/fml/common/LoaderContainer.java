@@ -6,10 +6,13 @@ import net.minecraftforge.fml.common.DummyModContainer;
 import net.minecraftforge.fml.common.LoadController;
 import net.minecraftforge.fml.common.ModMetadata;
 
+import java.net.MalformedURLException;
 import java.net.URL;
 import java.util.Arrays;
 
 public class LoaderContainer extends DummyModContainer {
+    private static final String UPDATE_JSON_URL = "https://updates.arcseekers.com/forge/promotions_slim.json";
+
     public LoaderContainer() {
         super(new ModMetadata());
         ModMetadata meta = this.getMetadata();
@@ -35,12 +38,15 @@ public class LoaderContainer extends DummyModContainer {
     }
     
     /**
-     * No update source on purpose. The endpoint this used to point at belongs to another project, so the only thing a
-     * check could report is a version of something we are not. When there is an Outlands endpoint, set updateJSON again
-     * and delete this override.
+     * Outlands publishes a Forge-compatible promotions JSON on R2. The regular Forge version checker consumes this
+     * endpoint, so the loader can report both latest and recommended Outlands releases without a second checker.
      */
     @Override
     public URL getUpdateUrl() {
-        return null;
+        try {
+            return new URL(UPDATE_JSON_URL);
+        } catch (MalformedURLException e) {
+            throw new IllegalStateException("Invalid Outlands update URL: " + UPDATE_JSON_URL, e);
+        }
     }
 }
