@@ -51,7 +51,7 @@ jobs:
             gh pr create \
               --base main \
               --head "$branch" \
-              --title "forward-port: $branch fixes to main" \
+              --title "ci: forward-port $branch fixes to main" \
               --body "$body"
           done < <(git branch -r --list 'origin/release/*' | tr -d ' ')
           if [ "$found" -eq 0 ]; then

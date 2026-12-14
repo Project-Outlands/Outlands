@@ -458,7 +458,7 @@ jobs:
             gh pr create \
               --base main \
               --head "$BRANCH" \
-              --title "forward-port: $BRANCH fixes to main" \
+              --title "ci: forward-port $BRANCH fixes to main" \
               --body "Automated forward-port PR after releasing $VERSION. Review and merge when the fixes are ready for the next main-line release."
           fi
 
