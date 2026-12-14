@@ -160,14 +160,8 @@ public final class TextFieldHandler {
     }
 
     /**
-     * Delivers text committed by the input method straight into the focused text field.
-     * <p>
-     * Not routed through {@link org.lwjgl.input.Keyboard}: a commit has no key press behind it, so passing it
-     * through the key queue means inventing events for it, which loses or duplicates characters as soon as a commit
-     * spans several characters. Input stays serialised with the GUI: the client thread blocks in
-     * {@link org.lwjgl.opengl.Display#processMessages()} until the event pump, which runs on Foundation's first
-     * thread, has dispatched every event of the frame - so writing to the field here is safe and the key queue stays
-     * exactly as LWJGL2 left it.
+     * Queues committed text for the GUI keyboard event path. Mod overlays can consume the key-less characters
+     * before the focused field is updated; otherwise the GUI event loop delivers them to that field.
      */
     public static void onTextInput(String text) {
         if (text.isEmpty()) {
@@ -183,10 +177,9 @@ public final class TextFieldHandler {
 
         final GuiTextField field = focusedTextInput;
         if (field != null && field.getVisible() && field.isFocused()) {
-            field.writeText(filtered);
-            TextInput.dispatch(filtered);
-            if (FMLLog.log.isDebugEnabled()) {
-                FMLLog.log.debug("committed text [{}] written to {}", filtered, field.getClass().getSimpleName());
+            final Minecraft mc = Minecraft.getMinecraft();
+            if (mc != null && mc.currentScreen != null) {
+                org.lwjgl.input.Keyboard.addCommittedText(filtered, field, mc.currentScreen);
             }
             return;
         }
@@ -210,5 +203,18 @@ public final class TextFieldHandler {
         if (FMLLog.log.isDebugEnabled()) {
             FMLLog.log.debug("committed text [{}] handed to {}", filtered, screen.getClass().getSimpleName());
         }
+    }
+
+    /** Delivers an unconsumed committed character to its original focused field. */
+    public static boolean handleCommittedText(GuiScreen screen) {
+        if (!org.lwjgl.input.Keyboard.isCommittedTextEvent()) return false;
+        GuiTextField field = org.lwjgl.input.Keyboard.getCommittedTextTarget(screen);
+        if (field != null && field == focusedTextInput && field.isFocused() && field.getVisible()
+            && Minecraft.getMinecraft().currentScreen == screen) {
+            String text = String.valueOf(org.lwjgl.input.Keyboard.getEventCharacter());
+            field.writeText(text);
+            TextInput.dispatch(text);
+        }
+        return true;
     }
 }

@@ -131,6 +131,39 @@ public class ForgeModContainer extends DummyModContainer implements WorldAccessC
     public static int maxTooltipNBTListLength = 100;
     public static boolean displayAdvancedTooltips = true;
 
+    /**
+     * Whether the models are loaded on more than one thread.
+     *
+     * <p>Turning this off makes a start slower, but it is the way out when a mod's model loader does something that
+     * does not survive two threads - the log then says which model it was.
+     *
+     * <p>{@link net.minecraftforge.client.model.ModelLoader} reads this where it runs instead of being written to
+     * here: the config is synced while the injected mod containers are built, before any mod's mixins exist, and a
+     * class that is loaded there can no longer be mixed into.
+     */
+    public static boolean parallelModelLoading = true;
+
+    // The HUD settings. They are kept here, and not in GuiIngameForge, for the same reason as parallelModelLoading:
+    // the sync must not load the HUD class. The HUD takes them when the game first loads it, and applyHudSettings()
+    // pushes later changes.
+    public static boolean renderVignette = true;
+    public static boolean renderHelmet = true;
+    public static boolean renderPortal = true;
+    public static boolean renderHotbar = true;
+    public static boolean renderCrosshairs = true;
+    public static boolean renderBossHealth = true;
+    public static boolean renderHealth = true;
+    public static boolean renderArmor = true;
+    public static boolean renderFood = true;
+    public static boolean renderHealthMount = true;
+    public static boolean renderAir = true;
+    public static boolean renderExperiance = true;
+    public static boolean renderJumpBar = true;
+    public static boolean renderObjective = true;
+
+    /** Whether {@link GuiIngameForge} has been initialised; only then may anything write its fields. */
+    public static boolean hudInitialised;
+
     static final Logger log = LogManager.getLogger(ForgeVersion.MOD_ID);
 
     private static Configuration config;
@@ -396,8 +429,16 @@ public class ForgeModContainer extends DummyModContainer implements WorldAccessC
         prop.setLanguageKey("forge.configgui.maxTooltipNBTListLength");
         propOrder.add(prop.getName());
         
-        prop = config.get(Configuration.CATEGORY_CLIENT, "displayAdvancedTooltips", false,
-            "Whether to disable advanced tooltips (will also disable NBT data in tooltips).)");
+        prop = config.get(Configuration.CATEGORY_CLIENT, "parallelModelLoading", true,
+            "Whether the models are loaded on more than one thread. Turning this off makes a start slower, but it is "
+                + "the way out when a mod's model loader does something that does not survive two threads.");
+        parallelModelLoading = prop.getBoolean();
+        prop.setLanguageKey("forge.configgui.parallelModelLoading");
+
+        prop = config.get(Configuration.CATEGORY_CLIENT, "displayAdvancedTooltips", true,
+            "Whether to show the extra tooltip lines Forge adds: burn time, ore dictionary names, the translation key"
+                + " and, with control held, the item's NBT. They only appear when the game is showing advanced"
+                + " tooltips (F3+H), and the values that cost something to look up are cached per item.");
         displayAdvancedTooltips = prop.getBoolean();
         prop.setLanguageKey("forge.configgui.displayAdvancedTooltips");
         propOrder.add(prop.getName());
@@ -416,6 +457,31 @@ public class ForgeModContainer extends DummyModContainer implements WorldAccessC
         {
             config.save();
         }
+    }
+
+    /**
+     * Pushes the HUD settings into {@link GuiIngameForge}.
+     *
+     * <p>Called by the HUD's static initialiser, and by the config sync once the HUD has been initialised. The sync
+     * runs while the injected mod containers are built - before any mod's mixins exist - so it must not be what
+     * loads the HUD class: a mixin for it would then fail with "target was loaded too early".
+     */
+    public static void applyHudSettings()
+    {
+        GuiIngameForge.renderVignette    = renderVignette;
+        GuiIngameForge.renderHelmet      = renderHelmet;
+        GuiIngameForge.renderPortal      = renderPortal;
+        GuiIngameForge.renderHotbar      = renderHotbar;
+        GuiIngameForge.renderCrosshairs  = renderCrosshairs;
+        GuiIngameForge.renderBossHealth  = renderBossHealth;
+        GuiIngameForge.renderHealth      = renderHealth;
+        GuiIngameForge.renderArmor       = renderArmor;
+        GuiIngameForge.renderFood        = renderFood;
+        GuiIngameForge.renderHealthMount = renderHealthMount;
+        GuiIngameForge.renderAir         = renderAir;
+        GuiIngameForge.renderExperiance  = renderExperiance;
+        GuiIngameForge.renderJumpBar     = renderJumpBar;
+        GuiIngameForge.renderObjective   = renderObjective;
     }
 
     /**
@@ -457,22 +523,25 @@ public class ForgeModContainer extends DummyModContainer implements WorldAccessC
             values[i] = prop.getBoolean(true);
         }
 
-        if (FMLCommonHandler.instance().getSide().isClient()) {
-            //`GuiIngameForge` class is client-only
-            GuiIngameForge.renderVignette    = values[0];
-            GuiIngameForge.renderHelmet      = values[1];
-            GuiIngameForge.renderPortal      = values[2];
-            GuiIngameForge.renderHotbar      = values[3];
-            GuiIngameForge.renderCrosshairs  = values[4];
-            GuiIngameForge.renderBossHealth  = values[5];
-            GuiIngameForge.renderHealth      = values[6];
-            GuiIngameForge.renderArmor       = values[7];
-            GuiIngameForge.renderFood        = values[8];
-            GuiIngameForge.renderHealthMount = values[9];
-            GuiIngameForge.renderAir         = values[10];
-            GuiIngameForge.renderExperiance  = values[11];
-            GuiIngameForge.renderJumpBar     = values[12];
-            GuiIngameForge.renderObjective   = values[13];
+        renderVignette    = values[0];
+        renderHelmet      = values[1];
+        renderPortal      = values[2];
+        renderHotbar      = values[3];
+        renderCrosshairs  = values[4];
+        renderBossHealth  = values[5];
+        renderHealth      = values[6];
+        renderArmor       = values[7];
+        renderFood        = values[8];
+        renderHealthMount = values[9];
+        renderAir         = values[10];
+        renderExperiance  = values[11];
+        renderJumpBar     = values[12];
+        renderObjective   = values[13];
+
+        // GuiIngameForge is client-only, and until it has been initialised it must not be touched at all.
+        if (hudInitialised)
+        {
+            applyHudSettings();
         }
 
         return order;
@@ -682,10 +751,30 @@ public class ForgeModContainer extends DummyModContainer implements WorldAccessC
         FluidRegistry.loadFluidDefaults(tag);
     }
 
+    /**
+     * Runs a slice of the search corpus build, when one is pending.
+     *
+     * <p>The builder is asked every tick and does nothing when it has no work: the search strings come from
+     * tooltips, which run mod code and so have to be on this thread, and doing them in one go is a freeze.
+     */
+    @SubscribeEvent
+    public void buildSearchCorpus(net.minecraftforge.fml.common.gameevent.TickEvent.ClientTickEvent event)
+    {
+        if (event.phase == net.minecraftforge.fml.common.gameevent.TickEvent.Phase.END
+            && net.minecraftforge.fml.common.cache.SearchCorpusBuilder.isPending())
+        {
+            // In the menus there is nothing else to do; in a world the slice is a twentieth of the budget, which
+            // over a few minutes is still enough to finish - and small enough that no tick can be felt.
+            boolean menus = net.minecraft.client.Minecraft.getMinecraft().world == null;
+            net.minecraftforge.fml.common.cache.SearchCorpusBuilder.tick(menus ? 3_000_000L : 150_000L);
+        }
+    }
+
     @Subscribe
     public void mappingChanged(FMLModIdMappingEvent evt)
     {
         OreDictionary.rebakeMap();
+        net.minecraftforge.client.AdvancedTooltipCache.invalidate();
         StatList.reinit();
         Ingredient.invalidateAll();
         FMLCommonHandler.instance().resetClientRecipeBook();

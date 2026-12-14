@@ -33,9 +33,8 @@ import java.util.StringJoiner;
 /**
  * Some reflection helper code.
  *
- * This is in FML's coremod land.
- * It's split in two because the two classes need to exist in separate classloaders.
- * Modders shouldn't be using this class anyways.
+ * This is in FML's coremod land: a coremod has to be able to load it before the game or the deobfuscation remapper
+ * is there, so it refers to neither. Modders shouldn't be using this class anyways.
  *
  * Use {@link net.minecraftforge.fml.common.ObfuscationReflectionHelper}
  * when dealing with obfuscated fields or methods.

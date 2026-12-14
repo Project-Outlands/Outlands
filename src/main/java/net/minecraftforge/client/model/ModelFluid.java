@@ -83,6 +83,13 @@ public final class ModelFluid implements IModel
     }
 
     @Override
+    public boolean isThreadSafe()
+    {
+        // It only reads the fluid it was made for and the sprites it is handed.
+        return true;
+    }
+
+    @Override
     public IBakedModel bake(IModelState state, VertexFormat format, Function<ResourceLocation, TextureAtlasSprite> bakedTextureGetter)
     {
         return new CachingBakedFluid(

@@ -69,6 +69,8 @@ public final class ForgeEarlyConfig
 
     public static boolean ignoreScanCache = false;
     public static ModScanDepth modScanDepth = ModScanDepth.FLAT;
+    /** Whether a library bundled inside a mod jar is stored in the directory shared by every instance. */
+    public static boolean sharedBundledLibraries = true;
 
     public static boolean customBuiltInModVersion = false;
     public static String configAnytimeVersion = "3.0";
@@ -300,6 +302,14 @@ public final class ForgeEarlyConfig
             modScanDepth = ModScanDepth.FLAT;
             p.setValue("FLAT");
         }
+        order.add(p.getName());
+
+        p = cfg.get(CATEGORY, "sharedBundledLibraries", true, comment(
+                "Store a library bundled inside a mod jar in one directory outside the instance, shared by every instance.",
+                "Off unpacks it next to the mods instead, as it has always been done."));
+        p.setRequiresMcRestart(true);
+        p.setLanguageKey("forge.configgui.early." + p.getName());
+        sharedBundledLibraries = p.getBoolean(true);
         order.add(p.getName());
 
         p = cfg.get(CATEGORY, "customBuiltInModVersion", false,

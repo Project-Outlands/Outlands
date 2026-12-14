@@ -52,3 +52,12 @@ outlands.config.force_default_icon_list.tooltip=The list of mod ids that should 
 # Input method
 key.categories.outlands=Outlands
 key.outlands.forceIme=Reach input method (hold Ctrl)
+outlands.font.title=Font Renderers
+outlands.font.default=Interface: %s
+outlands.font.enchanting=Enchanting table: %s
+outlands.font.vanilla=Minecraft
+outlands.font.apply=Apply
+outlands.font.missing=Missing font: %s
+outlands.font.reopen=Reopen any screen that still uses the old layout.
+outlands.font.sample=Oak leaves · 橡树叶 · שלום  §a012345§r. A narrow line of text wraps at the edge of the preview.
+outlands.font.glyphs=Enchantment: aqua affinity

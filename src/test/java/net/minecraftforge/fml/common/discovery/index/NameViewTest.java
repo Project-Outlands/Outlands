@@ -20,6 +20,8 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 import java.util.zip.ZipOutputStream;
 
+import it.unimi.dsi.fastutil.ints.IntArrayList;
+import it.unimi.dsi.fastutil.ints.IntLists;
 import net.minecraftforge.fml.common.discovery.asm.ASMModParser;
 import net.minecraftforge.fml.common.discovery.cache.ClassScanRecord;
 import net.minecraftforge.fml.common.discovery.cache.JarFingerprint;
@@ -121,7 +123,7 @@ class NameViewTest {
 
     private static JarScanRecord scanOf(File jar) throws IOException {
         final List<ZipEntry> entries = new ArrayList<>();
-        final List<Integer> indices = new ArrayList<>();
+        final IntArrayList indices = new IntArrayList();
         final List<ClassScanRecord> records = new ArrayList<>();
         try (ZipFile zip = new ZipFile(jar)) {
             int ordinal = -1;

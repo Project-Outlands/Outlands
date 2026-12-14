@@ -1,45 +1,74 @@
 name: Release
-# Title of the run in the actions list: the version being released, not the commit message.
-run-name: "Release ${{ inputs.version || github.ref_name }}${{ inputs.resume && ' (resume)' || '' }}"
-
-# Triggered by a tag, or dispatched by './gradlew release'. Either way the version is fixed before anything is built:
-# it comes from the tag name, or from the input the local task computed with the same code this workflow uses to
-# validate it.
-#
-# The tag is created at the very end, only after the artifacts are on maven. A failed release therefore leaves no tag
-# behind and the version number stays free for the next attempt. Every step is idempotent - the upload is skipped when
-# all artifacts are already present, the tag is only created when it is missing, and the GitHub release is updated in
-# place - so a half finished release can be completed with './gradlew release -PreleaseVersion=<version>'.
 
 on:
-  push:
-    tags:
-      - "*"
   workflow_dispatch:
     inputs:
-      version:
-        description: "CalVer version to publish (2026.10.23 or 2026.10.23-2); normally computed by './gradlew release'"
+      target_branch:
+        description: "Branch to release from (main or release/X.Y)"
         required: true
-      commit:
-        description: "Commit the version was computed for; the run refuses to publish any other commit"
+        type: string
+      release_type:
+        description: "Release intent"
         required: true
-      resume:
-        description: "Finish an already started release (skips the 'version is still free' check)"
+        type: choice
+        options:
+          - major
+          - minor
+          - patch
+          - prerelease
+      prerelease_stage:
+        description: "Required when release_type=prerelease"
+        required: false
+        type: choice
+        options:
+          - alpha
+          - beta
+          - rc
+      prerelease_base:
+        description: "Required when release_type=prerelease"
+        required: false
+        type: choice
+        options:
+          - major
+          - minor
+      dry_run:
+        description: "Validate and print the release plan only"
         type: boolean
-        default: false
+        default: true
+      resume_version:
+        description: "Resume an incomplete release"
+        required: false
+        type: string
 
 permissions:
   contents: write
+  pull-requests: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
 
 jobs:
   release:
     runs-on: ubuntu-latest
+    env:
+      AWS_REGION: auto
+      AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+      R2_ENDPOINT: ${{ secrets.AWS_ENDPOINT_URL }}
+      R2_BUCKET: outlands-manifest
+
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-tags: true
           fetch-depth: 0
+          fetch-tags: true
           submodules: recursive
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.x'
 
       - name: Set up JDK
         uses: actions/setup-java@v6
@@ -47,65 +76,125 @@ jobs:
           java-version: |
             8
             25
-          distribution: "temurin"
+          distribution: temurin
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v6
 
-      - name: Fix Gradle permission
-        run: chmod +x ./gradlew
-
-      - name: Resolve the version
+      - name: Resolve and validate the release
         id: version
-        run: |
-          set -euo pipefail
-          if [ "${{ github.event_name }}" = "push" ]; then
-            VERSION="$GITHUB_REF_NAME"
-            RESUME=false
-          else
-            VERSION="${{ inputs.version }}"
-            RESUME="${{ inputs.resume }}"
-          fi
-          if [[ ! "$VERSION" =~ ^([0-9]{4}\.[0-9]{2}\.[0-9]{2})(-([0-9]+))?$ ]]; then
-            echo "::error::'$VERSION' is not a CalVer version (YYYY.MM.DD or YYYY.MM.DD-N)"
-            exit 1
-          fi
-          DATE="${BASH_REMATCH[1]}"
-          NUMBER="${BASH_REMATCH[3]}"
-          if [ -n "$NUMBER" ] && [ "$NUMBER" -lt 2 ]; then
-            echo "::error::'$VERSION': the first release of a day has no suffix, same-day releases are -2, -3, ..."
-            exit 1
-          fi
-          {
-            echo "version=$VERSION"
-            echo "date=$DATE"
-            echo "calver_args=-PcalverDate=$DATE${NUMBER:+ -PcalverSuffix=-$NUMBER}"
-            echo "resume=$RESUME"
-          } >> "$GITHUB_OUTPUT"
-          echo "Releasing $VERSION"
-
-      - name: Check the commit
-        if: github.event_name == 'workflow_dispatch'
         env:
-          EXPECTED: ${{ inputs.commit }}
+          TARGET_BRANCH: ${{ inputs.target_branch }}
+          RELEASE_TYPE: ${{ inputs.release_type }}
+          PRERELEASE_STAGE: ${{ inputs.prerelease_stage }}
+          PRERELEASE_BASE: ${{ inputs.prerelease_base }}
+          RESUME_VERSION: ${{ inputs.resume_version }}
         run: |
           set -euo pipefail
-          ACTUAL=$(git rev-parse HEAD)
-          if [ "$ACTUAL" != "$EXPECTED" ]; then
-            echo "::error::the branch moved since the release was prepared (expected $EXPECTED, got $ACTUAL); run './gradlew release' again"
+          git fetch --prune --tags origin
+          if ! git ls-remote --exit-code --heads origin "$TARGET_BRANCH" >/dev/null; then
+            echo "::error::target branch '$TARGET_BRANCH' does not exist on origin"
             exit 1
           fi
+          SHA=$(git rev-parse "origin/$TARGET_BRANCH")
+          if [ -n "$RESUME_VERSION" ]; then
+            RESUME_TAG="v${RESUME_VERSION#v}"
+            if TAG_COMMIT=$(git rev-parse --verify "refs/tags/$RESUME_TAG^{commit}" 2>/dev/null); then
+              SHA="$TAG_COMMIT"
+              if ! git merge-base --is-ancestor "$SHA" "origin/$TARGET_BRANCH"; then
+                echo "::error::$RESUME_TAG is not contained in $TARGET_BRANCH"
+                exit 1
+              fi
+            fi
+          fi
+          args=(
+            --target-branch "$TARGET_BRANCH"
+            --sha "$SHA"
+            --release-type "$RELEASE_TYPE"
+            --github-output "$GITHUB_OUTPUT"
+          )
+          if [ -n "$PRERELEASE_STAGE" ]; then
+            args+=(--prerelease-stage "$PRERELEASE_STAGE")
+          fi
+          if [ -n "$PRERELEASE_BASE" ]; then
+            args+=(--prerelease-base "$PRERELEASE_BASE")
+          fi
+          if [ -n "$RESUME_VERSION" ]; then
+            args+=(--resume-version "$RESUME_VERSION")
+          fi
+          python3 tools/release/release.py validate "${args[@]}"
 
-      - name: Check the version is still free
-        if: steps.version.outputs.resume != 'true'
+      - name: Dry-run summary
+        if: ${{ inputs.dry_run }}
         env:
           VERSION: ${{ steps.version.outputs.version }}
-          DATE: ${{ steps.version.outputs.date }}
-        # The same task the local build used, asked to confirm this exact version. That catches a stale version, a
-        # version of another day, and a version that someone else released in the meantime.
-        run: ./gradlew releaseVersion -q -PcalverDate="$DATE" -Pexpect="$VERSION"
+          TAG: ${{ steps.version.outputs.tag }}
+          BRANCH: ${{ steps.version.outputs.branch }}
+          SHA: ${{ steps.version.outputs.sha }}
+          CHANNEL: ${{ steps.version.outputs.channel }}
+          CREATE_BRANCH: ${{ steps.version.outputs.create_branch }}
+          MAINTENANCE_BRANCH: ${{ steps.version.outputs.maintenance_branch }}
+          PREVIOUS_TAG: ${{ steps.version.outputs.previous_tag }}
+        run: |
+          {
+            echo "### Release dry run"
+            echo
+            echo "- Version: \`$VERSION\`"
+            echo "- Tag: \`$TAG\`"
+            echo "- Branch: \`$BRANCH\`"
+            echo "- Commit: \`$SHA\`"
+            echo "- Channel: \`$CHANNEL\`"
+            echo "- Previous changelog point: \`$PREVIOUS_TAG\`"
+            if [ "$CREATE_BRANCH" = "true" ]; then
+              echo "- Maintenance branch to create: \`$MAINTENANCE_BRANCH\`"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Check credentials and what is already published
+      - name: Check forward-ports before a main release
+        if: ${{ inputs.target_branch == 'main' && inputs.release_type != 'prerelease' && inputs.resume_version == '' }}
+        env:
+          SHA: ${{ steps.version.outputs.sha }}
+        run: |
+          set -euo pipefail
+          missing=0
+          while read -r remote_branch; do
+            [ -n "$remote_branch" ] || continue
+            branch=${remote_branch#origin/}
+            commits=$(git cherry -v "$SHA" "$remote_branch" | grep '^+' || true)
+            if [ -n "$commits" ]; then
+              echo "::error::$branch has fixes that are not forward-ported to main:"
+              echo "$commits"
+              missing=1
+            fi
+          done < <(git branch -r --list 'origin/release/*' | tr -d ' ')
+          if [ "$missing" -ne 0 ]; then
+            echo "::error::forward-port all maintenance fixes before releasing a new main-line version"
+            exit 1
+          fi
+
+      - name: Preserve release configuration
+        run: cp cliff.toml "$RUNNER_TEMP/outlands-cliff.toml"
+
+      - name: Install R2 client
+        if: ${{ !inputs.dry_run }}
+        run: python3 -m pip install --user boto3
+
+      - name: Validate R2 configuration
+        if: ${{ !inputs.dry_run }}
+        run: python3 tools/release/release.py r2-check
+
+      - name: Checkout release commit
+        if: ${{ !inputs.dry_run }}
+        env:
+          SHA: ${{ steps.version.outputs.sha }}
+        run: git checkout --detach "$SHA"
+
+      - name: Fix Gradle permission
+        if: ${{ !inputs.dry_run }}
+        run: chmod +x ./gradlew
+
+      - name: Check Maven publication state
+        if: ${{ !inputs.dry_run }}
         id: maven
         env:
           VERSION: ${{ steps.version.outputs.version }}
@@ -113,200 +202,306 @@ jobs:
         run: |
           set -euo pipefail
           BASE="https://maven.outlands.top/releases/top/outlands/outlands/$VERSION"
-          # Only the token is a secret; 'fg' is a shared publishing account, so it stays visible in the logs.
           AUTH=(-u "fg:$TOKEN")
           missing=0
           present=0
           missing_list=""
-          # Suffixes relative to 'outlands-$VERSION'; the extension is spelled out because the launcher pack is a zip.
           for suffix in ".jar" "-sources.jar" "-userdev.jar" "-installer.jar" "-srg.jar" "-mmc.zip"; do
             file="outlands-$VERSION$suffix"
             code=$(curl -sS -L --max-time 30 --retry 2 --retry-delay 2 -o /dev/null -w '%{http_code}' "${AUTH[@]}" -I "$BASE/$file")
             case "$code" in
               200) present=$((present + 1)) ;;
               404) missing=$((missing + 1)); missing_list="$missing_list $file" ;;
-              401|403) echo "::error::maven rejected the token (HTTP $code); check the OUTLANDS_MAVEN_TOKEN secret"; exit 1 ;;
+              401|403) echo "::error::maven rejected the token (HTTP $code)"; exit 1 ;;
               *) echo "::error::maven answered HTTP $code for $file"; exit 1 ;;
             esac
           done
           if [ "$missing" -eq 0 ]; then
-            echo "$VERSION is already on maven; the upload will be skipped"
             echo "publish=false" >> "$GITHUB_OUTPUT"
           elif [ "$present" -gt 0 ]; then
-            echo "::error::$VERSION is partially published (missing:$missing_list) - delete that version from maven and re-run"
+            echo "::error::$VERSION is partially published (missing:$missing_list)"
             exit 1
           else
             echo "publish=true" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Setup Forge env
-        run: ./gradlew setup ${{ steps.version.outputs.calver_args }} -Prelease
+      - name: Setup Forge environment
+        if: ${{ !inputs.dry_run }}
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: ./gradlew setup -PreleaseVersion="$VERSION" -Prelease
 
       - name: Stop Gradle daemon
+        if: ${{ !inputs.dry_run }}
         run: ./gradlew --stop
 
       - name: Build
-        run: ./gradlew build ${{ steps.version.outputs.calver_args }} -Prelease
-
-      - name: Stop Gradle daemon again
-        run: ./gradlew --stop
-
-      - name: Publish to maven
-        if: steps.maven.outputs.publish == 'true'
-        env:
-          TOKEN: ${{ secrets.OUTLANDS_MAVEN_TOKEN }}
-          CALVER_ARGS: ${{ steps.version.outputs.calver_args }}
-        run: ./gradlew publish $CALVER_ARGS -Prelease -PoutlandsUsername=fg -PoutlandsToken="$TOKEN"
-
-      - name: Warm the download mirror
-        # The pack and the installer hand players mirror URLs for everything that is not central or Mojang's, and
-        # the mirror pulls an artifact from maven.outlands.top on its first request. Fetch the artifacts once here
-        # so the first players after a release do not hit that cold path. Never fails the release.
-        continue-on-error: true
+        if: ${{ !inputs.dry_run }}
         env:
           VERSION: ${{ steps.version.outputs.version }}
-        run: |
-          set -uo pipefail
-          for suffix in '.jar' '-sources.jar' '-srg.jar' '-userdev.jar' '-installer.jar' '-mmc.zip'; do
-            url="https://nexus.jsdu.cn/repository/top/outlands/outlands/${VERSION}/outlands-${VERSION}${suffix}"
-            printf '%-95s %s\n' "outlands-${VERSION}${suffix}" \
-              "$(curl -sS -o /dev/null -w '%{http_code} %{time_total}s' --max-time 300 --retry 2 "$url" || echo failed)"
-          done
+        run: ./gradlew build -PreleaseVersion="$VERSION" -Prelease
 
-      - name: Tag the release
-        id: tag
+      - name: Stop Gradle daemon again
+        if: ${{ !inputs.dry_run }}
+        run: ./gradlew --stop
+
+      - name: Publish to Maven
+        if: ${{ !inputs.dry_run && steps.maven.outputs.publish == 'true' }}
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          TOKEN: ${{ secrets.OUTLANDS_MAVEN_TOKEN }}
+        run: ./gradlew publish -PreleaseVersion="$VERSION" -Prelease -PoutlandsUsername=fg -PoutlandsToken="$TOKEN"
+
+      - name: Verify Maven artifacts match the build
+        if: ${{ !inputs.dry_run }}
         env:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           set -euo pipefail
+          python3 tools/release/release.py verify-maven \
+            --version "$VERSION" \
+            --universal-jar "projects/outlands/build/libs/outlands-$VERSION.jar" \
+            --installer-jar "projects/outlands/build/libs/outlands-$VERSION-installer.jar" \
+            --mmc-zip "projects/outlands/build/libs/outlands-$VERSION-mmc.zip"
+
+      - name: Create or verify the release tag
+        if: ${{ !inputs.dry_run }}
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          TAG: ${{ steps.version.outputs.tag }}
+          SHA: ${{ steps.version.outputs.sha }}
+        run: |
+          set -euo pipefail
+          mkdir -p build/release
           git config user.name "outlands-release-bot"
           git config user.email "release@outlands.top"
-          # What the changelog starts from. Taken from the tag list (creation order, restricted to this branch) rather
-          # than from 'git describe', so it also holds when the tag already exists - this workflow runs on a pushed
-          # tag too - and never picks a tag of a commit that is not on this branch.
-          PREVIOUS=$(git tag --merged HEAD --sort=-creatordate | grep -vxF "$VERSION" | head -1 || true)
-          if [ -z "$PREVIOUS" ]; then
-            # First release on this branch: everything up to HEAD belongs to it.
-            PREVIOUS=$(git rev-list --max-parents=0 HEAD | head -1)
-          fi
-          echo "previous=$PREVIOUS" >> "$GITHUB_OUTPUT"
-          if git ls-remote --tags --refs origin "refs/tags/$VERSION" | grep -q .; then
-            echo "tag $VERSION already exists"
+          REMOTE_COMMIT=$(git ls-remote --tags --refs origin "refs/tags/$TAG^{}" | cut -f1 || true)
+          if [ -n "$REMOTE_COMMIT" ]; then
+            if [ "$REMOTE_COMMIT" != "$SHA" ]; then
+              echo "::error::$TAG points at $REMOTE_COMMIT, not $SHA"
+              exit 1
+            fi
+            echo "$TAG already exists at $SHA"
           else
-            git tag -a "$VERSION" -m "Outlands $VERSION"
-            git push origin "refs/tags/$VERSION"
+            git tag -a "$TAG" -m "Outlands $VERSION" "$SHA"
+            git push origin "refs/tags/$TAG"
           fi
 
-      - name: Generate the changelog
-        # An explicit range, never 'the newest two tags': a same-day CalVer '-2' is a valid SemVer *pre-release*, so any
-        # tag ordering that speaks SemVer sorts it below the plain tag of that day - which is exactly how the previous
-        # action lost the second release of a day. git-cliff reads the checkout, so the notes also can not disagree
-        # with what was built.
+      - name: Generate changelog
+        if: ${{ !inputs.dry_run }}
         id: changelog
         uses: orhun/git-cliff-action@v4
         with:
           version: v2.14.2
-          config: cliff.toml
-          args: '${{ steps.tag.outputs.previous }}..HEAD --tag ${{ steps.version.outputs.version }}'
+          config: ${{ runner.temp }}/outlands-cliff.toml
+          args: '${{ steps.version.outputs.previous_tag }}..${{ steps.version.outputs.sha }} --tag ${{ steps.version.outputs.tag }}'
         env:
-          OUTPUT: /tmp/changes.md
-          # PR numbers and authors come from the API; the workflow's own token can read this repository.
+          OUTPUT: build/release/changelog.md
           GITHUB_REPO: ${{ github.repository }}
 
-      - name: Update CHANGELOG.md
-        # The file keeps its own header and older entries; the new section goes above the newest one. Done here rather
-        # than with 'git-cliff --prepend' so the step stays idempotent: a resumed release finds its section and leaves
-        # the file alone.
+      - name: Render release metadata
+        if: ${{ !inputs.dry_run }}
         env:
           VERSION: ${{ steps.version.outputs.version }}
-          NOTES: ${{ steps.changelog.outputs.changelog }}
+          BRANCH: ${{ steps.version.outputs.branch }}
+          SHA: ${{ steps.version.outputs.sha }}
+          CHANNEL: ${{ steps.version.outputs.channel }}
         run: |
           set -euo pipefail
-          python3 - <<'PY'
-          import os, pathlib
+          mkdir -p build/release
+          python3 tools/release/release.py render-release \
+            --version "$VERSION" \
+            --branch "$BRANCH" \
+            --sha "$SHA" \
+            --channel "$CHANNEL" \
+            --universal-jar "projects/outlands/build/libs/outlands-$VERSION.jar" \
+            --installer-jar "projects/outlands/build/libs/outlands-$VERSION-installer.jar" \
+            --mmc-zip "projects/outlands/build/libs/outlands-$VERSION-mmc.zip" \
+            --changelog build/release/changelog.md \
+            --output-dir build/release/metadata
 
-          version = os.environ["VERSION"]
-          notes = pathlib.Path(os.environ["NOTES"]).read_text().rstrip("\n").split("\n")
-          path = pathlib.Path("CHANGELOG.md")
-          lines = path.read_text().split("\n")
+      - name: Upload immutable release metadata
+        if: ${{ !inputs.dry_run }}
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          python3 tools/release/release.py r2-put \
+            --key "versions/$VERSION.json" \
+            --file "build/release/metadata/versions/$VERSION.json" \
+            --content-type application/json \
+            --cache-control 'public, max-age=31536000, immutable'
+          python3 tools/release/release.py r2-put \
+            --key "changelog/$VERSION.md" \
+            --file "build/release/metadata/changelog/$VERSION.md" \
+            --content-type text/markdown \
+            --cache-control 'public, max-age=31536000, immutable'
 
-          if any(line.startswith(f"## [{version}] - ") for line in lines):
-              print(f"CHANGELOG.md already documents {version}")
-          else:
-              at = next((i for i, line in enumerate(lines) if line.startswith("## [")), len(lines))
-              path.write_text("\n".join(lines[:at] + notes + ["", ""] + lines[at:]))
-              print(f"CHANGELOG.md: added {version}")
-          PY
+      - name: Update release index
+        if: ${{ !inputs.dry_run }}
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          mkdir -p build/release/current
+          if python3 tools/release/release.py r2-exists --key release-index.json; then
+            python3 tools/release/release.py r2-get --key release-index.json --output build/release/current/release-index.json
+          else
+            printf '{"schema":1,"releases":[]}\n' > build/release/current/release-index.json
+          fi
+          python3 tools/release/release.py update-index \
+            --manifest "build/release/metadata/versions/$VERSION.json" \
+            --current-index build/release/current/release-index.json \
+            --output build/release/release-index.json
+          python3 tools/release/release.py r2-put \
+            --key release-index.json \
+            --file build/release/release-index.json \
+            --content-type application/json \
+            --cache-control 'no-cache, max-age=60, must-revalidate'
 
       - name: Collect release artifacts
-        # What a user installs: the loader jar, the installer and the launcher pack. Sources, userdev and the
-        # srg/reobf intermediates are published to maven only.
+        if: ${{ !inputs.dry_run }}
         env:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           set -euo pipefail
           mkdir -p /tmp/release
-          cp "projects/outlands/build/libs/outlands-${VERSION}.jar" \
-             "projects/outlands/build/libs/outlands-${VERSION}-installer.jar" \
-             "projects/outlands/build/libs/outlands-${VERSION}.zip" \
+          cp "projects/outlands/build/libs/outlands-$VERSION.jar" \
+             "projects/outlands/build/libs/outlands-$VERSION-installer.jar" \
+             "projects/outlands/build/libs/outlands-$VERSION-mmc.zip" \
              /tmp/release/
-          ls -l /tmp/release
 
-      - uses: ncipollo/release-action@v1
+      - name: Create GitHub Release
+        if: ${{ !inputs.dry_run }}
+        uses: ncipollo/release-action@v1
         with:
           artifacts: "/tmp/release/*"
-          # The tag already exists at this point (created after the upload), so this only attaches the files to it.
-          tag: ${{ steps.version.outputs.version }}
-          makeLatest: true
+          tag: ${{ steps.version.outputs.tag }}
+          makeLatest: ${{ steps.version.outputs.channel == 'stable' }}
+          prerelease: ${{ steps.version.outputs.channel == 'prerelease' }}
           allowUpdates: true
           body: ${{ steps.changelog.outputs.content }}
           token: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Commit CHANGELOG.md
-        # Documentation only: the release notes are already on the GitHub release, so a push that branch protection
-        # refuses must not turn a successful release red.
-        continue-on-error: true
-        uses: stefanzweifel/git-auto-commit-action@v7
-        with:
-          branch: main
-          commit_message: 'docs: update CHANGELOG.md for ${{ steps.version.outputs.version }} [skip ci]'
-          file_pattern: CHANGELOG.md
-
-      - name: Verify
+      - name: Update channel pointers
+        if: ${{ !inputs.dry_run }}
         env:
           VERSION: ${{ steps.version.outputs.version }}
+          CHANNEL: ${{ steps.version.outputs.channel }}
+        run: |
+          set -euo pipefail
+          mkdir -p build/release/current build/release/channels
+          for name in latest recommended prerelease; do
+            if python3 tools/release/release.py r2-exists --key "channels/$name.json"; then
+              python3 tools/release/release.py r2-get --key "channels/$name.json" --output "build/release/current/$name.json"
+            else
+              printf '{}\n' > "build/release/current/$name.json"
+            fi
+          done
+          python3 tools/release/release.py update-channels \
+            --version "$VERSION" \
+            --channel "$CHANNEL" \
+            --output-dir build/release/channels \
+            --latest-file build/release/current/latest.json \
+            --recommended-file build/release/current/recommended.json \
+            --prerelease-file build/release/current/prerelease.json
+          for name in latest recommended prerelease; do
+            if [ -f "build/release/channels/$name.json" ]; then
+              python3 tools/release/release.py r2-put \
+                --key "channels/$name.json" \
+                --file "build/release/channels/$name.json" \
+                --content-type application/json \
+                --cache-control 'no-cache, max-age=60, must-revalidate'
+            fi
+          done
+          python3 tools/release/release.py render-forge \
+            --latest-file build/release/channels/latest.json \
+            --recommended-file build/release/channels/recommended.json \
+            --index-file build/release/release-index.json \
+            --output build/release/forge.json
+          python3 tools/release/release.py r2-put \
+            --key forge/promotions_slim.json \
+            --file build/release/forge.json \
+            --content-type application/json \
+            --cache-control 'no-cache, max-age=60, must-revalidate'
+
+      - name: Create maintenance branch
+        if: ${{ !inputs.dry_run && steps.version.outputs.create_branch == 'true' }}
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+          BRANCH: ${{ steps.version.outputs.maintenance_branch }}
+        run: |
+          set -euo pipefail
+          if git ls-remote --exit-code --heads origin "$BRANCH" >/dev/null; then
+            if ! git merge-base --is-ancestor "$TAG" "origin/$BRANCH"; then
+              echo "::error::$BRANCH does not contain $TAG"
+              exit 1
+            fi
+            echo "$BRANCH already exists and contains $TAG"
+          else
+            git branch "$BRANCH" "$TAG"
+            git push origin "refs/heads/$BRANCH"
+          fi
+
+      - name: Open forward-port PR
+        if: ${{ !inputs.dry_run && steps.version.outputs.branch != 'main' }}
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BRANCH: ${{ steps.version.outputs.branch }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          if gh pr list --head "$BRANCH" --base main --state open --json number --jq 'length' | grep -qv '^0$'; then
+            echo "An open forward-port PR already exists for $BRANCH"
+          else
+            gh pr create \
+              --base main \
+              --head "$BRANCH" \
+              --title "ci: forward-port $BRANCH fixes to main" \
+              --body "Automated forward-port PR after releasing $VERSION. Review and merge when the fixes are ready for the next main-line release."
+          fi
+
+      - name: Verify release
+        if: ${{ !inputs.dry_run }}
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          TAG: ${{ steps.version.outputs.tag }}
           TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          # Authenticated: this repository is private, and the unauthenticated API answers 404 for everything.
           code=$(curl -sS --max-time 30 --retry 2 --retry-delay 2 -o /dev/null -w '%{http_code}' \
-            -H "Authorization: Bearer $TOKEN" -H "Accept: application/vnd.github+json" \
-            "https://api.github.com/repos/${GITHUB_REPOSITORY}/releases/tags/$VERSION")
+            -H "Authorization: Bearer $TOKEN" -H "Accept: application/vnd.github.v3+json" \
+            "https://api.github.com/repos/${GITHUB_REPOSITORY}/releases/tags/$TAG")
           if [ "$code" != "200" ]; then
-            echo "::error::GitHub has no release for $VERSION (HTTP $code)"
+            echo "::error::GitHub has no release for $TAG (HTTP $code)"
             exit 1
           fi
-          if ! curl -sS --max-time 30 --retry 2 --retry-delay 2 "https://maven.outlands.top/releases/top/outlands/outlands/maven-metadata.xml" \
+          if ! curl -sS --max-time 30 --retry 2 --retry-delay 2 \
+            "https://maven.outlands.top/releases/top/outlands/outlands/maven-metadata.xml" \
             | grep -q "<version>$VERSION</version>"; then
-            echo "::error::maven does not list $VERSION"
+            echo "::error::Maven does not list $VERSION"
             exit 1
           fi
+          python3 tools/release/release.py r2-exists --key "versions/$VERSION.json"
+          python3 tools/release/release.py r2-exists --key "changelog/$VERSION.md"
+          python3 tools/release/release.py r2-exists --key channels/latest.json
+          python3 tools/release/release.py r2-exists --key forge/promotions_slim.json
           {
             echo "### Outlands $VERSION"
             echo
-            echo "- https://github.com/${GITHUB_REPOSITORY}/releases/tag/$VERSION"
+            echo "- https://github.com/${GITHUB_REPOSITORY}/releases/tag/$TAG"
             echo "- https://maven.outlands.top/releases/top/outlands/outlands/$VERSION/"
+            echo "- https://updates.arcseekers.com/versions/$VERSION.json"
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Notify the MDK
-        # Last, and after the verification above: the MDK resolves the -userdev artifact from maven and links to the
-        # release, so it must not start before both exist. It bumps its own loader pin, tags mdk/<version> and lets
-        # its CI package the kits. A missing or mis-scoped token is a problem with this step, not with the release that
-        # already succeeded, hence continue-on-error - the same trade-off as the CHANGELOG commit.
+        if: ${{ !inputs.dry_run }}
         continue-on-error: true
         env:
           TOKEN: ${{ secrets.MDK_DISPATCH_TOKEN }}
           VERSION: ${{ steps.version.outputs.version }}
+          SHA: ${{ steps.version.outputs.sha }}
         run: |
           set -euo pipefail
           if [ -z "${TOKEN:-}" ]; then
@@ -318,8 +513,7 @@ jobs:
             -H "Authorization: Bearer $TOKEN" -H "Accept: application/vnd.github+json" \
             -H "X-GitHub-Api-Version: 2022-11-28" \
             "https://api.github.com/repos/Project-Outlands/MDK-Unimined/dispatches" \
-            -d "{\"event_type\":\"outlands-release\",\"client_payload\":{\"version\":\"$VERSION\",\"commit\":\"$GITHUB_SHA\"}}")
-          # GitHub documents 204 for a dispatch but has answered 200 as well; ReleaseTask accepts the same two.
+            -d "{\"event_type\":\"outlands-release\",\"client_payload\":{\"version\":\"$VERSION\",\"commit\":\"$SHA\"}}")
           if [ "$code" != "204" ] && [ "$code" != "200" ]; then
             echo "::error::MDK dispatch answered HTTP $code: $(head -c 500 /tmp/mdk-dispatch.json)"
             exit 1

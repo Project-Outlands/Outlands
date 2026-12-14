@@ -29,6 +29,8 @@ import java.util.Set;
 import java.util.stream.Collectors;
 
 import com.google.common.collect.Maps;
+import it.unimi.dsi.fastutil.objects.Object2IntMap;
+import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
 import net.minecraft.command.CommandBase;
 import net.minecraft.command.CommandException;
 import net.minecraft.command.ICommandSender;
@@ -111,41 +113,41 @@ class CommandEntity extends CommandTreeBase
             if (world == null)
                 throw new WrongUsageException("commands.forge.entity.list.invalidworld", dim);
 
-            Map<ResourceLocation, MutablePair<Integer, Map<ChunkPos, Integer>>> list = Maps.newHashMap();
+            Map<ResourceLocation, MutablePair<Integer, Object2IntMap<ChunkPos>>> list = Maps.newHashMap();
             List<Entity> entities = world.loadedEntityList;
             entities.forEach(e -> {
                 ResourceLocation key = EntityList.getKey(e);
 
-                MutablePair<Integer, Map<ChunkPos, Integer>> info = list.computeIfAbsent(key, k -> MutablePair.of(0, Maps.newHashMap()));
+                MutablePair<Integer, Object2IntMap<ChunkPos>> info = list.computeIfAbsent(key, k -> MutablePair.of(0, new Object2IntOpenHashMap<>()));
                 ChunkPos chunk = new ChunkPos(e.getPosition());
                 info.left++;
-                info.right.put(chunk, info.right.getOrDefault(chunk, 0) + 1);
+                info.right.put(chunk, info.right.getInt(chunk) + 1);
             });
 
             if (names.size() == 1)
             {
                 ResourceLocation name = names.iterator().next();
-                Pair<Integer, Map<ChunkPos, Integer>> info = list.get(name);
+                Pair<Integer, Object2IntMap<ChunkPos>> info = list.get(name);
                 if (info == null)
                     throw new WrongUsageException("commands.forge.entity.list.none");
                 sender.sendMessage(TextComponentHelper.createComponentTranslation(sender, "commands.forge.entity.list.single.header", name, info.getLeft()));
-                List<Map.Entry<ChunkPos, Integer>> toSort = new ArrayList<>();
-                toSort.addAll(info.getRight().entrySet());
+                List<Object2IntMap.Entry<ChunkPos>> toSort = new ArrayList<>();
+                toSort.addAll(info.getRight().object2IntEntrySet());
                 toSort.sort((a, b) -> {
-                    if (Objects.equals(a.getValue(), b.getValue()))
+                    if (a.getIntValue() == b.getIntValue())
                     {
                         return a.getKey().toString().compareTo(b.getKey().toString());
                     }
                     else
                     {
-                        return b.getValue() - a.getValue();
+                        return b.getIntValue() - a.getIntValue();
                     }
                 });
                 long limit = 10;
-                for (Map.Entry<ChunkPos, Integer> e : toSort)
+                for (Object2IntMap.Entry<ChunkPos> e : toSort)
                 {
                     if (limit-- == 0) break;
-                    sender.sendMessage(new TextComponentString("  " + e.getValue() + ": " + e.getKey().x + ", " + e.getKey().z));
+                    sender.sendMessage(new TextComponentString("  " + e.getIntValue() + ": " + e.getKey().x + ", " + e.getKey().z));
                 }
             }
             else

@@ -1,10 +1,8 @@
 # git-cliff configuration for the Outlands changelog and release notes.
 #
-# The release workflow always passes an explicit range (the previous release tag up to HEAD) and the version that is
-# being released. That is deliberate: CalVer's same-day suffix (2026.11.03-2) is a valid SemVer *pre-release*, so
-# anything that orders tags as SemVer - the changelog action we used before did - sorts it below the plain tag of the
-# same day, and the release ends up without notes. git-cliff orders tags by the commit time of the commit they point
-# at, and an explicit range leaves nothing to guess.
+# The release workflow always passes an explicit range (the previous release tag up to the release commit) and
+# the version being released. New release tags use SemVer with a leading 'v'; old CalVer tags are ignored by the
+# release tooling. An explicit range keeps maintenance-branch changelogs scoped to the correct X.Y line.
 #
 # Otherwise this is git-cliff's stock layout: one section per conventional commit type, commits in commit order. The
 # `*(PR ... by @...)*` suffix is looked up through the GitHub API for the repository in 'origin'; a token
@@ -12,9 +10,8 @@
 # entries are still generated, just without the suffix.
 
 [changelog]
-# One release only - no changelog header or footer - because the release workflow uses this text verbatim as the
-# GitHub release body and inserts it into CHANGELOG.md itself. That keeps that file's header and makes the step
-# idempotent.
+# One release only - no changelog header or footer - because the workflow uses this text verbatim as the GitHub
+# Release body and uploads the same Markdown to R2. The repository's historical CHANGELOG.md is no longer updated.
 body = """
 {% if version %}\
     ## [{{ version | trim_start_matches(pat="v") }}] - {{ timestamp | date(format="%Y-%m-%d") }}
@@ -54,8 +51,10 @@ commit_parsers = [
   { message = "^refactor", group = "<!-- 3 -->🚜 Refactor" },
   { message = "^test", group = "<!-- 4 -->🧪 Testing" },
   { message = "^chore", group = "<!-- 5 -->⚙️ Miscellaneous Tasks" },
-  # Not released on their own: they only describe how the tree is built or documented. (The release itself commits
-  # `docs: update CHANGELOG.md ...` after every release, which would otherwise show up in the next one.)
+  # Merge mechanics and forward-port PRs are not user-facing changes. The underlying fix commits are already listed.
+  { message = "^Merge", skip = true },
+  { message = "^forward-port:", skip = true },
+  # Not released on their own: they only describe how the tree is built or documented.
   { message = "^docs?", skip = true },
   { message = "^style", skip = true },
   { message = "^build", skip = true },

@@ -42,11 +42,12 @@ public final class TextInputArea {
         // mods override it for its side effect (JEI draws its own background in it), so asking here drew that
         // background a second time - over the text the field had just drawn.
         final int[] area = field.getTextInputArea();
-        final int x = area[0] * scale;
-        final int y = (area[1] - 1) * scale;
-        final int width = area[2] * scale;
-        final int height = Math.max(1, area[3]) * scale;
-        final int cursor = area[4] * scale;
+        final float windowScale = scale / Display.getPixelScaleFactor();
+        final int x = Math.round(area[0] * windowScale);
+        final int y = Math.round((area[1] - 1) * windowScale);
+        final int width = Math.round(area[2] * windowScale);
+        final int height = Math.round((area[3] + 2) * windowScale);
+        final int cursor = Math.round(area[4] * windowScale);
 
         publishIfChanged(x, y, width, height, cursor);
     }
@@ -96,7 +97,9 @@ public final class TextInputArea {
             guiCursor = 0;
         }
 
-        publishIfChanged(guiX * scale, guiY * scale, guiWidth * scale, guiHeight * scale, guiCursor * scale);
+        final float windowScale = scale / Display.getPixelScaleFactor();
+        publishIfChanged(Math.round(guiX * windowScale), Math.round(guiY * windowScale),
+            Math.round(guiWidth * windowScale), Math.round(guiHeight * windowScale), Math.round(guiCursor * windowScale));
     }
 
     private static void publishIfChanged(int x, int y, int width, int height, int cursor) {

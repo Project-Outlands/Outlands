@@ -21,9 +21,9 @@ package net.minecraftforge.fml.common.asm.transformers;
 
 import net.minecraft.launchwrapper.IClassNameTransformer;
 import net.minecraft.launchwrapper.IClassTransformer;
-import net.minecraft.launchwrapper.Launch;
 import net.minecraftforge.fml.common.asm.transformers.deobf.FMLDeobfuscatingRemapper;
 import net.minecraftforge.fml.common.asm.transformers.deobf.FMLRemappingAdapter;
+import net.minecraftforge.fml.relauncher.FMLLaunchHandler;
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.ClassWriter;
 import org.objectweb.asm.commons.ClassRemapper;
@@ -41,7 +41,7 @@ public class DeobfuscationTransformer implements IClassTransformer, IClassNameTr
     // If reported we need to add a custom implementation of ClassWriter.getCommonSuperClass
     // that does not cause class loading.
 
-    private final boolean deobfuscatedEnvironment = (Boolean) Launch.blackboard.get("fml.deobfuscatedEnvironment");
+    private final boolean deobfuscatedEnvironment = FMLLaunchHandler.isDeobfuscatedEnvironment();
 
     @Override
     public byte[] transform(String name, String transformedName, byte[] bytes)

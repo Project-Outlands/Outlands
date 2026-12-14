@@ -48,6 +48,9 @@ import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.nbt.NBTTagList;
 import net.minecraft.nbt.NBTTagString;
 import net.minecraft.util.ResourceLocation;
+import it.unimi.dsi.fastutil.ints.IntArrayList;
+import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
+import it.unimi.dsi.fastutil.ints.IntSet;
 import net.minecraftforge.event.RegistryEvent;
 import net.minecraftforge.event.RegistryEvent.MissingMappings;
 import net.minecraftforge.fml.common.FMLContainer;
@@ -73,7 +76,7 @@ public class ForgeRegistry<V extends IForgeRegistryEntry<V>> implements IForgeRe
     private final MissingFactory<V> missing;
     private final BitSet availabilityMap;
     private final Set<ResourceLocation> dummies = Sets.newHashSet();
-    private final Set<Integer> blocked = Sets.newHashSet();
+    private final IntSet blocked = new IntOpenHashSet();
     private final Multimap<ResourceLocation, V> overrides = ArrayListMultimap.create();
     private final BiMap<OverrideOwner, V> owners = HashBiMap.create();
     private final DummyFactory<V> dummyFactory;
@@ -633,13 +636,16 @@ public class ForgeRegistry<V extends IForgeRegistryEntry<V>> implements IForgeRe
 
     void dump(ResourceLocation name)
     {
-        List<Integer> ids = Lists.newArrayList();
+        IntArrayList ids = new IntArrayList();
         getKeys().forEach(n -> ids.add(getID(n)));
 
-        Collections.sort(ids);
+        ids.sort(Integer::compare);
 
         FMLLog.log.trace("Registry Name : {}", name);
-        ids.forEach(id -> FMLLog.log.trace("  Registry: {} {} {}", id, getKey(getValue(id)), getValue(id)));
+        for (int i = 0; i < ids.size(); i++) {
+            int id = ids.getInt(i);
+            FMLLog.log.trace("  Registry: {} {} {}", id, getKey(getValue(id)), getValue(id));
+        }
     }
 
     public void loadIds(Map<ResourceLocation, Integer> ids, Map<ResourceLocation, String> overrides, Map<ResourceLocation, Integer> missing, Map<ResourceLocation, Integer[]> remapped, ForgeRegistry<V> old, ResourceLocation name)

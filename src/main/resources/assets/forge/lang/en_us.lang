@@ -78,6 +78,7 @@ forge.configgui.early.inputKeybindAllMatching=Fire All Matching Keybinds
 forge.configgui.early.commandCompletion=Modern Command Completion
 forge.configgui.early.ignoreScanCache=Ignore Scan Cache
 forge.configgui.early.modScanDepth=Mod Scan Depth
+forge.configgui.early.sharedBundledLibraries=Shared Bundled Libraries
 forge.configgui.early.customBuiltInModVersion=Custom Built-in Mod Versions
 forge.configgui.early.configAnytimeVersion=ConfigAnytime Version
 forge.configgui.early.mixinBooterVersion=MixinBooter Version

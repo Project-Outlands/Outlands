@@ -106,6 +106,13 @@ public final class ItemLayerModel implements IModel
     }
 
     @Override
+    public boolean isThreadSafe()
+    {
+        // It only reads the textures it was given and the sprites it is handed.
+        return true;
+    }
+
+    @Override
     public IBakedModel bake(IModelState state, final VertexFormat format, Function<ResourceLocation, TextureAtlasSprite> bakedTextureGetter)
     {
         ImmutableList.Builder<BakedQuad> builder = ImmutableList.builder();

@@ -29,6 +29,9 @@ import java.util.Map;
 import java.util.Map.Entry;
 import java.util.Set;
 
+import it.unimi.dsi.fastutil.objects.Object2IntMap;
+import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
+
 import net.minecraft.network.PacketBuffer;
 import net.minecraft.util.ResourceLocation;
 import net.minecraftforge.fml.common.FMLLog;
@@ -182,14 +185,14 @@ public abstract class FMLHandshakeMessage {
         {
             this.hasMore = hasMore;
             this.name = name;
-            this.ids = entry.ids;
+            this.ids = new Object2IntOpenHashMap<>(entry.ids);
             this.dummied = entry.dummied;
             this.overrides = entry.overrides;
         }
 
         private boolean hasMore;
         private ResourceLocation name;
-        private Map<ResourceLocation, Integer> ids;
+        private Object2IntOpenHashMap<ResourceLocation> ids;
         private Set<ResourceLocation> dummied;
         private Map<ResourceLocation, String> overrides;
 
@@ -200,7 +203,7 @@ public abstract class FMLHandshakeMessage {
             this.name = new ResourceLocation(ByteBufUtils.readUTF8String(buffer));
 
             int length = ByteBufUtils.readVarInt(buffer, 3);
-            ids = Maps.newHashMap();
+            ids = new Object2IntOpenHashMap<>();
 
             for (int i = 0; i < length; i++)
             {
@@ -231,10 +234,10 @@ public abstract class FMLHandshakeMessage {
             ByteBufUtils.writeUTF8String(buffer, this.name.toString());
 
             ByteBufUtils.writeVarInt(buffer, ids.size(), 3);
-            for (Entry<ResourceLocation, Integer> entry: ids.entrySet())
+            for (Object2IntMap.Entry<ResourceLocation> entry: ids.object2IntEntrySet())
             {
                 ByteBufUtils.writeUTF8String(buffer, entry.getKey().toString());
-                ByteBufUtils.writeVarInt(buffer, entry.getValue(), 3);
+                ByteBufUtils.writeVarInt(buffer, entry.getIntValue(), 3);
             }
 
             ByteBufUtils.writeVarInt(buffer, dummied.size(), 3);

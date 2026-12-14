@@ -27,6 +27,10 @@ public class KeyEvent {
      */
     public short mods;
 
+    /** Target of an input-method commit, or null for a physical key. */
+    net.minecraft.client.gui.GuiTextField textTarget;
+    net.minecraft.client.gui.GuiScreen textScreen;
+
     /** Everything that was held when this event was queued, for checking a whole key combination. */
     final InputSnapshot snapshot;
 

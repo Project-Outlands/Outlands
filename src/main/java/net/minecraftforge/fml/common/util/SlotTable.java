@@ -2,9 +2,10 @@ package net.minecraftforge.fml.common.util;
 
 import java.lang.reflect.Array;
 import java.util.Arrays;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+
+import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
 
 import javax.annotation.Nullable;
 
@@ -55,7 +56,12 @@ public final class SlotTable<T> {
 
     /** Registration-time id index. Kept after the freeze: the table holds a handful of entries, and a second lookup
      * regime would be a complexity cliff no call site could see. */
-    private final Map<String, Integer> index = new HashMap<>();
+    private final Object2IntOpenHashMap<String> index = new Object2IntOpenHashMap<>();
+
+    {
+        // A slot is never negative, so it is what an id that was never registered reads as.
+        index.defaultReturnValue(-1);
+    }
     private T[] values;
     private String[] ids;
     private int size;
@@ -133,8 +139,8 @@ public final class SlotTable<T> {
             throw new IllegalArgumentException("Cannot register " + (value == null ? "null" : value.getClass().getName())
                     + " in " + name + ", expected " + type.getName());
         }
-        Integer existing = index.get(id);
-        if (existing != null) {
+        int existing = index.getInt(id);
+        if (existing >= 0) {
             // The id is the only key a user or a log reader can use, so a duplicate is a conflict between two
             // declarations rather than a value to overwrite.
             throw new IllegalArgumentException("Duplicate id '" + id + "' in " + name
@@ -197,8 +203,8 @@ public final class SlotTable<T> {
      */
     @Nullable
     public T get(@Nullable String id) {
-        Integer slot = id == null ? null : index.get(id);
-        return slot == null ? null : values[slot];
+        int slot = id == null ? -1 : index.getInt(id);
+        return slot < 0 ? null : values[slot];
     }
 
     /**
@@ -208,8 +214,8 @@ public final class SlotTable<T> {
      * this over {@link #get}.
      */
     public int slotOf(@Nullable String id) {
-        Integer slot = id == null ? null : index.get(id);
-        return slot == null ? -1 : slot;
+        int slot = id == null ? -1 : index.getInt(id);
+        return slot;
     }
 
     /** @return every registered id, in registration order (built-ins first) */

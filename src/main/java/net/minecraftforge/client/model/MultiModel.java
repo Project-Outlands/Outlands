@@ -295,4 +295,37 @@ public final class MultiModel implements IModel
         }
         return new Baked(location, true, bakedBase, mapBuilder.build());
     }
+
+    /** The models this one bakes: the base, when there is one, and the parts. */
+    List<IModel> getSubModels()
+    {
+        List<IModel> subModels = new java.util.ArrayList<>(parts.size() + 1);
+
+        if (base != null)
+        {
+            subModels.add(base);
+        }
+
+        for (Pair<IModel, IModelState> pair : parts.values())
+        {
+            subModels.add(pair.getLeft());
+        }
+
+        return subModels;
+    }
+
+    @Override
+    public boolean isThreadSafe()
+    {
+        // It bakes the models it holds, so it is only as safe as they are.
+        for (IModel model : getSubModels())
+        {
+            if (!model.isThreadSafe())
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
 }

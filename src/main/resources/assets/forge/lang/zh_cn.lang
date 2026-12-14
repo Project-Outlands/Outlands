@@ -78,6 +78,7 @@ forge.configgui.early.inputKeybindAllMatching=触发所有匹配按键
 forge.configgui.early.commandCompletion=现代命令补全
 forge.configgui.early.ignoreScanCache=忽略扫描缓存
 forge.configgui.early.modScanDepth=模组扫描深度
+forge.configgui.early.sharedBundledLibraries=共享捆绑库目录
 forge.configgui.early.customBuiltInModVersion=自定义内置模组版本
 forge.configgui.early.configAnytimeVersion=ConfigAnytime 版本
 forge.configgui.early.mixinBooterVersion=MixinBooter 版本

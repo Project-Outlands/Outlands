@@ -52,3 +52,12 @@ outlands.config.force_default_icon_list.tooltip=总使用默认物品图标的�
 # 输入法
 key.categories.outlands=Outlands
 key.outlands.forceIme=启用输入法（按住 Ctrl）
+outlands.font.title=字体渲染器
+outlands.font.default=界面字体：%s
+outlands.font.enchanting=附魔台字体：%s
+outlands.font.vanilla=原版
+outlands.font.apply=应用
+outlands.font.missing=缺少字体：%s
+outlands.font.reopen=若文字布局未更新，请重新打开该界面。
+outlands.font.sample=橡树叶 · Oak leaves · שלום  §a012345§r。预览中的文字会在达到宽度限制时换行。
+outlands.font.glyphs=Enchantment: aqua affinity

@@ -31,14 +31,30 @@ Artifacts land in `projects/outlands/build/libs/`:
 
 `-Prelease` builds the launcher pack against the published maven URL instead of pointing at the local jar.
 
+### Commit messages
+
+Subjects are checked against `cliff.toml` before a commit is created: `type(scope): description`, with the types the
+changelog groups or skips. The rules live in `.githooks/`, and `./gradlew installGitHooks` points `core.hooksPath` at
+them - IntelliJ runs it as part of every Gradle sync, so opening the project is enough. CI checks the same rules for
+what the hook cannot see (a `--no-verify` commit, and the PR title that GitHub turns into the squash message).
+
 ### Version
 
-CalVer, `YYYY.MM.DD`, in UTC, with nothing else in it - no commit distance, no dirty flag, no CI run number. Two
-builds on the same day therefore produce the same file names and overwrite each other.
+Outlands uses SemVer: `X.Y.Z`. The first SemVer release is `0.13.0`.
 
-Only *releases* get a number: the first release of a day is `2026.10.23`, the next ones are `2026.10.23-2`,
-`2026.10.23-3`, ... That suffix is decided when publishing, never by a local build. `-PcalverDate=2026.10.23
--PcalverSuffix=-2` reproduces a specific release locally.
+* Git tags use a `v` prefix: `v0.13.0`.
+* Maven coordinates and R2 metadata use the plain version: `0.13.0`.
+* `main` releases new major/minor versions only.
+* Stable `X.Y.0` releases create a `release/X.Y` maintenance branch.
+* Maintenance branches release patch versions only.
+* Prereleases use `alpha.N`, `beta.N` or `rc.N` and never create a maintenance branch.
+
+Local builds use the nearest reachable `vX.Y.Z` tag and append `-local`, for example `0.13.0-local`. Before the first
+SemVer tag exists the fallback is `0.13.0-local`. CI passes the exact release version with
+`-PreleaseVersion=<version>`; publishing a `-local` version is rejected.
+
+During `0.x`, a minor release may contain incompatible changes. Patch releases are reserved for crashes,
+unplayable states and security fixes.
 
 ## Dev runs
 
@@ -106,87 +122,59 @@ classpath to resolve against.
 > release build will fail where a local one succeeds. `--init-script` with `mavenLocal` removed is a good way to
 > reproduce CI locally.
 
-Releases are built and published by CI (`Release.yml`); nothing is ever uploaded from a laptop. `./gradlew release`
-only *asks* CI to do it, so it never mutates the repository or publishes a local build.
+Releases are created only through the **Release** workflow's **Workflow Dispatch** UI. Users need repository
+`Write` permission or higher. There is no local `release` task and pushing a tag does not publish anything.
 
-### One-time setup
+### Inputs
 
-Create a fine-grained personal access token for your own GitHub account:
+| Input | Meaning |
+|---|---|
+| `target_branch` | `main` or an existing `release/X.Y` branch |
+| `release_type` | `major`, `minor`, `patch` or `prerelease` |
+| `prerelease_stage` | `alpha`, `beta` or `rc` when `release_type=prerelease` |
+| `prerelease_base` | `major` or `minor` when `release_type=prerelease` |
+| `dry_run` | Validate and print the plan without building or publishing; defaults to `true` |
+| `resume_version` | Continue an incomplete release, for example `0.13.1` |
 
-* Repository access: only `Project-Outlands/Outlands`
-* Permissions: `Actions: Read and write` (nothing else)
+The workflow runs from `main`, resolves `target_branch` to an exact commit, validates the version and sequence,
+builds that commit, publishes Maven, creates the annotated tag, uploads R2 metadata and creates the GitHub Release.
+Tags are never moved or deleted automatically.
 
-Put it outside the repository:
+### Branch policy
 
-```
-echo 'releaseToken=github_pat_...' >> ~/.gradle/gradle.properties
-# Windows: %USERPROFILE%\.gradle\gradle.properties
-```
+* `main`: `major` and `minor` stable releases, plus prereleases for the upcoming major/minor.
+* `release/X.Y`: patch releases for that exact `X.Y` line only.
+* A stable `X.Y.0` release creates `release/X.Y` at the tag commit.
+* Prereleases and patch releases never create a branch.
+* Official maintenance actively targets the newest stable line. Older lines remain open for community PRs.
 
-Alternatively pass `-PreleaseToken=...` or set `OUTLANDS_RELEASE_TOKEN` (environment variables are easier to leak
-into shell history, the properties file is the recommended place).
+Before a new main-line stable release, CI rejects the release if any maintenance-branch fixes are missing from
+`main`. Maintenance releases also open a forward-port PR automatically; all forward-port PRs require human review.
 
-### Commands
+### Changelog and update metadata
 
-```
-./gradlew release                                 # verify, compute the version, dispatch CI, wait for the result
-./gradlew release -PdryRun                        # only verify and print what would be released
-./gradlew release -PnoWait                        # dispatch and return immediately (prints the run URL)
-./gradlew release -PreleaseVersion=2026.10.23-2   # finish a release that broke half way
-./gradlew releaseVersion                          # just print the version a release would use
-```
+Release notes are generated entirely by [git-cliff](https://git-cliff.org) from conventional commits. The same
+Markdown is used for the GitHub Release body and the versioned R2 object:
 
-Before dispatching, `release` refuses to continue unless: you are on `main`, the working tree is clean, and `HEAD`
-is exactly `origin/main`. It reports "behind" and "not pushed" separately and never runs `git pull` for you.
-
-CI then re-checks the same things (the commit must still be `HEAD`, and the version must still be the next free one),
-builds, uploads to maven, **and only then creates the tag** and the GitHub release. That ordering is what keeps a
-failed release from consuming a version number.
-
-### Changelog
-
-Release notes and the `CHANGELOG.md` entry come from the commits between the previous release tag and `HEAD`, rendered
-by [git-cliff](https://git-cliff.org) with [`cliff.toml`](cliff.toml), so they can be reproduced from any checkout:
-
-```
-git cliff 2026.10.23..HEAD --tag <version>            # the release notes for <version>
+```text
+https://updates.arcseekers.com/changelog/<version>.md
 ```
 
-The range is always passed explicitly. A same-day `-2` release is a SemVer *pre-release* (`2026.10.23-2` sorts below
-`2026.10.23`), so anything that picks "the two newest tags" by SemVer puts it below the plain tag of that day and the
-release ends up without notes - which is what the previous changelog action did. Sections follow the conventional
-commit type (`feat` → Features, `fix` → Bug Fixes, `perf` → Performance, `refactor` → Refactor, `test` → Testing,
-`chore` → Miscellaneous Tasks, anything else - including commits without a type - → Other); `docs`/`style`/`build`/`ci`
-are dropped, and a breaking change is flagged with `[**breaking**]`.
+The existing `CHANGELOG.md` is frozen as a historical snapshot and is no longer updated by CI. Update-checker and
+channel metadata are generated in CI and uploaded to R2; they are not stored in this repository.
 
-### CI secrets
+### CI secrets and variables
 
-Two:
+* `OUTLANDS_MAVEN_TOKEN` — Maven publishing token. The user name `fg` is not secret.
+* `MDK_DISPATCH_TOKEN` — fine-grained PAT for `Project-Outlands/MDK-Unimined`; used by the final release step.
+* `AWS_ACCESS_KEY_ID` — R2 S3 access key.
+* `AWS_SECRET_ACCESS_KEY` — R2 S3 secret key.
+* `AWS_ENDPOINT_URL` — R2 S3 endpoint URL.
 
-* `OUTLANDS_MAVEN_TOKEN` — the maven publishing token. The user name `fg` is not a secret and is used literally in the
-  workflow.
-* `MDK_DISPATCH_TOKEN` — a fine-grained PAT that reaches `Project-Outlands/MDK-Unimined` and nothing else
-  (`Contents: read and write`). The last step of `Release.yml` sends it a `repository_dispatch` (`outlands-release`),
-  which bumps the kit's loader pin, tags `mdk/<version>` there and lets that repository's CI package and release the
-  kits. Unset or mis-scoped only that step fails; the release itself is already verified by then.
+The R2 bucket is `outlands-manifest`.
 
-### When a release fails
+### Resuming a failed release
 
-| Where it failed | What is left behind | What to do |
-|---|---|---|
-| build / tests | nothing, no tag | fix, then `./gradlew release` (same version) |
-| maven upload | nothing, no tag (a partial upload is detected before anything else) | fix the cause, re-run; if the version is half published, delete that version from maven first |
-| tag / GitHub release / CHANGELOG | artifacts are on maven, tag may exist | `./gradlew release -PreleaseVersion=<version>` |
-
-Tags are never rolled back automatically: a tag records which commit produced a version, and deleting it would not
-remove anything from maven anyway. To continue a release whose tag already exists, use `-PreleaseVersion=<version>`.
-
-### Escape hatch
-
-Pushing a tag by hand still releases, and the version is read from the tag name:
-
-```
-git tag 2026.10.23 && git push origin 2026.10.23
-```
-
-This bypasses the version computation, so only use it when you know the number is free.
+If a release fails after Maven publication or tag creation, rerun the same workflow with `resume_version` set to
+the plain SemVer version. The workflow is idempotent: existing artifacts and tags are verified rather than moved,
+and completed steps are skipped. Never delete a tag to retry a release.

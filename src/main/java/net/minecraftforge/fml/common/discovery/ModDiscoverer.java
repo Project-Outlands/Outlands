@@ -19,7 +19,7 @@
 
 package net.minecraftforge.fml.common.discovery;
 
-import net.minecraftforge.cleanmix.CleanMixModContainer;
+import net.minecraftforge.mixin.MixinModContainer;
 import net.minecraftforge.fml.relauncher.FMLLaunchHandler;
 import net.minecraftforge.fml.relauncher.Side;
 import net.minecraftforge.fml.common.FMLLog;
@@ -92,8 +92,6 @@ import java.util.zip.ZipEntry;
 
 public final class ModDiscoverer {
 
-    private static final ModDiscoverer INSTANCE = new ModDiscoverer();
-
     private static final String TWEAK_CLASS = ManifestAttributes.TWEAKER;
     private static final String MIXIN_CONFIGS = ManifestAttributes.MIXINCONFIGS;
     private static final String MIXIN_CONNECTOR = ManifestAttributes.MIXINCONNECTOR;
@@ -102,8 +100,34 @@ public final class ModDiscoverer {
     private static final String COREMOD_CONTAINS_FML_MOD = "FMLCorePluginContainsFMLMod";
     private static final String FML_CORE_PLUGIN = "FMLCorePlugin";
 
+    /**
+     * Manifest attributes which classify an archive. They belong to the loader, not to mixin:
+     * {@code ModType} names the metadata schema an archive declares, and the two values below are
+     * the ones this loader knows. A jar which declares {@code CRL} was built against a newer
+     * environment than {@code FML}.
+     */
+    private static final String MODTYPE = "ModType";
+    private static final String FORGEMODTYPE = "FML";
+    private static final String CLEANROOMMODTYPE = "CRL";
+
     public static ModDiscoverer instance() {
-        return INSTANCE;
+        return Instance.INSTANCE;
+    }
+
+    /**
+     * Created by the first {@link #instance()} call: {@link #hasDiscovered()} has to answer without starting discovery.
+     */
+    private static final class Instance {
+        static final ModDiscoverer INSTANCE = new ModDiscoverer();
+    }
+
+    private static volatile boolean discovered;
+
+    /**
+     * @return whether {@link #instance()} has finished discovering; asking does not start it
+     */
+    public static boolean hasDiscovered() {
+        return discovered;
     }
 
     private final List<ModContainer> builtInMods = List.of(new MixinBooterModContainer(), new ConfigAnytimeContainer());
@@ -112,6 +136,39 @@ public final class ModDiscoverer {
     private final SetMultimap<File, String> fileToModIds = LinkedHashMultimap.create();
     private final Map<File, DiscoveredMod> discoveredFiles = new LinkedHashMap<>();
     private final Map<File, JarScanRecord> scanRecords = new HashMap<>();
+    /** Asset fingerprints of the jars seen this launch, for the caches keyed by jar content. */
+    private final it.unimi.dsi.fastutil.longs.LongOpenHashSet assetFingerprints =
+        new it.unimi.dsi.fastutil.longs.LongOpenHashSet();
+    /** Whether every jar that could carry assets was fingerprinted; sweeping with a partial set would delete live entries. */
+    private boolean assetFingerprintsComplete = true;
+    private Boolean assetCachePresent;
+
+    /**
+     * @return whether a cache exists that would be worth sweeping. Fingerprinting the assets of every jar costs a
+     *         pass over the central directory, so it is only done once there is something the pass can keep or drop.
+     */
+    private boolean assetCachePresent()
+    {
+        if (assetCachePresent == null)
+        {
+            net.minecraftforge.fml.common.cache.CacheRoot root =
+                net.minecraftforge.fml.common.cache.CacheRoot.of(Launch.minecraftHome);
+            assetCachePresent = root != null && root.hasContent();
+        }
+        return assetCachePresent;
+    }
+
+    /** Asset fingerprints of the jars identified this launch; empty unless the cache needed them. */
+    public it.unimi.dsi.fastutil.longs.LongSet assetFingerprints()
+    {
+        return assetFingerprints;
+    }
+
+    /** Whether {@link #assetFingerprints()} covers every jar, which is what makes sweeping safe. */
+    public boolean assetFingerprintsComplete()
+    {
+        return assetFingerprintsComplete;
+    }
     private final Map<File, MetadataCollection> modMetadata = new HashMap<>();
     /** Mixin config name to the jar that declared it first, so two jars claiming one name can be reported. */
     private final Map<String, File> mixinConfigOwners = new HashMap<>();
@@ -122,6 +179,7 @@ public final class ModDiscoverer {
 
     private ModDiscoverer() {
         this.discover();
+        discovered = true;
     }
 
     public boolean isModPresent(String modId) {
@@ -262,7 +320,7 @@ public final class ModDiscoverer {
         mods.add(new InjectedModContainer(mcp, new File("minecraft.jar")));
         // The loader itself
         mods.add(new InjectedModContainer(new LoaderContainer(), FMLSanityChecker.fmlLocation));
-        mods.add(new InjectedModContainer(new CleanMixModContainer(), CleanMixModContainer.location()));
+        mods.add(new InjectedModContainer(new MixinModContainer(), MixinModContainer.location()));
         // Included Mods
         this.builtInMods.stream().map(mc -> new InjectedModContainer(mc, FMLSanityChecker.fmlLocation)).forEach(mods::add);
     }
@@ -311,6 +369,10 @@ public final class ModDiscoverer {
                 () -> LoadIndex.filesOf(Launch.classLoader.getSources()));
         LoadIndex.activate(loadIndex);
         indexMinecraftJar(loadIndex);
+        // The manifest is the index's publication record: written after everything it names, so a reader that has it
+        // can treat the files it lists as complete. It is published on a thread of its own because nothing in the game
+        // reads it and hashing a few megabytes is not worth a millisecond of the start.
+        loadIndex.writeManifestAsync("discovery");
         // The MCP name table is MCP's data, so it is read from wherever the user put it, on a thread of its own: the
         // start does not wait for it, and a run without one carries SRG names as it always did.
         loadIndex.mappings().start(Launch.minecraftHome);
@@ -330,14 +392,14 @@ public final class ModDiscoverer {
             // A candidate that is not an archive is a directory on the classpath: the output directory of the module
             // being developed, built against the current environment. It has no metadata to parse and no LWJGL2 code
             // to rewrite, so it is the one source classified as modern without a declaration.
-            DiscoveredMod info = new DiscoveredMod(absolute, null, List.of(), ManifestAttributes.CLEANROOMMODTYPE, List.of(), true, false, false, false, null, null);
+            DiscoveredMod info = new DiscoveredMod(absolute, null, List.of(), CLEANROOMMODTYPE, List.of(), true, false, false, false, null, null);
             discoveredFiles.put(absolute, info);
             return;
         }
 
         Attributes attributes = null;
         Set<String> modIds = new LinkedHashSet<>();
-        String modType = ManifestAttributes.FORGEMODTYPE;
+        String modType = FORGEMODTYPE;
         String coremod = null, tweaker = null;
         JarDeclaration declaration = null;
         boolean modernMetadata = false;
@@ -347,9 +409,9 @@ public final class ModDiscoverer {
             JarFile jarFile = borrow.jar();
             attributes = readManifestAttributes(absolute, jarFile);
             if (attributes != null) {
-                modType = attributes.getValue(ManifestAttributes.MODTYPE);
+                modType = attributes.getValue(MODTYPE);
                 if (Strings.isNullOrEmpty(modType)) {
-                    modType = ManifestAttributes.FORGEMODTYPE;
+                    modType = FORGEMODTYPE;
                 }
                 coremod = attributes.getValue(FML_CORE_PLUGIN);
                 tweaker = attributes.getValue(TWEAK_CLASS);
@@ -417,10 +479,23 @@ public final class ModDiscoverer {
             boolean needClasses = readCache || modIds.isEmpty();
             List<JarEntry> entries = needClasses ? Collections.list(jarFile.entries()) : List.of();
             JarFingerprint fingerprint = readCache ? JarFingerprint.compute(entries) : null;
+            // Only worth the pass once something is cached; the sweep is the one caller that needs it.
+            if (needClasses && assetCachePresent())
+            {
+                JarFingerprint assets = JarFingerprint.compute(entries, net.minecraftforge.fml.common.cache.CacheAssets.ENTRIES);
+                if (assets.classEntryCount() > 0)
+                {
+                    assetFingerprints.add(assets.value());
+                }
+            }
+            else if (!needClasses)
+            {
+                assetFingerprintsComplete = false;
+            }
             JarScanRecord scan = readCache ? RecordFile.read(RecordFile.fileFor(Launch.minecraftHome, absolute), fingerprint) : null;
             if (scan == null && needClasses) {
                 List<ClassScanRecord> records = new ArrayList<>();
-                List<Integer> indices = new ArrayList<>();
+                it.unimi.dsi.fastutil.ints.IntList indices = new it.unimi.dsi.fastutil.ints.IntArrayList();
                 Map<String, MemberRecord[]> members = new HashMap<>();
                 if (collectRecords(entries, jarFile, records, indices, members) && readCache) {
                     scan = JarScanRecord.of(fingerprint, indices, records);
@@ -494,6 +569,7 @@ public final class ModDiscoverer {
             if (modSide.excludes(FMLLaunchHandler.side().name())) {
                 FMLLog.log.debug("Skipping {}, as we're on {} side and the mod is on {} side", file.getName(), FMLLaunchHandler.side(), modSide);
                 CoreModManager.getIgnoredMods().add(file.getName());
+                SkippedJars.record(file, "side mismatch: " + modSide);
                 return;
             }
 
@@ -524,7 +600,7 @@ public final class ModDiscoverer {
             // rejected. It says nothing about the code inside - a jar declaring CRL was written while both LWJGL
             // generations were reachable - so the LWJGL2 filter decides on modernMetadata instead.
             String modType = discoveredMod.modType();
-            if (!ManifestAttributes.FORGEMODTYPE.equals(modType) && !ManifestAttributes.CLEANROOMMODTYPE.equals(modType)) {
+            if (!FORGEMODTYPE.equals(modType) && !CLEANROOMMODTYPE.equals(modType)) {
                 FMLLog.log.warn("Adding {} to the list of things to skip. It is not an FML or Outlands mod, it is of type: {}", file.getName(), modType);
                 CoreModManager.getIgnoredMods().add(file.getName());
                 return;
@@ -673,6 +749,12 @@ public final class ModDiscoverer {
             public String descriptor(String descriptor) {
                 return remapper.mapDesc(descriptor);
             }
+
+            @Override
+            public String signature(String signature, boolean typeSignature) {
+                // the same call FMLRemappingAdapter makes for a declared signature, including the null JDT returns
+                return remapper.mapSignature(signature, typeSignature);
+            }
         };
     }
 
@@ -809,7 +891,7 @@ public final class ModDiscoverer {
     }
 
     private static boolean collectRecords(List<JarEntry> entries, JarFile jar, List<ClassScanRecord> out,
-            List<Integer> indices, Map<String, MemberRecord[]> members) {
+            it.unimi.dsi.fastutil.ints.IntList indices, Map<String, MemberRecord[]> members) {
         List<JarEntry> scanned = new ArrayList<>();
         for (JarEntry entry : entries) {
             if (ITypeDiscoverer.shouldScan(entry.getName())) {

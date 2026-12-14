@@ -7,6 +7,7 @@ import java.util.*;
 
 
 
+import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
 import net.minecraft.launchwrapper.Launch;
 import net.minecraftforge.common.ForgeEarlyConfig;
 import net.minecraftforge.fml.common.FMLLog;
@@ -327,7 +328,7 @@ public class LoadingTracker {
             if (version != TIMING_FILE_VERSION) return null;
 
             int count = dis.readInt();
-            Map<String, Integer> saved = new HashMap<>();
+            Object2IntOpenHashMap<String> saved = new Object2IntOpenHashMap<>();
             for (int i = 0; i < count; i++) {
                 String name = dis.readUTF();
                 int weight = dis.readInt();
@@ -339,8 +340,8 @@ public class LoadingTracker {
             int[] weights = new int[phases.size()];
             for (int i = 0; i < phases.size(); i++) {
                 Phase p = phases.get(i);
-                Integer w = saved.get(p.getName());
-                weights[i] = (w != null && w > 0) ? w : p.getDefaultWeight();
+                int w = saved.getInt(p.getName());
+                weights[i] = w > 0 ? w : p.getDefaultWeight();
             }
             return weights;
         } catch (IOException e) {

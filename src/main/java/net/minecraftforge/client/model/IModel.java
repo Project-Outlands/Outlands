@@ -126,4 +126,17 @@ public interface IModel
     default Optional<ModelBlock> asVanillaModel() {
         return Optional.empty();
     }
+
+    /**
+     * Whether this model may be baked while another model is being baked.
+     *
+     * <p>Models are baked on more than one thread now, and a model belongs to a mod unless the loader itself made it.
+     * What a mod does while baking is not ours to know, so the answer is no unless the model says otherwise; the
+     * models the loader ships say yes, because they only read what they were given.
+     *
+     * <p>A model that wraps other models is only as safe as the models it wraps.
+     */
+    default boolean isThreadSafe() {
+        return false;
+    }
 }

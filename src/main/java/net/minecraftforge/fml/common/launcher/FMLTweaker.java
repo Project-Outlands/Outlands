@@ -44,6 +44,11 @@ public class FMLTweaker implements ITweaker {
     private Map<String, String> launchArgs;
     private List<String> standaloneArgs;
     private static URI jarLocation;
+    /**
+     * The launch arguments as they were when this tweaker was configured. The loader reads them after the tweaker has
+     * handed its own out and cleared them, which is why they are a copy.
+     */
+    public static Map<String, String> forgeLaunchArgs;
 
     public FMLTweaker()
     {
@@ -54,20 +59,15 @@ public class FMLTweaker implements ITweaker {
         }
     }
 
-    @SuppressWarnings("unchecked")
     @Override
     public void acceptOptions(List<String> args, File gameDir, File assetsDir, String profile)
     {
         this.gameDir = (gameDir == null ? new File(".") : gameDir);
 
-        this.launchArgs = (Map<String, String>)Launch.blackboard.get("launchArgs");
-
+        this.launchArgs = Maps.newHashMap();
         this.standaloneArgs = Lists.newArrayList();
-        if (this.launchArgs == null)
-        {
-            this.launchArgs = Maps.newHashMap();
-            Launch.blackboard.put("launchArgs", this.launchArgs);
-        }
+        // for anything else that reads them off the blackboard; this class uses its own fields
+        Launch.blackboard.put("launchArgs", this.launchArgs);
 
         String classifier = null;
 
@@ -118,7 +118,8 @@ public class FMLTweaker implements ITweaker {
 
         Yggdrasil.login(launchArgs);
 
-        Launch.blackboard.put("forgeLaunchArgs", Maps.newHashMap(launchArgs));
+        forgeLaunchArgs = Maps.newHashMap(launchArgs);
+        Launch.blackboard.put("forgeLaunchArgs", forgeLaunchArgs);
 
         try
         {
@@ -152,10 +153,8 @@ public class FMLTweaker implements ITweaker {
     public String getLaunchTarget()
     {
         // Remove the extraneous mods and modListFile args
-        @SuppressWarnings("unchecked")
-        Map<String,String> args = (Map<String, String>) Launch.blackboard.get("launchArgs");
-        args.remove("--modListFile");
-        args.remove("--mods");
+        launchArgs.remove("--modListFile");
+        launchArgs.remove("--mods");
         return "net.minecraft.client.main.Main";
     }
 

@@ -1,14 +1,13 @@
 package net.minecraftforge.client.settings;
 
-import java.util.LinkedHashSet;
-import java.util.Set;
-
 import javax.annotation.Nullable;
+
+import it.unimi.dsi.fastutil.ints.IntLinkedOpenHashSet;
 
 /** Collects one chord without applying it to a KeyBinding before the final release. */
 public final class KeyCombinationRecorder {
-    private final Set<Integer> heldKeys = new LinkedHashSet<>();
-    private final Set<Integer> recordedKeys = new LinkedHashSet<>();
+    private final IntLinkedOpenHashSet heldKeys = new IntLinkedOpenHashSet();
+    private final IntLinkedOpenHashSet recordedKeys = new IntLinkedOpenHashSet();
     private int triggerKeyCode;
 
     /** Adds a physical key once; repeated press events do not change the trigger. */

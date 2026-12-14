@@ -33,7 +33,6 @@ import net.minecraft.client.gui.GuiScreenBook;
 import net.minecraft.client.gui.inventory.GuiEditSign;
 import net.minecraft.item.ItemStack;
 import net.minecraft.nbt.NBTTagCompound;
-import net.minecraft.tileentity.TileEntityFurnace;
 import net.minecraft.util.text.TextFormatting;
 import net.minecraft.util.text.translation.I18n;
 import net.minecraftforge.client.event.ColorHandlerEvent;
@@ -186,7 +185,8 @@ public class ForgeClientHandler
         String pre = TextFormatting.DARK_GRAY + "     ";
         String head = TextFormatting.GRAY + "  -";
         
-        int burnTime = TileEntityFurnace.getItemBurnTime(stack);
+        // Asked for every frame the tooltip is drawn, so the answer is remembered per item - see AdvancedTooltipCache.
+        int burnTime = AdvancedTooltipCache.burnTime(stack);
         if (burnTime > 0)
         {
             list.add(TextFormatting.DARK_GRAY + I18n.translateToLocalFormatted("item.burn_time", burnTime, burnTime / 20));
@@ -196,7 +196,7 @@ public class ForgeClientHandler
         {
             list.add(TextFormatting.DARK_GRAY + "" + TextFormatting.ITALIC + I18n.translateToLocal("item.forge.advanced_info"));
 
-            int[] ids = OreDictionary.getOreIDs(stack);
+            int[] ids = AdvancedTooltipCache.oreIds(stack);
             if (ids.length > 0)
             {
                 list.add(head + I18n.translateToLocal("item.forge.oredict"));

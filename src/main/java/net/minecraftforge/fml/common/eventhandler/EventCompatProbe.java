@@ -19,8 +19,6 @@
 
 package net.minecraftforge.fml.common.eventhandler;
 
-import org.jspecify.annotations.NonNull;
-
 import java.lang.annotation.Annotation;
 
 /**
@@ -56,42 +54,31 @@ public final class EventCompatProbe
             ListenerList parent = (superclass != null && Event.class.isAssignableFrom(superclass))
                 ? get(superclass)
                 : null;
-            return new ListenerList(parent);
+            // The two annotations are resolved here, alongside the list, so that a post costs one
+            // ClassValue lookup instead of three: every extra ClassValue is another entry in the
+            // class's ClassValueMap that each lookup has to probe.
+            return new ListenerList(parent, hasAnnotation(type, Cancelable.class), hasAnnotation(type, Event.HasResult.class));
         }
     };
 
     /**
-     * Whether the given event type is cancelable, decided by walking the class hierarchy for a
-     * direct {@link Cancelable} annotation. This mirrors the old transformer, which injected a
-     * constant-true {@code isCancelable()} only into classes directly annotated with
-     * {@code @Cancelable}; since the annotation is not {@code @Inherited}, neither was the old
-     * injection, and a subclass without the annotation inherited the nearest annotated
-     * supertype's constant just as this chain walk resolves it.
+     * Whether the given event type carries {@code annotation} directly or on a superclass.
+     *
+     * <p>This mirrors the old transformer, which injected a constant-true {@code isCancelable()}
+     * only into classes directly annotated with {@code @Cancelable}; since the annotation is not
+     * {@code @Inherited}, neither was the old injection, and a subclass without the annotation
+     * inherited the nearest annotated supertype's constant just as this chain walk resolves it.
      */
-    private static final ClassValue<Boolean> CANCELABLE = chainAnnotation(Cancelable.class);
-
-    /**
-     * Same as {@link #CANCELABLE}, but for the {@link Event.HasResult} annotation.
-     */
-    private static final ClassValue<Boolean> HAS_RESULT = chainAnnotation(Event.HasResult.class);
-
-    private static ClassValue<Boolean> chainAnnotation(Class<? extends Annotation> annotation)
+    private static boolean hasAnnotation(Class<?> type, Class<? extends Annotation> annotation)
     {
-        return new ClassValue<>()
+        for (Class<?> c = type; c != null && c != Object.class; c = c.getSuperclass())
         {
-            @Override
-            protected Boolean computeValue(@NonNull Class<?> type)
+            if (c.isAnnotationPresent(annotation))
             {
-                for (Class<?> c = type; c != null && c != Object.class; c = c.getSuperclass())
-                {
-                    if (c.isAnnotationPresent(annotation))
-                    {
-                        return true;
-                    }
-                }
-                return false;
+                return true;
             }
-        };
+        }
+        return false;
     }
 
     public static ListenerList listenerList(Class<?> eventType)
@@ -101,11 +88,11 @@ public final class EventCompatProbe
 
     public static boolean isCancelable(Class<?> eventType)
     {
-        return CANCELABLE.get(eventType);
+        return LISTENER_LISTS.get(eventType).cancelable();
     }
 
     public static boolean hasResult(Class<?> eventType)
     {
-        return HAS_RESULT.get(eventType);
+        return LISTENER_LISTS.get(eventType).hasResult();
     }
 }

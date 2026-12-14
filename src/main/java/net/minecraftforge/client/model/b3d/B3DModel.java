@@ -43,6 +43,8 @@ import javax.vecmath.Vector2f;
 import javax.vecmath.Vector3f;
 import javax.vecmath.Vector4f;
 
+import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.ints.IntArrayList;
 import net.minecraftforge.common.ForgeVersion;
 import net.minecraftforge.common.model.TRSRTransformation;
 import org.apache.commons.io.IOUtils;
@@ -202,17 +204,17 @@ public class B3DModel
             return new String(tmp, "UTF8");
         }
 
-        private Deque<Integer> limitStack = new ArrayDeque<>();
+        private IntArrayList limitStack = new IntArrayList();
 
         private void pushLimit()
         {
-            limitStack.push(buf.limit());
+            limitStack.add(buf.limit());
             buf.limit(buf.position() + length);
         }
 
         private void popLimit()
         {
-            buf.limit(limitStack.pop());
+            buf.limit(limitStack.removeInt(limitStack.size() - 1));
         }
 
         private B3DModel bb3d() throws IOException
@@ -382,10 +384,10 @@ public class B3DModel
 
         private final Deque<Table<Integer, Optional<Node<?>>, Key>> animations = new ArrayDeque<>();
 
-        private Map<Integer, Key> keys() throws IOException
+        private Int2ObjectOpenHashMap<Key> keys() throws IOException
         {
             chunk("KEYS");
-            Map<Integer, Key> ret = new HashMap<>();
+            Int2ObjectOpenHashMap<Key> ret = new Int2ObjectOpenHashMap<>();
             int flags = buf.getInt();
             Vector3f pos = null, scale = null;
             Quat4f rot = null;
@@ -450,7 +452,7 @@ public class B3DModel
             Triple<Integer, Integer, Float> animData = null;
             Pair<Brush, List<Face>> mesh = null;
             List<Pair<Vertex, Float>> bone = null;
-            Map<Integer, Key> keys = new HashMap<>();
+            Int2ObjectOpenHashMap<Key> keys = new Int2ObjectOpenHashMap<>();
             List<Node<?>> nodes = new ArrayList<>();
             String name = readString();
             Vector3f pos = new Vector3f(buf.getFloat(), buf.getFloat(), buf.getFloat());

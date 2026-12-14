@@ -243,6 +243,10 @@ public class Sys {
         return text == null ? "" : text;
     }
 
+    public static void setClipboard(String text) {
+        checkSdl(MainThread.runOnMainThread(() -> SDLClipboard.SDL_SetClipboardText(text)));
+    }
+
     /** Convenience overload for callers holding a URI. */
     public static boolean openURL(URI uri) {
         return uri != null && openURL(uri.toString());

@@ -23,6 +23,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
 
+import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
+
 import org.apache.commons.lang3.Validate;
 import org.objectweb.asm.Type;
 
@@ -39,13 +41,13 @@ class ASMInfo
     String name;
     String[] interfaces;
     List<Annotation> annotations;
-    private Map<Integer, Annotation> byID;
+    private Int2ObjectOpenHashMap<Annotation> byID;
 
     public Annotation getSubAnnotation(int id)
     {
         if (byID == null)
         {
-            byID = Maps.newHashMap();
+            byID = new Int2ObjectOpenHashMap<>();
             annotations.forEach(a -> { if (a.id != null) byID.put(a.id, a); });
         }
         return byID.get(id);

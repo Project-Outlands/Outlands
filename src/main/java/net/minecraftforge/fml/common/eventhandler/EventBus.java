@@ -37,7 +37,6 @@ import net.minecraftforge.fml.common.ModContainer;
 import com.google.common.base.Preconditions;
 import com.google.common.base.Throwables;
 import com.google.common.collect.MapMaker;
-import com.google.common.collect.Sets;
 import com.google.common.reflect.TypeToken;
 import org.jspecify.annotations.NonNull;
 
@@ -45,8 +44,8 @@ public class EventBus implements IEventExceptionHandler
 {
     private static int maxID = 0;
 
-    private ConcurrentHashMap<Object, ArrayList<IEventListener>> listeners = new ConcurrentHashMap<Object, ArrayList<IEventListener>>();
-    private Map<Object,ModContainer> listenerOwners = new MapMaker().weakKeys().weakValues().makeMap();
+    private final ConcurrentHashMap<Object, ArrayList<IEventListener>> listeners = new ConcurrentHashMap<>();
+    private final Map<Object,ModContainer> listenerOwners = new MapMaker().weakKeys().weakValues().makeMap();
     private final int busID = maxID++;
     private IEventExceptionHandler exceptionHandler;
     private boolean shutdown;
@@ -289,17 +288,101 @@ public class EventBus implements IEventExceptionHandler
         }
     }
 
+    /** Probed listener lists by event type: the list is stable, registrations go into it. */
+    private final java.util.Map<Class<? extends Event>, ListenerList> probedLists = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /**
+     * @param eventType an event class
+     * @return whether any listener is registered for it on this bus, without instantiating the event
+     *
+     * <p>Asked before an event is built for the sole purpose of posting it - capability gathering does that once per
+     * object and gets nothing at all back when no mod listens, which is the common case for a pack that attaches
+     * nothing. An event type this bus cannot probe answers {@code true}, so a caller only skips what is provably
+     * unwatched.
+     */
+    public boolean hasListeners(Class<? extends Event> eventType)
+    {
+        if (shutdown) return false;
+
+        ListenerList list = probedLists.get(eventType);
+        if (list == null)
+        {
+            try
+            {
+                list = listenerListOf(eventType);
+            }
+            catch (RuntimeException e)
+            {
+                return true;
+            }
+            ListenerList raced = probedLists.putIfAbsent(eventType, list);
+            if (raced != null) list = raced;
+        }
+        return list.getListeners(busID).length > 0;
+    }
+
     public boolean post(Event event)
     {
         if (shutdown) return false;
 
-        IEventListener[] listeners = event.getListenerList().getListeners(busID);
+        ListenerList list = event.getListenerList();
+        EventDispatcher dispatcher = list.getDispatcher(busID);
+        if (dispatcher != null)
+        {
+            // Generated for this list: each listener's Consumer.accept is in a call site of its own, where the loop
+            // below has one call site for all of them.
+            try
+            {
+                dispatcher.dispatch(event);
+            }
+            catch (Throwable throwable)
+            {
+                // A listener that throws takes its index with it, because the dispatcher is shared by every thread
+                // that posts this event and keeps nothing of a post. Anything else failed before the first listener.
+                Throwable root = throwable;
+                int index = -1;
+                if (root instanceof EventDispatcher.Failure failure)
+                {
+                    index = failure.index;
+                    root = failure.getCause();
+                }
+                exceptionHandler.handleException(this, event, list.getListeners(busID), index, root);
+                Throwables.throwIfUnchecked(root);
+                throw new RuntimeException(root);
+            }
+            return event.isCanceled() && event.isCancelable();
+        }
+
+        IEventListener[] listeners = list.getListeners(busID);
         int index = 0;
         try
         {
             for (; index < listeners.length; index++)
             {
-                listeners[index].invoke(event);
+                IEventListener listener = listeners[index];
+                // One call site that sees every listener class in the game is an interface call nothing can
+                // inline, and on a measured start that dispatch was most of what posting cost: capability
+                // gathering posts once per item stack, and every listener of that event paid for the indirect
+                // call twice over. The kinds an element of a baked list has - a phase marker, a mod listener, a
+                // mod listener behind a context setter - get a call with a known target instead. The tests are
+                // for the exact class, so a subclass that overrode invoke() stays on the interface path.
+                Class<?> kind = listener.getClass();
+                if (kind == ASMEventHandler.class)
+                {
+                    ((ASMEventHandler) listener).invokeDirect(event);
+                }
+                else if (kind == ContextSetterEventListener.class)
+                {
+                    ((ContextSetterEventListener) listener).invokeDirect(event);
+                }
+                else if (kind == EventPriority.class)
+                {
+                    ((EventPriority) listener).invoke(event);
+                }
+                else
+                {
+                    listener.invoke(event);
+                }
             }
         }
         catch (Throwable throwable)
@@ -308,7 +391,8 @@ public class EventBus implements IEventExceptionHandler
             Throwables.throwIfUnchecked(throwable);
             throw new RuntimeException(throwable);
         }
-        return event.isCancelable() && event.isCanceled();
+        // Same ordering as ASMEventHandler: and-ed terms, so the cheap field read first.
+        return event.isCanceled() && event.isCancelable();
     }
 
     public void shutdown()
@@ -329,20 +413,30 @@ public class EventBus implements IEventExceptionHandler
         }
     }
 
-    private record ContextSetterEventListener(
+    record ContextSetterEventListener(
         @Nullable ModContainer owner,
         IEventListener listener
     ) implements IEventListener {
 
         @Override
         public void invoke(Event e) {
+            invokeDirect(e);
+        }
+
+        /** What {@link #invoke} does, for the bus's loop; the record is final, so the call has one target. */
+        void invokeDirect(Event e) {
             var loader = Loader.instance();
             var old = loader.activeModContainer();
 
             loader.setActiveModContainer(owner);
             ((IContextSetter) e).setModContainer(owner);
 
-            listener.invoke(e);
+            // Same reason as in post(): what is behind this is nearly always an ASMEventHandler.
+            if (listener.getClass() == ASMEventHandler.class) {
+                ((ASMEventHandler) listener).invokeDirect(e);
+            } else {
+                listener.invoke(e);
+            }
 
             loader.setActiveModContainer(old);
         }

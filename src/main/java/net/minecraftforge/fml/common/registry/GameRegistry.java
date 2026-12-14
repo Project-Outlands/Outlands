@@ -31,6 +31,7 @@ import java.util.Random;
 import java.util.Set;
 
 import com.google.common.base.Predicate;
+import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
 import net.minecraft.block.Block;
 import net.minecraft.command.EntitySelector;
 import net.minecraft.command.ICommandSender;
@@ -74,7 +75,7 @@ import javax.annotation.Nonnull;
 public class GameRegistry
 {
     private static Set<IWorldGenerator> worldGenerators = Sets.newHashSet();
-    private static Map<IWorldGenerator, Integer> worldGeneratorIndex = Maps.newHashMap();
+    private static Object2IntOpenHashMap<IWorldGenerator> worldGeneratorIndex = new Object2IntOpenHashMap<>();
     private static List<IFuelHandler> fuelHandlers = Lists.newArrayList();
     private static List<IWorldGenerator> sortedGeneratorList;
     private static List<IEntitySelectorFactory> entitySelectorFactories = Lists.newArrayList();
@@ -171,7 +172,7 @@ public class GameRegistry
     private static void computeSortedGeneratorList()
     {
         ArrayList<IWorldGenerator> list = Lists.newArrayList(worldGenerators);
-        list.sort(Comparator.comparingInt(o -> worldGeneratorIndex.get(o)));
+        list.sort(Comparator.comparingInt(worldGeneratorIndex::getInt));
         sortedGeneratorList = ImmutableList.copyOf(list);
     }
 

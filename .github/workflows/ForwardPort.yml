@@ -1,0 +1,59 @@
+name: Forward Port
+
+on:
+  schedule:
+    - cron: '0 6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: forward-port
+  cancel-in-progress: false
+
+jobs:
+  forward-port:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Fetch branches and tags
+        run: git fetch --prune --tags origin
+
+      - name: Open or update forward-port PRs
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          found=0
+          while read -r remote_branch; do
+            [ -n "$remote_branch" ] || continue
+            branch=${remote_branch#origin/}
+            commits=$(git cherry -v main "$remote_branch" | grep '^+' || true)
+            if [ -z "$commits" ]; then
+              echo "$branch: all fixes are already in main"
+              continue
+            fi
+            found=1
+            echo "$branch: missing fixes:"
+            echo "$commits"
+            open=$(gh pr list --head "$branch" --base main --state open --json number --jq 'length')
+            if [ "$open" != "0" ]; then
+              echo "$branch: forward-port PR already exists"
+              continue
+            fi
+            body=$(printf 'Automated forward-port PR for `%s`.\n\nMissing commits:\n\n```text\n%s\n```\n' "$branch" "$commits")
+            gh pr create \
+              --base main \
+              --head "$branch" \
+              --title "ci: forward-port $branch fixes to main" \
+              --body "$body"
+          done < <(git branch -r --list 'origin/release/*' | tr -d ' ')
+          if [ "$found" -eq 0 ]; then
+            echo "No forward-port PRs are needed."
+          fi

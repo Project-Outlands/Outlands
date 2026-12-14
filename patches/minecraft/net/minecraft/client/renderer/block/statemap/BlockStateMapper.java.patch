@@ -1,0 +1,20 @@
+--- before/net/minecraft/client/renderer/block/statemap/BlockStateMapper.java
++++ after/net/minecraft/client/renderer/block/statemap/BlockStateMapper.java
+@@ -41,6 +41,17 @@
+         return map;
+     }
+ 
++    /**
++     * The mapper a block uses, for a caller that has to keep it to itself.
++     *
++     * <p>The mapper remembers the states it has seen, so two threads asking the same mapper at once would corrupt
++     * it. Each block has its own mapper, so holding on to it while a block is loaded keeps that safe.
++     */
++    public IStateMapper getStateMapper(Block blockIn)
++    {
++        return this.blockStateMap.get(blockIn);
++    }
++
+     public Set<ResourceLocation> getBlockstateLocations(Block blockIn)
+     {
+         if (this.setBuiltInBlocks.contains(blockIn))

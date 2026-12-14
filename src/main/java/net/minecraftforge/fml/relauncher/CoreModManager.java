@@ -19,10 +19,11 @@
 
 package net.minecraftforge.fml.relauncher;
 
-import net.minecraftforge.cleanmix.CleanMixHooks;
+import net.minecraftforge.mixin.MixinHooks;
 import com.google.common.base.Strings;
 import com.google.common.collect.*;
 import com.google.common.primitives.Ints;
+import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
 import net.minecraftforge.fml.relauncher.FMLLaunchHandler;
 import net.minecraftforge.fml.common.discovery.ModDiscoverer;
 import net.minecraft.launchwrapper.ITweaker;
@@ -30,8 +31,11 @@ import net.minecraft.launchwrapper.Launch;
 import net.minecraft.launchwrapper.LaunchClassLoader;
 import net.minecraftforge.fml.common.CertificateHelper;
 import net.minecraftforge.fml.common.FMLLog;
-import net.minecraftforge.fml.common.asm.ASMTransformerWrapper;
 import net.minecraftforge.fml.common.launcher.FMLInjectionAndSortingTweaker;
+import net.minecraft.launchwrapper.IClassTransformer;
+import top.outlands.foundation.IExplicitTransformer;
+import top.outlands.foundation.TransformerDelegate;
+import top.outlands.foundation.TransformerInfoProvider;
 import net.minecraftforge.fml.common.launcher.FMLTweaker;
 import net.minecraftforge.fml.relauncher.IFMLLoadingPlugin.*;
 import org.apache.logging.log4j.LogManager;
@@ -40,8 +44,12 @@ import org.apache.logging.log4j.core.LoggerContext;
 import java.io.*;
 import java.lang.reflect.InvocationTargetException;
 import java.net.MalformedURLException;
+import java.net.URI;
+import java.net.URL;
+import java.security.CodeSource;
 import java.security.cert.Certificate;
 import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.ToIntFunction;
 import java.util.jar.JarFile;
 
@@ -57,6 +65,10 @@ public class CoreModManager {
     private static List<String> accessTransformers = Lists.newArrayList();
     private static Set<String> rootNames = Sets.newHashSet();
 
+    /** Which coremod registered each transformer instance, and which coremod named each transformer class. */
+    private static final Map<IClassTransformer, String> transformerCoremods = Collections.synchronizedMap(new IdentityHashMap<>());
+    private static final Map<String, String> transformerClassCoremods = new ConcurrentHashMap<>();
+
     static boolean deobfuscatedEnvironment;
 
     static
@@ -65,6 +77,7 @@ public class CoreModManager {
         {
             rootNames.add(cls.substring(cls.lastIndexOf('.') + 1));
         }
+        TransformerDelegate.registerInfoProvider(new CoremodTransformerInfo());
     }
 
     public static final class FMLPluginWrapper implements ITweaker {
@@ -109,7 +122,7 @@ public class CoreModManager {
             if (asmTransformerClass != null) for (String transformer : asmTransformerClass)
             {
                 FMLLog.log.trace("Registering transformer {}", transformer);
-                classLoader.registerTransformer(ASMTransformerWrapper.getTransformerWrapper(classLoader, transformer, name));
+                registerCoremodTransformer(transformer, name);
                 ts.add(transformer);
             }
             if(!rootNames.contains(name))
@@ -170,6 +183,117 @@ public class CoreModManager {
             return new String[0];
         }
 
+    }
+
+    /**
+     * Registers a transformer a coremod named, and remembers which coremod that was, so that a failure of the
+     * transformer can be blamed on it.
+     */
+    static void registerCoremodTransformer(String transformerClass, String coreMod)
+    {
+        IClassTransformer transformer;
+        try
+        {
+            transformer = (IClassTransformer) Launch.classLoader.loadClass(transformerClass).getConstructor().newInstance();
+        }
+        catch (Exception e)
+        {
+            throw new RuntimeException(e);
+        }
+        TransformerDelegate.registerTransformer(transformer);
+        transformerCoremods.put(transformer, coreMod);
+        transformerClassCoremods.putIfAbsent(transformerClass, coreMod);
+    }
+
+    /**
+     * Names the transformer that failed: the coremod that registered it, else the mod whose jar it lives in, else
+     * that jar.
+     *
+     * <p>Mixin's own transformers are left alone: they say what went wrong themselves.
+     */
+    static final class CoremodTransformerInfo implements TransformerInfoProvider
+    {
+        @Override
+        public String describe(IClassTransformer transformer)
+        {
+            String coremod = transformerCoremods.get(transformer);
+            if (coremod == null)
+            {
+                coremod = transformerClassCoremods.get(transformer.getClass().getName());
+            }
+            return coremod != null ? "coremod " + coremod : describeSource(transformer.getClass());
+        }
+
+        @Override
+        public String describe(IExplicitTransformer transformer)
+        {
+            return describeSource(transformer.getClass());
+        }
+
+        static boolean isMixinsOwn(Class<?> type)
+        {
+            return type.getName().startsWith("org.spongepowered.asm.");
+        }
+
+        private static String describeSource(Class<?> type)
+        {
+            if (isMixinsOwn(type))
+            {
+                return null;
+            }
+            File source = sourceOf(type);
+            if (source == null || !ModDiscoverer.hasDiscovered())
+            {
+                return null;
+            }
+            Set<String> modIds = ModDiscoverer.instance().modsFromSource(source);
+            if (!modIds.isEmpty())
+            {
+                return "mod " + String.join(", ", modIds);
+            }
+            return source.isFile() ? "jar " + source.getName() : null;
+        }
+
+        private static File sourceOf(Class<?> type)
+        {
+            CodeSource codeSource = type.getProtectionDomain().getCodeSource();
+            if (codeSource != null)
+            {
+                File file = toFile(codeSource.getLocation());
+                if (file != null)
+                {
+                    return file;
+                }
+            }
+            if (Launch.classLoader == null)
+            {
+                return null;
+            }
+            Object indexed = Launch.classLoader.lookupIndexed(type.getName().replace('.', '/') + ".class");
+            return indexed instanceof URL url ? toFile(url) : null;
+        }
+
+        private static File toFile(URL url)
+        {
+            if (url == null)
+            {
+                return null;
+            }
+            try
+            {
+                if ("jar".equals(url.getProtocol()))
+                {
+                    String path = url.getPath();
+                    int separator = path.indexOf("!/");
+                    return new File(URI.create(separator < 0 ? path : path.substring(0, separator)));
+                }
+                return new File(url.toURI());
+            }
+            catch (Exception e)
+            {
+                return null;
+            }
+        }
     }
 
     public static void handleLaunch(File mcDir, LaunchClassLoader classLoader, FMLTweaker tweaker)
@@ -424,12 +548,12 @@ public class CoreModManager {
         // Load rescued (ForceLoadAsMod) coremods
         ModDiscoverer.instance().rescueDroppedCoremods();
         // Early Mixin Loaders Instantiation
-        CleanMixHooks.loadMixinBooterEarlyMixins(loadPlugins);
+        MixinHooks.loadMixinBooterEarlyMixins(loadPlugins);
         // Add loadPlugins (including rescued coremods)
         tweakers.addAll(loadPlugins);
     }
 
-    private static final Map<String,Integer> tweakSorting = Maps.newHashMap();
+    private static final Object2IntOpenHashMap<String> tweakSorting = new Object2IntOpenHashMap<>();
 
     public static void sortTweakList()
     {
@@ -438,7 +562,7 @@ public class CoreModManager {
         // Basically a copy of Collections.sort pre 8u20, optimized as we know we're an array list.
         // Thanks unhelpful fixer of http://bugs.java.com/view_bug.do?bug_id=8032636
         ITweaker[] toSort = tweakers.toArray(new ITweaker[0]);
-        ToIntFunction<ITweaker> getOrder = o -> o instanceof FMLInjectionAndSortingTweaker ? Integer.MIN_VALUE : o instanceof FMLPluginWrapper ? ((FMLPluginWrapper)o).sortIndex : tweakSorting.getOrDefault(o.getClass().getName(), 0);
+        ToIntFunction<ITweaker> getOrder = o -> o instanceof FMLInjectionAndSortingTweaker ? Integer.MIN_VALUE : o instanceof FMLPluginWrapper ? ((FMLPluginWrapper)o).sortIndex : tweakSorting.getInt(o.getClass().getName());
         Arrays.sort(toSort, (o1, o2) -> Ints.saturatedCast((long)getOrder.applyAsInt(o1) - (long)getOrder.applyAsInt(o2)));
         for (int j = 0; j < toSort.length; j++) {
             tweakers.set(j, toSort[j]);

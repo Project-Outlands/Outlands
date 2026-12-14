@@ -1,0 +1,126 @@
+name: Promote Recommended
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing stable tag to recommend, e.g. v0.14.0"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  promote:
+    runs-on: ubuntu-latest
+    env:
+      AWS_REGION: auto
+      AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+      R2_ENDPOINT: ${{ secrets.AWS_ENDPOINT_URL }}
+      R2_BUCKET: outlands-manifest
+      TAG: ${{ inputs.tag }}
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.x'
+
+      - name: Install R2 client
+        run: python3 -m pip install --user boto3
+
+      - name: Validate tag and current publication state
+        id: validate
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          if ! git rev-parse --verify "refs/tags/$TAG^{commit}" >/dev/null; then
+            echo "::error::tag $TAG does not exist"
+            exit 1
+          fi
+          VERSION=${TAG#v}
+          if [[ ! "$VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo "::error::$TAG is not a stable SemVer tag"
+            exit 1
+          fi
+          if ! curl -sS --max-time 30 --retry 2 \
+            "https://maven.outlands.top/releases/top/outlands/outlands/maven-metadata.xml" \
+            | grep -q "<version>$VERSION</version>"; then
+            echo "::error::Maven does not list $VERSION"
+            exit 1
+          fi
+          if ! gh release view "$TAG" >/dev/null; then
+            echo "::error::GitHub Release $TAG does not exist"
+            exit 1
+          fi
+          python3 tools/release/release.py r2-exists --key "versions/$VERSION.json"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Render recommended pointer
+        run: |
+          set -euo pipefail
+          mkdir -p build/promote/current
+          if python3 tools/release/release.py r2-exists --key channels/recommended.json; then
+            python3 tools/release/release.py r2-get --key channels/recommended.json --output build/promote/current/recommended.json
+          else
+            printf '{}\n' > build/promote/current/recommended.json
+          fi
+          python3 tools/release/release.py promote \
+            --tag "$TAG" \
+            --recommended-file build/promote/current/recommended.json \
+            --output build/promote/recommended.json
+
+      - name: Upload recommended pointer
+        env:
+          VERSION: ${{ steps.validate.outputs.version }}
+        run: |
+          set -euo pipefail
+          python3 tools/release/release.py r2-put \
+            --key channels/recommended.json \
+            --file build/promote/recommended.json \
+            --content-type application/json \
+            --cache-control 'no-cache, max-age=60, must-revalidate'
+
+      - name: Regenerate Forge update JSON
+        env:
+          VERSION: ${{ steps.validate.outputs.version }}
+        run: |
+          set -euo pipefail
+          mkdir -p build/promote/current
+          for key in channels/latest.json release-index.json; do
+            name=$(basename "$key")
+            python3 tools/release/release.py r2-get --key "$key" --output "build/promote/current/$name"
+          done
+          python3 tools/release/release.py render-forge \
+            --latest-file build/promote/current/latest.json \
+            --recommended-file build/promote/recommended.json \
+            --index-file build/promote/current/release-index.json \
+            --output build/promote/forge.json
+          python3 tools/release/release.py r2-put \
+            --key forge/promotions_slim.json \
+            --file build/promote/forge.json \
+            --content-type application/json \
+            --cache-control 'no-cache, max-age=60, must-revalidate'
+
+      - name: Summary
+        env:
+          VERSION: ${{ steps.validate.outputs.version }}
+        run: |
+          {
+            echo "### Recommended release promoted"
+            echo
+            echo "- Tag: \`$TAG\`"
+            echo "- Version: \`$VERSION\`"
+            echo "- https://updates.arcseekers.com/channels/recommended.json"
+          } >> "$GITHUB_STEP_SUMMARY"

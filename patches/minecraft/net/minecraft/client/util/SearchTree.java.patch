@@ -1,0 +1,174 @@
+--- before/net/minecraft/client/util/SearchTree.java
++++ after/net/minecraft/client/util/SearchTree.java
+@@ -21,6 +21,17 @@
+     private final Function<T, Iterable<ResourceLocation>> idFunc;
+     private final List<T> contents = Lists.newArrayList();
+     private Object2IntMap<T> numericContents = new Object2IntOpenHashMap<>();
++    /**
++     * Bumped by everything that makes the arrays out of date, so that a build which was overtaken while it ran knows
++     * it was: without it the build would clear {@link #stale} on its way out and the request would be lost.
++     */
++    /** How many times a background build goes again when requests keep coming in while it builds. */
++    private static final int MAX_BACKGROUND_BUILDS = 4;
++    private volatile int staleRequests;
++    private volatile boolean stale = true;
++    /** Guards {@link #builder} alone: the arrays are built under the tree's own monitor, which nobody else may wait for. */
++    private final Object builderLock = new Object();
++    private volatile Thread builder;
+ 
+     public SearchTree(Function<T, Iterable<String>> nameFuncIn, Function<T, Iterable<ResourceLocation>> idFuncIn)
+     {
+@@ -28,8 +39,128 @@
+         this.idFunc = idFuncIn;
+     }
+ 
++    /**
++     * Marks the tree as out of date and starts building it again in the background; nothing waits for that.
++     *
++     * <p>Building costs a tooltip pass over every element and then a suffix sort - 2.4 s on a pack with thirty
++     * mods - and both callers run during startup (a resource reload, and the registry freeze, which fires a remap
++     * event with no remaps in it). Nobody is searching then, and neither caller has anything else to do with the
++     * tree, so marking it must not wait for a build that is already running. It used to: the flag was set under the
++     * tree's monitor, which a running build holds for the whole sort, and the main thread spent 1.2 s of a measured
++     * start waiting for two sorts it did not need yet.
++     */
+     public void recalculate()
+     {
++        this.staleRequests++;
++        this.stale = true;
++        this.prepareAsync();
++    }
++
++    public synchronized void add(T element)
++    {
++        this.numericContents.put(element, this.contents.size());
++        this.contents.add(element);
++        this.staleRequests++;
++        this.stale = true;
++    }
++
++    /**
++     * Builds the arrays on a background thread, for the case where indexing an element is free (the strings come out
++     * of a cache): the suffix sort is pure, and a second of it is worth keeping off the main thread.
++     *
++     * <p>The next {@link #search} waits for it, which is the only place a player could notice - and by then the sort
++     * has usually finished, because it starts as soon as the tree is populated and a search needs someone to type.
++     */
++    public void prepareAsync()
++    {
++        if (!this.stale)
++        {
++            return;
++        }
++
++        synchronized (this.builderLock)
++        {
++            Thread previous = this.builder;
++
++            if (!this.stale || (previous != null && previous.isAlive()))
++            {
++                return;
++            }
++
++            Thread thread = new Thread(this::prepare, "Search tree index");
++            thread.setDaemon(true);
++            thread.setPriority(Thread.MIN_PRIORITY);
++            this.builder = thread;
++            thread.start();
++        }
++    }
++
++    private void prepare()
++    {
++        // recalculate() or add() coming in while a build runs means another one; a caller that keeps asking would
++        // otherwise keep this thread building for as long as it asks, and whatever waits for the thread would wait
++        // with it. After a few rounds the tree is left out of date for the next search to build.
++        for (int round = 0; round < MAX_BACKGROUND_BUILDS; round++)
++        {
++            synchronized (this)
++            {
++                if (!this.stale)
++                {
++                    return;
++                }
++
++                this.rebuild();
++            }
++        }
++    }
++
++    /**
++     * Waits for a build that is running and makes sure the arrays describe the contents.
++     *
++     * <p>What a search does before it reads the arrays, and what loading a world does so that nothing is left to
++     * build while the player is in it.
++     */
++    public void awaitReady()
++    {
++        Thread background = this.builder;
++
++        if (background != null)
++        {
++            try
++            {
++                background.join();
++            }
++            catch (InterruptedException e)
++            {
++                Thread.currentThread().interrupt();
++            }
++            finally
++            {
++                synchronized (this.builderLock)
++                {
++                    if (this.builder == background)
++                    {
++                        this.builder = null;
++                    }
++                }
++            }
++        }
++
++        if (this.stale)
++        {
++            this.rebuild();
++        }
++    }
++
++    /** Whether the arrays still describe the contents, i.e. whether a search would have to build them. */
++    public boolean isStale()
++    {
++        return this.stale;
++    }
++
++    private synchronized void rebuild()
++    {
++        int requests = this.staleRequests;
+         this.byName = new SuffixArray<>();
+         this.byId = new SuffixArray<>();
+ 
+@@ -40,13 +171,8 @@
+ 
+         this.byName.generate();
+         this.byId.generate();
+-    }
+-
+-    public void add(T element)
+-    {
+-        this.numericContents.put(element, this.contents.size());
+-        this.contents.add(element);
+-        this.index(element);
++        // Whatever asked for a rebuild while this one was running still needs one.
++        this.stale = this.staleRequests != requests;
+     }
+ 
+     private void index(T element)
+@@ -60,6 +186,8 @@
+     @Override
+     public List<T> search(String searchText)
+     {
++        this.awaitReady();
++
+         List<T> list = this.byName.search(searchText);
+ 
+         if (searchText.indexOf(58) < 0)

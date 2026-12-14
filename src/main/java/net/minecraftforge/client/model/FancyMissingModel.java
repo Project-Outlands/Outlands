@@ -111,6 +111,23 @@ final class FancyMissingModel implements IModel
         return new BakedModel(bigMissing, smallMissing, fontCache.getUnchecked(format), message, bakedTextureGetter.apply(font2));
     }
 
+    /**
+     * Fills the font renderer cache, which has to happen on the thread that owns the GL context: making a
+     * {@link SimpleModelFontRenderer} binds a texture and reads its pixels.
+     */
+    static void prepare(VertexFormat format)
+    {
+        fontCache.getUnchecked(format);
+    }
+
+    @Override
+    public boolean isThreadSafe()
+    {
+        // It bakes the model it was given, twice, and takes the font renderer from a cache that is filled before any
+        // model is baked - see prepare.
+        return missingModel.isThreadSafe();
+    }
+
     static final class BakedModel implements IBakedModel
     {
         private final SimpleModelFontRenderer fontRenderer;

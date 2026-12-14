@@ -33,6 +33,10 @@ public class ListenerList
 
     @Nullable
     private final ListenerList parent;
+    /** Whether the event class carries {@code @Cancelable}; mirrors the annotation chain walk. */
+    private final boolean cancelable;
+    /** Whether the event class carries {@code @HasResult}, same rule. */
+    private final boolean hasResult;
     private ListenerListInst[] lists = new ListenerListInst[0];
 
     public ListenerList()
@@ -42,10 +46,27 @@ public class ListenerList
 
     public ListenerList(@Nullable ListenerList parent)
     {
+        this(parent, false, false);
+    }
+
+    public ListenerList(@Nullable ListenerList parent, boolean cancelable, boolean hasResult)
+    {
         // parent needs to be set before resize !
         this.parent = parent;
+        this.cancelable = cancelable;
+        this.hasResult = hasResult;
         extendMasterList(this);
         resizeLists(maxSize);
+    }
+
+    public boolean cancelable()
+    {
+        return cancelable;
+    }
+
+    public boolean hasResult()
+    {
+        return hasResult;
     }
 
     private synchronized static void extendMasterList(ListenerList inst)
@@ -119,6 +140,18 @@ public class ListenerList
         return lists[id].getListeners();
     }
 
+    /**
+     * The dispatcher for this bus, generated on first use and thrown away when the list changes.
+     *
+     * @return the dispatcher, or {@code null} when this list has none and {@link #getListeners(int)} is what to
+     *         walk
+     */
+    @Nullable
+    EventDispatcher getDispatcher(int id)
+    {
+        return lists[id].getDispatcher();
+    }
+
     public void register(int id, EventPriority priority, IEventListener listener)
     {
         lists[id].register(priority, listener);
@@ -144,6 +177,9 @@ public class ListenerList
 
         private boolean rebuild = true;
         private IEventListener[] listeners;
+        /** Built on the first post and dropped whenever the listeners are rebuilt; see {@link #getDispatcher()}. */
+        private volatile EventDispatcher dispatcher;
+        private boolean noDispatcher;
         private final ArrayList<IEventListener>[] priorities;
         private ListenerListInst parent;
         private List<ListenerListInst> children;
@@ -159,6 +195,7 @@ public class ListenerList
             Arrays.fill(priorities, null);
             parent = null;
             listeners = null;
+            dispatcher = null;
             if (children != null)
                 children.clear();
         }
@@ -215,6 +252,25 @@ public class ListenerList
             return listeners;
         }
 
+        /**
+         * @return a generated dispatcher for the baked list, or null when there is none to have: a list of nothing
+         *         but phase markers and plain listeners, a dispatcher that could not be built, or one that is turned
+         *         off
+         */
+        @Nullable
+        EventDispatcher getDispatcher()
+        {
+            if (shouldRebuild()) buildCache();
+            EventDispatcher baked = dispatcher;
+            if (baked == null && !noDispatcher)
+            {
+                baked = EventDispatcherFactory.create(listeners);
+                noDispatcher = baked == null;
+                dispatcher = baked;
+            }
+            return baked;
+        }
+
         protected boolean shouldRebuild()
         {
             return rebuild;// || (parent != null && parent.shouldRebuild());
@@ -258,6 +314,8 @@ public class ListenerList
                 }
             }
             listeners = ret.toArray(EMPTY_LISTENER_ARRAY);
+            dispatcher = null;
+            noDispatcher = false;
             rebuild = false;
         }
 
