@@ -99,7 +99,7 @@ public final class ProgramShaderCompiler {
                     origin = "rewritten";
                 }
                 // Names are needed here: the facade answers glGetUniformLocation for these programs by name.
-                byte[] spirv = GlslCompiler.compile(source, stage, file, true);
+                byte[] spirv = GlslCompiler.compileUncached(source, stage, file, true);
                 Files.write(targetDir.resolve(file + ".spv"), spirv);
                 Files.writeString(targetDir.resolve(file + ".spv.sha1"),
                         net.minecraftforge.client.render.shader.SourceHashes.sha1(replaced) + "\n");

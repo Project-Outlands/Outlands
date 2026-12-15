@@ -213,6 +213,13 @@ public final class CacheFiles {
 
     /** Total regular-file bytes below {@code root}; best effort, because a report must not break startup. */
     public static long sizeOf(Path root) {
+        if (Files.isRegularFile(root, LinkOption.NOFOLLOW_LINKS)) {
+            try {
+                return Files.size(root);
+            } catch (IOException e) {
+                return 0L;
+            }
+        }
         if (!Files.isDirectory(root, LinkOption.NOFOLLOW_LINKS)) {
             return 0L;
         }

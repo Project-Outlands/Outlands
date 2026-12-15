@@ -2,6 +2,7 @@ package net.minecraftforge.client.render.vulkan.shader;
 
 import org.lwjgl.util.shaderc.Shaderc;
 
+import java.io.IOException;
 import java.nio.ByteBuffer;
 
 import static org.lwjgl.util.shaderc.Shaderc.shaderc_compilation_status_success;
@@ -92,6 +93,23 @@ public final class GlslCompiler {
         if (source == null) {
             throw new IllegalArgumentException("shader source is null");
         }
+        if (!cacheEnabled()) {
+            return compileUncached(source, stage, name, withNames);
+        }
+        String key = ShaderCache.key(source, stage, withNames);
+        try {
+            return ShaderCache.getOrCompile(key, () -> compileUncached(source, stage, name, withNames));
+        } catch (IOException e) {
+            // Locking or reading the cache is an optimization failure, not a shader failure.
+            return compileUncached(source, stage, name, withNames);
+        }
+    }
+
+    /** The compiler itself, with no disk cache; used by the ahead-of-time build task. */
+    static byte[] compileUncached(String source, Stage stage, String name, boolean withNames) {
+        if (source == null) {
+            throw new IllegalArgumentException("shader source is null");
+        }
         long options = shaderc_compile_options_initialize();
         if (options == 0L) {
             throw new IllegalStateException("shaderc_compile_options_initialize returned 0");
@@ -146,6 +164,11 @@ public final class GlslCompiler {
             }
             shaderc_compile_options_release(options);
         }
+    }
+
+    private static boolean cacheEnabled() {
+        return net.minecraft.launchwrapper.Launch.minecraftHome != null
+                && !"false".equalsIgnoreCase(System.getProperty("outlands.render.shaderCache"));
     }
 
     /** Whether the native compiler is present, which a dependency problem rather than a shader problem decides. */

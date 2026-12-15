@@ -38,6 +38,9 @@ import java.util.Set;
  */
 public final class GlslPreprocessor {
 
+    /** Bump whenever the rewritten text changes; the shader disk cache keys on this value. */
+    static final int VERSION = 1;
+
     /**
      * The version the rewrite targets.
      *

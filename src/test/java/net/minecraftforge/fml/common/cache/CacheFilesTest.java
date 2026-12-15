@@ -132,6 +132,7 @@ class CacheFilesTest {
         CacheFiles.writeAtomic(outside, new byte[5]);
 
         assertEquals(3L, CacheFiles.sizeOf(root));
+        assertEquals(5L, CacheFiles.sizeOf(outside));
         assertFalse(CacheFiles.safeDelete(outside, root));
         assertFalse(CacheFiles.safeDelete(root, root));
         assertTrue(Files.exists(outside));
