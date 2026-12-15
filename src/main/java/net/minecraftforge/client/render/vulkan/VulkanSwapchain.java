@@ -424,6 +424,7 @@ final class VulkanSwapchain {
         FrameTiming.end();
         RenderWatchdog.frameCompleted();
         MemoryProbe.frameCompleted();
+        VulkanMemoryProbe.frameCompleted();
         frameIndex = (frameIndex + 1) % FRAMES_IN_FLIGHT;
     }
 
@@ -609,6 +610,7 @@ final class VulkanSwapchain {
                 + copyOverBudget + " times, images " + VulkanImage.createdCount() + " created / "
                 + VulkanImage.destroyedCount() + " destroyed ("
                 + (VulkanImage.createdCount() - VulkanImage.destroyedCount()) + " live), "
+                + VulkanMemoryProbe.report() + ", "
                 + VulkanRenderTargets.stats() + cullReport();
     }
 
@@ -629,6 +631,7 @@ final class VulkanSwapchain {
                 + ", collect " + net.minecraftforge.client.render.vertex.FrameDraws.collectReport()
                 + ", pipelines " + net.minecraftforge.client.render.vulkan.VulkanStream.pipelineReport()
                 + ", " + MemoryProbe.report()
+                + ", " + VulkanMemoryProbe.report()
                 + ", " + (VulkanImage.liveBytes() >> 20) + " MB images"
                 + (textures != null ? ", " + textures.stagingStats() : "")
                 + ", chunk capture " + net.minecraftforge.client.render.ChunkMeshCapture.captureReport()
@@ -1100,13 +1103,31 @@ final class VulkanSwapchain {
             LongBuffer memoryOut = stack.mallocLong(1);
             VkCheck.check(vkAllocateMemory(device, allocateInfo, null, memoryOut), "vkAllocateMemory");
             depthImageMemories[slot] = memoryOut.get(0);
-            VkCheck.check(vkBindImageMemory(device, depthImages[slot], depthImageMemories[slot], 0L),
-                    "vkBindImageMemory");
+            VulkanMemoryProbe.allocated();
+            try {
+                VkCheck.check(vkBindImageMemory(device, depthImages[slot], depthImageMemories[slot], 0L),
+                        "vkBindImageMemory");
 
-            // Both aspects: the stencil half of the format is what a mod's glStencilFunc writes to, and a depth-only
-            // view cannot be attached as a stencil target.
-            depthImageViews[slot] = createImageView(depthImages[slot], depthFormat,
-                    VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT, stack);
+                // Both aspects: the stencil half of the format is what a mod's glStencilFunc writes to, and a depth-only
+                // view cannot be attached as a stencil target.
+                depthImageViews[slot] = createImageView(depthImages[slot], depthFormat,
+                        VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT, stack);
+            } catch (RuntimeException e) {
+                if (depthImageViews[slot] != 0L) {
+                    vkDestroyImageView(device, depthImageViews[slot], null);
+                    depthImageViews[slot] = 0L;
+                }
+                if (depthImageMemories[slot] != 0L) {
+                    vkFreeMemory(device, depthImageMemories[slot], null);
+                    VulkanMemoryProbe.freed();
+                    depthImageMemories[slot] = 0L;
+                }
+                if (depthImages[slot] != 0L) {
+                    vkDestroyImage(device, depthImages[slot], null);
+                    depthImages[slot] = 0L;
+                }
+                throw e;
+            }
         }
     }
 
@@ -1144,7 +1165,18 @@ final class VulkanSwapchain {
         LongBuffer memoryOut = stack.mallocLong(1);
         VkCheck.check(vkAllocateMemory(device, allocateInfo, null, memoryOut), "vkAllocateMemory(retained frame)");
         retainedMemory = memoryOut.get(0);
-        VkCheck.check(vkBindImageMemory(device, retainedImage, retainedMemory, 0L), "vkBindImageMemory(retained frame)");
+        VulkanMemoryProbe.allocated();
+        try {
+            VkCheck.check(vkBindImageMemory(device, retainedImage, retainedMemory, 0L),
+                    "vkBindImageMemory(retained frame)");
+        } catch (RuntimeException e) {
+            vkFreeMemory(device, retainedMemory, null);
+            VulkanMemoryProbe.freed();
+            retainedMemory = 0L;
+            vkDestroyImage(device, retainedImage, null);
+            retainedImage = 0L;
+            throw e;
+        }
         retainedLayout = org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_UNDEFINED;
     }
 
@@ -1155,6 +1187,7 @@ final class VulkanSwapchain {
         }
         if (retainedMemory != 0L) {
             org.lwjgl.vulkan.VK10.vkFreeMemory(device, retainedMemory, null);
+            VulkanMemoryProbe.freed();
             retainedMemory = 0L;
         }
         retainedLayout = org.lwjgl.vulkan.VK10.VK_IMAGE_LAYOUT_UNDEFINED;
@@ -1345,6 +1378,7 @@ final class VulkanSwapchain {
             }
             if (depthImageMemories[slot] != 0L) {
                 vkFreeMemory(device, depthImageMemories[slot], null);
+                VulkanMemoryProbe.freed();
                 depthImageMemories[slot] = 0L;
             }
         }

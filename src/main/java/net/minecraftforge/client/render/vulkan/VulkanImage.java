@@ -316,6 +316,7 @@ final class VulkanImage implements AutoCloseable {
                 LongBuffer memoryOut = stack.mallocLong(1);
                 VkCheck.check(vkAllocateMemory(device, allocateInfo, null, memoryOut), "vkAllocateMemory");
                 memory = memoryOut.get(0);
+                VulkanMemoryProbe.allocated();
                 VkCheck.check(vkBindImageMemory(device, image, memory, 0L), "vkBindImageMemory");
 
                 view = createView(device, image, stack, format, aspect, mipLevels);
@@ -335,6 +336,7 @@ final class VulkanImage implements AutoCloseable {
                 }
                 if (memory != 0L) {
                     vkFreeMemory(device, memory, null);
+                    VulkanMemoryProbe.freed();
                 }
                 vkDestroyImage(device, image, null);
                 destroyed++;
@@ -869,6 +871,7 @@ final class VulkanImage implements AutoCloseable {
         vkDestroyImageView(device, view, null);
         vkDestroyImage(device, image, null);
         vkFreeMemory(device, memory, null);
+        VulkanMemoryProbe.freed();
         bytesLive -= memorySize;
         destroyed++;
     }

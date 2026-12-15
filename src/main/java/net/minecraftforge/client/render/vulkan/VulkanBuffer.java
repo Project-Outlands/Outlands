@@ -215,6 +215,7 @@ final class VulkanBuffer implements AutoCloseable {
                 VkCheck.check(vkAllocateMemory(device, allocateInfo, null, memoryOut), "vkAllocateMemory");
                 allocatedMem = memoryOut.get(0);
                 this.memory = allocatedMem;
+                VulkanMemoryProbe.allocated();
                 VkCheck.check(vkBindBufferMemory(device, buffer, memory, 0L), "vkBindBufferMemory");
 
                 if ((usage & org.lwjgl.vulkan.VK12.VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT) != 0) {
@@ -232,6 +233,7 @@ final class VulkanBuffer implements AutoCloseable {
             } catch (RuntimeException e) {
                 if (allocatedMem != 0L) {
                     vkFreeMemory(device, allocatedMem, null);
+                    VulkanMemoryProbe.freed();
                     this.memory = 0L;
                 }
                 vkDestroyBuffer(device, buffer, null);
@@ -252,6 +254,7 @@ final class VulkanBuffer implements AutoCloseable {
         }
         if (memory != 0L) {
             vkFreeMemory(device, memory, null);
+            VulkanMemoryProbe.freed();
             memory = 0L;
         }
         size = 0L;

@@ -411,6 +411,8 @@ final class VulkanContext {
                             VulkanProbe.version(properties.apiVersion()),
                             deviceResult.multiDrawIndirect(), deviceResult.drawIndirectFirstInstance(),
                             deviceResult.fillModeNonSolid());
+                    VulkanMemoryProbe.start(properties.limits().maxMemoryAllocationCount());
+                    LOGGER.info("Vulkan memory allocations: {}", VulkanMemoryProbe.report());
                     // Created here rather than lazily: the first pipeline is built during the first frame, and a cache
                     // made after that would miss the compilation it exists to avoid.
                     PipelineCacheFile.Key cacheKey = new PipelineCacheFile.Key(properties.vendorID(),
