@@ -4,6 +4,7 @@ import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -46,5 +47,29 @@ class FragmentOnlyProgramTest {
                 "and the program has a vertex stage to build a pipeline from");
         assertTrue(GlShaders.program(program).vertexInputLocations().length > 0,
                 "the stand-in declares the canonical attributes, so the pipeline can feed it");
+    }
+
+    @Test
+    void aFragmentOnlyProgramWithCustomVaryingsDoesNotLink() {
+        GlShaders.reset();
+        int program = GlShaders.createProgram();
+        int fragment = GlShaders.createShader(GlShaders.FRAGMENT_SHADER);
+        GlShaders.shaderSource(fragment, """
+                #version 120
+                varying vec2 texCoord0;
+                void main() {
+                    gl_FragColor = vec4(texCoord0, 0.0, 1.0);
+                }
+                """);
+        GlShaders.compileShader(fragment);
+        assertEquals(1, GlShaders.shaderStatus(fragment, GlShaders.COMPILE_STATUS),
+                GlShaders.shaderLog(fragment));
+        GlShaders.attachShader(program, fragment);
+        GlShaders.linkProgram(program);
+
+        assertEquals(0, GlShaders.programStatus(program, GlShaders.LINK_STATUS),
+                "the stand-in does not write the shader's custom varying");
+        assertTrue(GlShaders.programLog(program).contains("texCoord0"), GlShaders.programLog(program));
+        assertNull(GlShaders.program(program), "an unlinked program must not reach a pipeline");
     }
 }

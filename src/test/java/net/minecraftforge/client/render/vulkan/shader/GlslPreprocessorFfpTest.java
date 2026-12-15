@@ -178,6 +178,59 @@ class GlslPreprocessorFfpTest {
         shader(GlShaders.FRAGMENT_SHADER, source);
     }
 
+    @Test
+    void normalScaleIsTheIdentityBecauseTheStreamHasNoNormals() {
+        String source = """
+                #version 120
+                varying float scale;
+                void main() {
+                    gl_Position = gl_ModelViewProjectionMatrix * gl_Vertex;
+                    scale = gl_NormalScale;
+                }
+                """;
+
+        String rewritten = GlslPreprocessor.forVulkan(source, GlslCompiler.Stage.VERTEX);
+
+        assertTrue(rewritten.contains("#define gl_NormalScale 1.0"), rewritten);
+        assertTrue(rewritten.contains("layout(location = 0) in vec4 outlandsVertex;"), rewritten);
+        shader(GlShaders.VERTEX_SHADER, source);
+    }
+
+    @Test
+    void aGlsl120RoundHelperDoesNotCollideWithTheModernBuiltin() {
+        String source = """
+                #version 120
+                float round(float n) {
+                    return n - mod(n, 1.0);
+                }
+                void main() {
+                    float rounded = round(gl_FragCoord.x);
+                    gl_FragColor = vec4(rounded);
+                }
+                """;
+
+        String rewritten = GlslPreprocessor.forVulkan(source, GlslCompiler.Stage.FRAGMENT);
+
+        assertTrue(rewritten.contains("#define round outlands_round"), rewritten);
+        shader(GlShaders.FRAGMENT_SHADER, source);
+    }
+
+    @Test
+    void aModernRoundCallKeepsItsBuiltinMeaning() {
+        String source = """
+                #version 150
+                out vec4 fragColor;
+                void main() {
+                    fragColor = vec4(round(gl_FragCoord.x));
+                }
+                """;
+
+        String rewritten = GlslPreprocessor.forVulkan(source, GlslCompiler.Stage.FRAGMENT);
+
+        assertFalse(rewritten.contains("#define round"), rewritten);
+        shader(GlShaders.FRAGMENT_SHADER, source);
+    }
+
     private static int shader(int type, String source) {
         int shader = GlShaders.createShader(type);
         GlShaders.shaderSource(shader, source);

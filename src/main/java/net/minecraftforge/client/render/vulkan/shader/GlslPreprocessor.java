@@ -26,10 +26,10 @@ import java.util.Set;
  *       on their own.</li>
  *   <li>the fixed-function built-ins a GL-era shader reads - {@code gl_Vertex}, {@code gl_Color},
  *       {@code gl_MultiTexCoord0/1}, {@code gl_TexCoord[]}, {@code gl_ModelViewProjectionMatrix},
- *       {@code gl_ModelViewMatrix} - become declared inputs, varyings and a push-constant matrix. They do not exist in
- *       GLSL 1.50, and without this a whole class of mod shaders fails to compile: Immersive Intelligence's eight
- *       post-processing stages all use {@code gl_TexCoord} and {@code gl_Color}, and every one of them was rejected
- *       with "undeclared identifier".</li>
+ *       {@code gl_ModelViewMatrix}, {@code gl_NormalScale} - become declared inputs, varyings and a push-constant
+ *       matrix. They do not exist in GLSL 1.50, and without this a whole class of mod shaders fails to compile:
+ *       Immersive Intelligence's eight post-processing stages all use {@code gl_TexCoord} and {@code gl_Color}, and
+ *       every one of them was rejected with "undeclared identifier".</li>
  * </ul>
  *
  * <p>Attribute locations and uniform bindings are not handled here: shaderc assigns those when asked
@@ -39,7 +39,7 @@ import java.util.Set;
 public final class GlslPreprocessor {
 
     /** Bump whenever the rewritten text changes; the shader disk cache keys on this value. */
-    static final int VERSION = 1;
+    static final int VERSION = 2;
 
     /**
      * The version the rewrite targets.
@@ -63,6 +63,14 @@ public final class GlslPreprocessor {
      * the sources this has to compile are listed.</p>
      */
     private static final List<String> RESERVED_SINCE_4X = List.of("sample");
+
+    /**
+     * Names that were free helper functions in GLSL 1.20 but became built-ins in 1.30. A source that declared one
+     * under {@code #version 120} is rewritten to a private name; a source that is already 1.30 or newer keeps the
+     * built-in meaning. Twilight Forest's {@code pulsing_yellow.frag} declares {@code round(float)}, which otherwise
+     * compiles as a conflicting overload and reports the error at its {@code mod()} call instead of the declaration.
+     */
+    private static final List<String> BUILTIN_SINCE_1_30 = List.of("round");
 
     /**
      * The types a uniform block member may have.
@@ -206,6 +214,14 @@ public final class GlslPreprocessor {
             if (containsWord(source, reserved)) {
                 rewritten.add(versionIndex + 1, "#define " + reserved + " outlands_" + reserved);
                 versionIndex++;
+            }
+        }
+        if (version < 130) {
+            for (String builtin : BUILTIN_SINCE_1_30) {
+                if (containsWord(source, builtin)) {
+                    rewritten.add(versionIndex + 1, "#define " + builtin + " outlands_" + builtin);
+                    versionIndex++;
+                }
             }
         }
         if (needsOutput && stage == GlslCompiler.Stage.FRAGMENT) {
@@ -484,7 +500,8 @@ public final class GlslPreprocessor {
                     || containsWord(source, "gl_Color")
                     || containsWord(source, "gl_MultiTexCoord0") || containsWord(source, "gl_MultiTexCoord1")
                     || containsWord(source, "gl_ModelViewProjectionMatrix")
-                    || containsWord(source, "gl_ModelViewMatrix")) {
+                    || containsWord(source, "gl_ModelViewMatrix")
+                    || containsWord(source, "gl_NormalScale")) {
                 if (terrainAttributes) {
                     // The compact terrain vertex, field for field (TerrainVertexFormat): 3x int16 relative position at
                     // 1/512 of a block plus two packed light values in the fourth int16, then u16 unorm uv, then u8
@@ -514,6 +531,10 @@ public final class GlslPreprocessor {
                     inject.add("#define gl_Vertex outlandsVertex");
                 }
                 inject.add("#define gl_Color outlandsVertexColor");
+                // The stream path has no normal attribute or normal matrix, so fixed-function normal scale is the
+                // identity. Twilight Forest forwards this built-in through a varying; leaving it undeclared made
+                // seven of its shader programs fail before the linker could run.
+                inject.add("#define gl_NormalScale 1.0");
                 // Both multi-texture coordinates are the *interpolated varyings*, not the attributes: the lightmap
                 // attribute is a 16-bit unorm carrying a 0..240 coordinate, and GL hands a shader the raw number.
                 // Sampling the normalised one instead put every such lookup in the lightmap's darkest texel - which

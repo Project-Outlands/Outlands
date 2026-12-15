@@ -592,6 +592,7 @@ public final class GlShaders {
             if (vertex != null) {
                 existing.syntheticVertex = vertex;
                 modules.add(SpirvReflection.reflect(vertex));
+                validateSyntheticVertexInterface(existing, problems);
             }
         }
         existing.log = problems.toString();
@@ -674,6 +675,36 @@ public final class GlShaders {
             existing.vertexInputLocations = sorted;
         }
         existing.linked = true;
+    }
+
+    /**
+     * A fragment-only program may read the fixed-function varyings, but it may not invent its own.
+     *
+     * <p>The stand-in writes only {@code outlandsTexCoord[]} and {@code outlandsFfpColor}. Without this check a failed
+     * vertex stage was silently replaced by the stand-in and the program linked even though its fragment stage read
+     * {@code worldPos}, {@code center} or another varying nothing wrote. SPIR-V leaves those inputs undefined, so the
+     * draw ran with garbage instead of falling back. Twilight Forest exposed this when seven vertex stages failed to
+     * compile: six programs reported LINK_STATUS=1 and only the one whose fragment stage also failed fell back.</p>
+     */
+    private static void validateSyntheticVertexInterface(Program program, StringBuilder problems) {
+        byte[] fragment = program.stageModule(FRAGMENT_SHADER);
+        if (fragment == null) {
+            return;
+        }
+        List<SpirvReflection.StageVariable> outputs = SpirvReflection.stageInterface(program.syntheticVertex).stream()
+                .filter(SpirvReflection.StageVariable::output)
+                .toList();
+        for (SpirvReflection.StageVariable input : SpirvReflection.stageInterface(fragment)) {
+            if (input.output()) {
+                continue;
+            }
+            boolean matched = outputs.stream().anyMatch(output -> output.location() == input.location()
+                    && output.name().equals(input.name()));
+            if (!matched) {
+                problems.append("fragment input ").append(input.name()).append(" at location ")
+                        .append(input.location()).append(" has no matching fixed-function vertex output\n");
+            }
+        }
     }
 
     /**
