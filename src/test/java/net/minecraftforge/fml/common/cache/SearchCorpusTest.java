@@ -19,6 +19,13 @@ public class SearchCorpusTest {
     }
 
     @Test
+    public void theFileLivesInTheInstanceSearchNamespace(@TempDir Path dir) {
+        Assertions.assertEquals(dir.resolve(".outlands/cache/search").resolve(SearchCorpus.FILE),
+            SearchCorpus.file(dir.toFile()));
+        Assertions.assertNull(SearchCorpus.file(null));
+    }
+
+    @Test
     public void whatIsStoredComesBack(@TempDir Path dir) {
         Path file = dir.resolve(SearchCorpus.FILE);
         SearchCorpus.store(file, 42L, corpus());
