@@ -8,20 +8,19 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * The shader corpus: the shaders the pack's mods ship, and what compiling each of them does.
+ * An independently authored corpus of GLSL language features, and what compiling each probe does.
  *
- * <p><b>Why a corpus and not a test over the pack.</b> The pack is a directory of jars that changes when the pack
- * changes, and the test cannot depend on it: it would fail on a machine that does not have the pack and pass on a
- * machine whose pack is older than the code. So the corpus is a file - the shaders and what they do, written down -
- * and the test reads that.</p>
+ * <p><b>Why a corpus and not a test over installed mods.</b> Third-party shader source does not belong in this
+ * repository, and a test cannot depend on a pack being installed. The corpus is a small set of probes written for
+ * this project: each one exercises a rewrite rule or a documented failure, and the test reads those probes.</p>
  *
  * <p><b>What the file is for.</b> A preprocessor change moves every shader at once, and the interesting failure is
- * the one nobody looked at: a shader that used to compile and now does not, or the other way round. Written down,
+ * the one nobody looked at: a probe that used to compile and now does not, or the other way round. Written down,
  * that is a diff.</p>
  *
  * <p><b>What "compiles" means here.</b> The same two steps the game takes - the preprocessor rewrites the source for
  * Vulkan, the compiler turns it into a module - and a failure is recorded with the reason the compiler gave. The
- * promise is not that every shader compiles; it is that every shader either compiles or fails with a name attached,
+ * promise is not that every probe compiles; it is that every probe either compiles or fails with a name attached,
  * and that a change in that is visible.</p>
  */
 public final class ShaderCorpus {
@@ -80,37 +79,6 @@ public final class ShaderCorpus {
             return message;
         }
         return "the compiler gave no reason";
-    }
-
-    /** The corpus, as the file that holds it. */
-    public static String write(List<Entry> entries) {
-        StringBuilder out = new StringBuilder();
-        out.append("# The outlands shader corpus.\n");
-        out.append("#\n");
-        out.append("# Every shader the pack's mods ship, with what compiling it does: \"ok\", or the reason it does\n");
-        out.append("# not. The test that reads this file is ShaderCorpusTest; the tool that writes it is\n");
-        out.append("# ShaderCorpusTool, through the Gradle task \"shaderCorpus\".\n");
-        out.append("#\n");
-        out.append("# Rebuild it with:\n");
-        out.append("#   ./gradlew :outlands:shaderCorpus -PshaderCorpusJars=<the instance's mods directory>\n");
-        out.append('\n');
-        for (Entry entry : entries) {
-            out.append("--- entry\n");
-            out.append("name: ").append(entry.name()).append('\n');
-            out.append("stage: ").append(entry.stage().name().toLowerCase(Locale.ROOT)).append('\n');
-            out.append("result: ").append(entry.ok() ? "ok" : "fail").append('\n');
-            if (!entry.ok()) {
-                out.append("reason: ").append(entry.reason()).append('\n');
-            }
-            out.append("--- source\n");
-            out.append(entry.source());
-            if (!entry.source().endsWith("\n")) {
-                out.append('\n');
-            }
-            out.append(END).append('\n');
-            out.append('\n');
-        }
-        return out.toString();
     }
 
     /** The corpus, read back from the file that holds it. */

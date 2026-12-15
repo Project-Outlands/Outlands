@@ -9,52 +9,45 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Fixed-function built-ins, against the shaders that actually use them.
+ * Fixed-function built-ins, exercised with small shaders written for these tests.
  *
- * <p>The two sources below are copied verbatim from Immersive Intelligence 0.3.1, which is the mod whose gun model
- * failed to appear with its effects: eight of its post-processing stages were rejected with "gl_TexCoord: undeclared
- * identifier" and "gl_Color: undeclared identifier". The program is built here the way the mod builds it - through
- * {@code GlShaders}, which is what the ARB entry points reach - so a green test means the mod's own shaders compile
- * and link.</p>
+ * <p>The sources below are independent language-feature probes, not copies of third-party shaders. They cover the
+ * legacy built-ins the preprocessor has to synthesize and are compiled through {@link GlShaders}, the same facade
+ * the ARB entry points reach.</p>
  */
 class GlslPreprocessorFfpTest {
 
-    /** {@code assets/immersiveintelligence/shaders/standard.vert}, verbatim. */
+    /** A legacy vertex stage that reads both matrix built-ins. */
     private static final String STANDARD_VERT = """
             #version 120
 
-            // From TTFTCUTS, thanks TTFTCUTS!
+            varying vec3 viewPosition;
 
-            varying vec3 position;
-
-            void main()
-            {
+            void main() {
                 gl_Position = gl_ModelViewProjectionMatrix * gl_Vertex;
-                position = (gl_ModelViewMatrix * gl_Vertex).xyz;
+                viewPosition = (gl_ModelViewMatrix * gl_Vertex).xyz;
             }
             """;
 
-    /** {@code assets/immersiveintelligence/shaders/alpha.frag}, verbatim. */
+    /** A legacy fragment stage that reads the fixed-function varyings. */
     private static final String ALPHA_FRAG = """
             #version 130
 
-            //Author: Pabilo8 (pabilo@iiteam.net)
-            //Alpha fragment shader
-            uniform float alpha;// Passed in by callback
-
+            uniform float opacity;
             uniform sampler2D texture;
             uniform sampler2D lightmap;
 
-            void main()
-            {
-                vec4 tex = texture2D(texture, gl_TexCoord[0].st);
-                vec4 light = texture2D(lightmap, gl_TexCoord[1].st);
-                gl_FragColor = tex * gl_Color * light * vec4(1.0, 1.0, 1.0, alpha);
+            void main() {
+                vec2 uv = gl_TexCoord[0].xy;
+                vec4 base = texture2D(texture, uv);
+                vec4 light = texture2D(lightmap, gl_TexCoord[1].xy);
+                gl_FragColor = base * gl_Color * light;
+                gl_FragColor.a *= opacity;
             }
             """;
 
     @Test
-    void theModsVertexShaderDeclaresTheBuiltinsItReads() {
+    void theVertexShaderDeclaresTheBuiltinsItReads() {
         String rewritten = GlslPreprocessor.forVulkan(STANDARD_VERT, GlslCompiler.Stage.VERTEX);
 
         assertTrue(rewritten.contains("#define gl_Vertex outlandsVertex"), rewritten);
@@ -68,25 +61,24 @@ class GlslPreprocessorFfpTest {
     }
 
     @Test
-    void theModsFragmentShaderGetsTheVaryingsItsVertexStageWrites() {
+    void theFragmentShaderGetsTheVaryingsItsVertexStageWrites() {
         String rewritten = GlslPreprocessor.forVulkan(ALPHA_FRAG, GlslCompiler.Stage.FRAGMENT);
 
         assertTrue(rewritten.contains("#define gl_TexCoord outlandsTexCoord"), rewritten);
         assertTrue(rewritten.contains("#define gl_Color outlandsFfpColor"), rewritten);
         assertTrue(rewritten.contains("in vec4 outlandsTexCoord[2];"), rewritten);
         // The redirect is a macro, so the source keeps the name and the compiler expands it - which is what makes
-        // gl_TexCoord[1].st work without the rewrite having to parse swizzles.
-        assertTrue(rewritten.contains("gl_TexCoord[0].st"), rewritten);
-        // The mod names its sampler "texture", which GLSL 1.20 allowed and 1.50 does not: the name is now a built-in
-        // function the rewrite calls. Renaming the variable is the only fix - working around it in the call would
-        // still leave the variable shadowing the function.
+        // gl_TexCoord[1].xy work without the rewrite having to parse swizzles.
+        assertTrue(rewritten.contains("gl_TexCoord[0].xy"), rewritten);
+        // A sampler named "texture" was legal in GLSL 1.20 but shadows the sampling function in 1.50. Renaming the
+        // variable is the only fix - working around it in the call would still leave the shadowing declaration.
         assertTrue(rewritten.contains("uniform sampler2D outlands_texture;"), rewritten);
-        assertTrue(rewritten.contains("texture(outlands_texture, gl_TexCoord[0].st)"),
+        assertTrue(rewritten.contains("texture(outlands_texture, uv)"),
                 "the call still reaches the built-in: " + rewritten);
     }
 
     @Test
-    void theModsProgramCompilesAndLinks() {
+    void theFixedFunctionProgramCompilesAndLinks() {
         int program = GlShaders.createProgram();
         int vertex = shader(GlShaders.VERTEX_SHADER, STANDARD_VERT);
         int fragment = shader(GlShaders.FRAGMENT_SHADER, ALPHA_FRAG);
@@ -100,42 +92,39 @@ class GlslPreprocessorFfpTest {
                 "and the vertex stage declares the canonical attributes");
     }
 
-    /** {@code assets/journeymap/shaders/core/jm_position_tex_color.vsh}, verbatim. */
-    private static final String JM_VERT = """
+    /** A legacy vertex stage that uses the fixed-function shorthand and attributes. */
+    private static final String TEXCOORD_VERT = """
             #version 120
 
-            varying vec2 texCoord0;
-            varying vec4 vertexColor;
+            varying vec2 uv;
+            varying vec4 tint;
 
             void main() {
                 gl_Position = ftransform();
-
-                texCoord0 = gl_MultiTexCoord0.st;
-                vertexColor = gl_Color;
+                uv = gl_MultiTexCoord0.xy;
+                tint = gl_Color;
             }
             """;
 
     @Test
     void ftransformAndTheTexCoordBuiltinAreTranslated() {
-        String rewritten = GlslPreprocessor.forVulkan(JM_VERT, GlslCompiler.Stage.VERTEX);
+        String rewritten = GlslPreprocessor.forVulkan(TEXCOORD_VERT, GlslCompiler.Stage.VERTEX);
 
         assertTrue(rewritten.contains("#define ftransform() (outlandsMvp * outlandsVertex)"), rewritten);
         // The multi-texture coordinates resolve to the varyings, not to the attributes: the lightmap attribute is a
         // 16-bit unorm carrying a 0..240 coordinate, and GL hands a shader the raw number. Sampling the normalised
-        // one put every such lookup in the lightmap's darkest texel, which is how a magazine drawn with one of
-        // Immersive Intelligence's shaders came out solid black.
+        // one instead put every such lookup in the lightmap's darkest texel.
         assertTrue(rewritten.contains("#define gl_MultiTexCoord0 outlandsTexCoord[0]"), rewritten);
         assertTrue(rewritten.contains("#define gl_MultiTexCoord1 outlandsTexCoord[1]"), rewritten);
         assertTrue(rewritten.contains("outlandsTexCoord[1] = vec4(outlandsLightmap * 65535.0, 0.0, 1.0);"),
                 "the raw lightmap coordinate, not the normalised attribute: " + rewritten);
         assertTrue(rewritten.contains("#define gl_Color outlandsVertexColor"), rewritten);
-        shader(GlShaders.VERTEX_SHADER, JM_VERT);
+        shader(GlShaders.VERTEX_SHADER, TEXCOORD_VERT);
     }
 
     @Test
     void aOneHundredFiftyShaderGetsItsBlockWithoutABinding() {
-        // An explicit binding is only legal from 4.20, and a source that declared 1.50 keeps its version. journeymap's
-        // post-processing stages are exactly this shape and were rejected for it.
+        // An explicit binding is only legal from 4.20, and a source that declared 1.50 keeps its version.
         String source = """
                 #version 150
                 uniform sampler2D Sampler0;
@@ -159,7 +148,7 @@ class GlslPreprocessorFfpTest {
     @Test
     void everyOneTwentySamplingFunctionBecomesTexture() {
         // GLSL 1.50 has one overloaded texture() and no dimension in the name, so an unmapped texture1D parses as a
-        // constructor call. LibrarianLib's blur samples a 1D kernel.
+        // constructor call.
         String source = """
                 #version 120
                 uniform sampler1D kernel;

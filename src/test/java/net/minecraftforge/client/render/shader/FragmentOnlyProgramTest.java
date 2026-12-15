@@ -8,8 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * A program with only a fragment stage, which is how every one of Immersive Intelligence's post-processing stages is
- * built.
+ * A program with only a fragment stage, a legacy pattern that relies on fixed-function vertex processing.
  *
  * <p>GL allows it - the fixed-function pipeline supplied the vertex processing - and the shader is written to read
  * {@code gl_TexCoord}/{@code gl_Color}, which is exactly what the fixed-function vertex stage writes. Without a
@@ -19,13 +18,14 @@ class FragmentOnlyProgramTest {
 
     private static final String ALPHA_FRAG = """
             #version 130
-            uniform float alpha;
-            uniform sampler2D texture;
-            uniform sampler2D lightmap;
+            uniform float opacity;
+            uniform sampler2D colorTexture;
+            uniform sampler2D lightTexture;
             void main() {
-                vec4 tex = texture2D(texture, gl_TexCoord[0].st);
-                vec4 light = texture2D(lightmap, gl_TexCoord[1].st);
-                gl_FragColor = tex * gl_Color * light * vec4(1.0, 1.0, 1.0, alpha);
+                vec4 color = texture2D(colorTexture, gl_TexCoord[0].xy);
+                vec4 light = texture2D(lightTexture, gl_TexCoord[1].xy);
+                gl_FragColor = color * gl_Color * light;
+                gl_FragColor.a *= opacity;
             }
             """;
 

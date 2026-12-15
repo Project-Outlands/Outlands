@@ -11,7 +11,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * A GL-era shader compiled against the terrain's compact vertex layout.
  *
- * <p><b>Why this is the risky half.</b> Drawing a world layer with a mod's program needs the shader to read vertices the
+ * <p><b>Why this is the risky half.</b> Drawing a world layer with a program needs the shader to read vertices the
  * terrain path already has - 16 packed bytes, not the 28-byte float vertex a GL shader was written for - without
  * touching the shader's source. The bridge is the wrapper the preprocessor already emits: it fills the fixed-function
  * defaults and calls the shader's own {@code main}, so only the defaults' <i>source</i> changes. What can go wrong is
@@ -22,34 +22,27 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class TerrainShaderPrologueTest {
 
-    /**
-     * OpenBlocks' sky block shaders, verbatim ({@code assets/openblocks/shaders/skyblock/minecraft/}).
-     *
-     * <p>The real thing rather than a stand-in: it is the first shader in the pack that is applied to world geometry,
-     * and what it reads is exactly the fixed-function set that has to be reconstructed from the compact layout -
-     * {@code gl_Vertex} and {@code gl_ModelViewProjectionMatrix}, with the fragment stage living off
-     * {@code gl_FragCoord} and one sampler.</p>
-     */
+    /** A small vertex probe that reads the fixed-function position and matrix built-ins. */
     private static final String VERTEX = """
             #version 120
 
-            varying vec3 position;
+            varying vec3 clipPosition;
 
             void main() {
                 gl_Position = gl_ModelViewProjectionMatrix * gl_Vertex;
-                position = gl_Position.xyz;
+                clipPosition = gl_Position.xyz;
             }
             """;
 
     private static final String FRAGMENT = """
             #version 120
 
-            uniform sampler2D skyboxTexture;
-            uniform vec2 screenSize;
+            uniform sampler2D skyTexture;
+            uniform vec2 viewportSize;
 
             void main() {
-                vec2 uv = gl_FragCoord.xy / screenSize;
-                vec4 color = texture2D(skyboxTexture, uv);
+                vec2 uv = gl_FragCoord.xy / viewportSize;
+                vec4 color = texture2D(skyTexture, uv);
                 gl_FragColor = vec4(color.xyz, 1.0);
             }
             """;
@@ -118,7 +111,7 @@ class TerrainShaderPrologueTest {
     void theFragmentStageKeepsItsSamplerUnderTheNameTheProgramUses() {
         byte[] spirv = compile(FRAGMENT, GlslCompiler.Stage.FRAGMENT, true);
         List<SpirvReflection.Sampler> samplers = SpirvReflection.reflect(spirv).samplers();
-        assertTrue(samplers.stream().anyMatch(s -> s.name().equals("skyboxTexture")),
+        assertTrue(samplers.stream().anyMatch(s -> s.name().equals("skyTexture")),
                 "the program looks its uniforms up by name, so the name has to survive: " + samplers);
     }
 

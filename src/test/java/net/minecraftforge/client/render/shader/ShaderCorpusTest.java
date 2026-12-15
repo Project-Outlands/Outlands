@@ -16,16 +16,16 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * The shaders the pack's mods ship still do what they did.
+ * The independently authored GLSL feature probes still do what they did.
  *
- * <p><b>What this is for.</b> The preprocessor rewrites every shader the pack ships, so a change to it moves all of
- * them at once. The failure worth catching is the one nobody looked at: a shader that compiled and now does not, or
- * the other way round. The corpus records each shader and what compiling it does, so that failure is a diff rather
- * than a picture of the wrong colours.</p>
+ * <p><b>What this is for.</b> The preprocessor rewrites every shader, so a change to it moves all of them at once. The
+ * failure worth catching is the one nobody looked at: a probe that compiled and now does not, or the other way
+ * round. The corpus records each probe and what compiling it does, so that failure is a diff rather than a picture
+ * of the wrong colours.</p>
  *
- * <p><b>What it does not promise.</b> That every shader compiles. Several of the pack's shaders are written for a
- * later Minecraft and do not compile here; what matters is that they fail with a reason that names the problem, so
- * the failure is a shader's problem and not a hole in the pipeline.</p>
+ * <p><b>What it does not promise.</b> That every probe compiles. One probe deliberately uses a uniform type the
+ * renderer cannot hoist; what matters is that it fails with a reason that names the problem, so the failure is a
+ * shader's problem and not a hole in the pipeline.</p>
  */
 class ShaderCorpusTest {
 
@@ -81,8 +81,7 @@ class ShaderCorpusTest {
 
     private static List<ShaderCorpus.Entry> read() throws IOException {
         try (InputStream in = ShaderCorpusTest.class.getResourceAsStream(RESOURCE)) {
-            assertNotNull(in, "the corpus is missing: " + RESOURCE
-                    + " - build it with ./gradlew :outlands:shaderCorpus -PshaderCorpusJars=<the mods directory>");
+            assertNotNull(in, "the corpus is missing: " + RESOURCE);
             return ShaderCorpus.parse(new String(in.readAllBytes(), StandardCharsets.UTF_8));
         }
     }
