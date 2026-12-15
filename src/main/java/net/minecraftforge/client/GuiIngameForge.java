@@ -948,6 +948,7 @@ public class GuiIngameForge extends GuiIngame
             List<String> ret = this.call();
             ret.add("");
             ret.add("Debug: Pie [shift]: " + (this.mc.gameSettings.showDebugProfilerChart ? "visible" : "hidden") + " FPS [alt]: " + (this.mc.gameSettings.showLagometer ? "visible" : "hidden"));
+            ret.add("Render dump [F3+D] | on screenshot: " + (net.minecraftforge.common.ForgeEarlyConfig.frameDumpOnScreenshot ? "yes" : "no"));
             ret.add("For help: press F3 + Q");
             return ret;
         }

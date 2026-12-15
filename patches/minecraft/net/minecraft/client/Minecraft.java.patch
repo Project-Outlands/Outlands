@@ -716,7 +716,29 @@
          }
  
          this.processKeyBinds();
-@@ -2260,19 +2424,24 @@
+@@ -2019,7 +2183,20 @@
+ 
+     private boolean processKeyF3(int auxKey)
+     {
+-        if (auxKey == 30)
++        if (auxKey == 32)
++        {
++            if (!net.minecraftforge.client.render.RenderBackendSelection.glPath())
++            {
++                net.minecraftforge.client.render.vulkan.FrameDump.arm();
++                this.debugFeedbackTranslated("debug.render_dump.message");
++            }
++            else
++            {
++                this.debugFeedbackTranslated("debug.render_dump.unavailable");
++            }
++            return true;
++        }
++        else if (auxKey == 30)
+         {
+             this.renderGlobal.loadRenderers();
+             this.debugFeedbackTranslated("debug.reload_chunks.message");
+@@ -2260,19 +2437,24 @@
      {
          while (Mouse.next())
          {
@@ -747,7 +769,7 @@
              }
  
              long j = getSystemTime() - this.systemTime;
-@@ -2315,6 +2484,7 @@
+@@ -2315,6 +2497,7 @@
                      this.currentScreen.handleMouseInput();
                  }
              }
@@ -755,7 +777,7 @@
          }
      }
  
-@@ -2332,6 +2502,7 @@
+@@ -2332,6 +2515,7 @@
  
      public void launchIntegratedServer(String folderName, String worldName, @Nullable WorldSettings worldSettingsIn)
      {
@@ -763,7 +785,7 @@
          this.loadWorld(null);
          System.gc();
          ISaveHandler isavehandler = this.saveLoader.getSaveLoader(folderName, false);
-@@ -2378,6 +2549,12 @@
+@@ -2378,6 +2562,12 @@
  
          while (!this.integratedServer.serverIsInRunLoop())
          {
@@ -776,7 +798,7 @@
              String s = this.integratedServer.getUserMessage();
  
              if (s != null)
-@@ -2402,8 +2579,14 @@
+@@ -2402,8 +2592,14 @@
          SocketAddress socketaddress = this.integratedServer.getNetworkSystem().addLocalEndpoint();
          NetworkManager networkmanager = NetworkManager.provideLocalClient(socketaddress);
          networkmanager.setNetHandler(new NetHandlerLoginClient(networkmanager, this, null));
@@ -793,7 +815,7 @@
          this.networkManager = networkmanager;
      }
  
-@@ -2414,6 +2597,15 @@
+@@ -2414,6 +2610,15 @@
  
      public void loadWorld(@Nullable WorldClient worldClientIn, String loadingMessage)
      {
@@ -809,7 +831,7 @@
          if (worldClientIn == null)
          {
              NetHandlerPlayClient nethandlerplayclient = this.getConnection();
-@@ -2426,6 +2618,18 @@
+@@ -2426,6 +2631,18 @@
              if (this.integratedServer != null && this.integratedServer.isAnvilFileSet())
              {
                  this.integratedServer.initiateShutdown();
@@ -828,7 +850,7 @@
              }
  
              this.integratedServer = null;
-@@ -2449,6 +2653,7 @@
+@@ -2449,6 +2666,7 @@
              this.ingameGUI.resetPlayersOverlayFooterHeader();
              this.setServerData(null);
              this.integratedServerIsRunning = false;
@@ -836,7 +858,7 @@
          }
  
          this.soundHandler.stopSounds();
-@@ -2465,6 +2670,7 @@
+@@ -2465,6 +2683,7 @@
          }
  
          TileEntityRendererDispatcher.instance.setWorld(worldClientIn);
@@ -844,7 +866,7 @@
  
          if (worldClientIn != null)
          {
-@@ -2526,6 +2732,7 @@
+@@ -2526,6 +2745,7 @@
                                   this.player == null ? new RecipeBook() : this.player.getRecipeBook()
                               );
          this.player.getDataManager().setEntryValues(entityplayersp.getDataManager().getAll());
@@ -852,7 +874,7 @@
          this.player.dimension = dimension;
          this.renderViewEntity = this.player;
          this.player.preparePlayerToSpawn();
-@@ -2573,159 +2780,8 @@
+@@ -2573,159 +2793,8 @@
      {
          if (this.objectMouseOver != null && this.objectMouseOver.typeOfHit != RayTraceResult.Type.MISS)
          {
@@ -1014,7 +1036,7 @@
          }
      }
  
-@@ -2773,7 +2829,14 @@
+@@ -2773,7 +2842,14 @@
          {
              public String call()
              {
@@ -1030,7 +1052,7 @@
              }
          });
          theCrash.getCategory().addDetail("GL Caps", new ICrashReportDetail<String>()
-@@ -2878,6 +2941,7 @@
+@@ -2878,6 +2954,7 @@
          return instance;
      }
  
@@ -1038,7 +1060,7 @@
      public ListenableFuture<Object> scheduleResourcesRefresh()
      {
          return this.addScheduledTask(new Runnable()
-@@ -3056,18 +3120,8 @@
+@@ -3056,18 +3133,8 @@
  
      public static int getGLMaximumTextureSize()
      {
@@ -1059,7 +1081,7 @@
      }
  
      @Override
-@@ -3200,6 +3254,9 @@
+@@ -3200,6 +3267,9 @@
          }
          else if (this.player != null)
          {
@@ -1069,7 +1091,7 @@
              if (this.player.world.provider instanceof WorldProviderHell)
              {
                  return MusicTicker.MusicType.NETHER;
-@@ -3231,11 +3288,11 @@
+@@ -3231,11 +3301,11 @@
              {
                  if (Keyboard.getEventKeyState())
                  {
@@ -1083,7 +1105,7 @@
                      {
                          this.ingameGUI
                          .getChatGUI()
-@@ -3253,6 +3310,7 @@
+@@ -3253,6 +3323,7 @@
                          }
                      }
                  }
@@ -1091,7 +1113,7 @@
              }
          }
      }
-@@ -3291,7 +3349,7 @@
+@@ -3291,7 +3362,7 @@
              }
              catch (Exception exception)
              {
@@ -1100,7 +1122,7 @@
              }
          }
          else
-@@ -3384,6 +3442,12 @@
+@@ -3384,6 +3455,12 @@
          return this.blockColors;
      }
  
@@ -1113,7 +1135,7 @@
      public boolean isReducedDebug()
      {
          return this.player != null && this.player.hasReducedDebug() || this.gameSettings.reducedDebugInfo;
-@@ -3397,5 +3461,10 @@
+@@ -3397,5 +3474,10 @@
      public Tutorial getTutorial()
      {
          return this.tutorial;

@@ -55,6 +55,9 @@ forge.configgui.ctgy.forgeChunkLoadingAddModConfig=+ 添加新的模组设置覆
 forge.configgui.ctgy.VersionCheckConfig=版本检测设置
 forge.configgui.ctgy.forgeEarlyConfig.tooltip=编辑 forge.cfg 中的设置，包括 OpenGL、窗口、输入及启动选项。
 forge.configgui.ctgy.forgeEarlyConfig=早期配置
+forge.configgui.ctgy.forgeDebugConfig=调试
+forge.configgui.ctgy.forgeDebugConfig.tooltip=正常游玩时默认关闭的诊断操作。
+forge.configgui.debug.frameDumpOnScreenshot=截图时生成渲染转储
 forge.configgui.early.modern_windows_styles=现代 Windows 样式
 forge.configgui.early.openglVersionMajor=OpenGL 主版本
 forge.configgui.early.openglVersionMinor=OpenGL 次版本
@@ -280,6 +283,9 @@ fml.messages.version.restriction.bounded.upperexclusive=%s（含）到 %s（不�
 fml.button.continue=继续
 fml.button.open.mods.folder=打开Mods文件夹
 fml.button.open.file=打开%s
+
+debug.render_dump.message=已启用渲染帧转储
+debug.render_dump.unavailable=渲染帧转储仅适用于 Vulkan 后端
 
 forge.container.enchant.limitedEnchantability=附魔能力限制
 attribute.name.generic.reachDistance=触及半径

@@ -55,6 +55,9 @@ forge.configgui.ctgy.forgeChunkLoadingAddModConfig=+ Add New Mod Override
 forge.configgui.ctgy.VersionCheckConfig=Version Check Settings
 forge.configgui.ctgy.forgeEarlyConfig.tooltip=Edit settings contained in forge.cfg, including OpenGL, window, input, and startup options.
 forge.configgui.ctgy.forgeEarlyConfig=Early Config
+forge.configgui.ctgy.forgeDebugConfig=Debug
+forge.configgui.ctgy.forgeDebugConfig.tooltip=Diagnostic actions that are deliberately off during ordinary play.
+forge.configgui.debug.frameDumpOnScreenshot=Frame Dump on Screenshot
 forge.configgui.early.modern_windows_styles=Modern Windows Styles
 forge.configgui.early.openglVersionMajor=OpenGL Major Version
 forge.configgui.early.openglVersionMinor=OpenGL Minor Version
@@ -318,6 +321,9 @@ fml.messages.version.restriction.bounded.upperexclusive=%s or above, and below %
 fml.button.continue=Continue
 fml.button.open.mods.folder=Open Mods Folder
 fml.button.open.file=Open %s
+
+debug.render_dump.message=Render frame dump armed
+debug.render_dump.unavailable=Render frame dump is only available on the Vulkan backend
 
 forge.container.enchant.limitedEnchantability=Limited Enchantability
 attribute.name.generic.reachDistance=Reach Distance

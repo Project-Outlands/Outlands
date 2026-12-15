@@ -25,6 +25,7 @@ import zone.rong.mixinbooter.Tags;
 public final class ForgeEarlyConfig
 {
     private static final String CATEGORY = "early";
+    private static final String DEBUG_CATEGORY = "debug";
     private static final String WINDOWS_STYLES = CATEGORY + ".modern_windows_styles";
 
     private static final String[] DEFAULT_LOADING_PLUGIN_BLACKLIST = new String[] {
@@ -66,6 +67,8 @@ public final class ForgeEarlyConfig
     public static boolean inputAltGrEscapeCodes = false;
     public static boolean inputKeybindAllMatching = true;
     public static boolean commandCompletion = false;
+    /** Whether an ordinary F2 screenshot also arms the Vulkan frame dump. */
+    public static boolean frameDumpOnScreenshot = false;
 
     public static boolean ignoreScanCache = false;
     public static ModScanDepth modScanDepth = ModScanDepth.FLAT;
@@ -432,6 +435,18 @@ public final class ForgeEarlyConfig
 
         cfg.setCategoryLanguageKey(WINDOWS_STYLES, "forge.configgui.early.modern_windows_styles");
         cfg.setCategoryPropertyOrder(WINDOWS_STYLES, styleOrder);
+
+        List<String> debugOrder = new ArrayList<>();
+        p = cfg.get(DEBUG_CATEGORY, "frameDumpOnScreenshot", false, comment(
+                "Also arm the Vulkan frame dump when the player takes an ordinary F2 screenshot.",
+                "Off by default: screenshots stay screenshots. F3+D always arms the dump explicitly,",
+                "and this option is only useful for main-menu or automated screenshot diagnostics."));
+        p.setRequiresMcRestart(true);
+        p.setLanguageKey("forge.configgui." + DEBUG_CATEGORY + "." + p.getName());
+        frameDumpOnScreenshot = p.getBoolean(false);
+        debugOrder.add(p.getName());
+        cfg.setCategoryLanguageKey(DEBUG_CATEGORY, "forge.configgui.ctgy.forgeDebugConfig");
+        cfg.setCategoryPropertyOrder(DEBUG_CATEGORY, debugOrder);
 
         if (save && cfg.hasChanged())
             cfg.save();

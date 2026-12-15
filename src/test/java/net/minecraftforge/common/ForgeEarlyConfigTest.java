@@ -56,7 +56,7 @@ class ForgeEarlyConfigTest {
         Configuration cfg = ForgeConfig.get(dir.toFile());
         int checked = 0;
         for (String category : cfg.getCategoryNames()) {
-            if (!"early".equals(category) && !category.startsWith("early.")) {
+            if (!"early".equals(category) && !category.startsWith("early.") && !"debug".equals(category)) {
                 continue;
             }
             for (Property property : cfg.getCategory(category).values()) {
@@ -94,6 +94,20 @@ class ForgeEarlyConfigTest {
         reread.load();
         assertEquals(3, prop(reread, "early", "openglVersionMajor").getInt());
         assertTrue(prop(reread, "early", "commandCompletion").getBoolean());
+    }
+
+    @Test
+    void frameDumpOnScreenshotDefaultsOffAndCanBeEnabled(@TempDir Path root) throws IOException {
+        Path dir = configDir(root);
+        ForgeEarlyConfig.loadEarly(dir.toFile());
+        assertFalse(ForgeEarlyConfig.frameDumpOnScreenshot);
+
+        Configuration cfg = ForgeConfig.get(dir.toFile());
+        prop(cfg, "debug", "frameDumpOnScreenshot").setValue("true");
+        ForgeEarlyConfig.sync(cfg, true);
+
+        assertTrue(ForgeEarlyConfig.frameDumpOnScreenshot);
+        assertTrue(Files.readString(cfg.getConfigFile().toPath()).contains("B:frameDumpOnScreenshot=true"));
     }
 
     @Test

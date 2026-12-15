@@ -22,35 +22,21 @@ import java.util.Locale;
  * picture says where a draw landed, and this says what the draw was. It found three faults in a row that way - a
  * missing push constant, a black lightmap coordinate, a doubled flip.</p>
  *
- * <p><b>Off unless asked for</b> ({@code -Doutlands.debug.frameDump=true}), because a picture that is wrong is rare and
- * a dump every hundred frames is not free. Bounded when it is on: a handful of frames, then it stops.</p>
+ * <p><b>Explicitly armed.</b> F3+D asks for the next few frames; the optional {@code debug.frameDumpOnScreenshot}
+ * config makes an ordinary F2 screenshot do the same for main-menu or automated diagnostics. Nothing is written until an
+ * entry is armed, and a burst is bounded to four frames.</p>
  */
 public final class FrameDump {
 
-    private static final boolean ENABLED = Boolean.getBoolean("outlands.debug.frameDump");
-    private static final int EVERY_FRAMES = 120;
-    private static final int MAX_DUMPS = 12;
-
     private static int frames;
-    private static int dumps;
+    private static boolean fileInitialized;
 
     private FrameDump() {}
 
     /**
-     * A file the user creates to dump the very next frame, whatever it contains and whenever it happens.
-     *
-     * <p>The automatic selection exists to find artifacts nobody knows how to reproduce; a question that already has a
-     * moment ("shoot the mob, then look") needs the opposite, and waiting for frame 120 to come round again is how a
-     * dump ends up showing the wrong second.</p>
-     */
-    /**
-     * Set by the screenshot the player takes, consumed by the next frame the render thread records.
-     *
-     * <p><b>Why the screenshot and not a watched file.</b> A dump is worth taking at the moment the player notices
-     * something, and pressing F2 is that moment: it is the one action a player takes <em>because</em> the picture is
-     * wrong, it needs no file juggling, and it costs the renderer nothing when nobody presses it. The version this
-     * replaces polled for a file in {@code logs/} on every frame, which is a {@code stat} in the production render
-     * loop for a diagnostic nobody may ever arm.</p>
+     * Set by F3+D, or by a screenshot when {@code debug.frameDumpOnScreenshot} is enabled, and consumed by the next
+     * frame the render thread records. A flag is the whole hand-over: the render thread reads it where it already
+     * knows the frame number, so the production loop never polls a file or a directory.
      */
     private static final java.util.concurrent.atomic.AtomicBoolean ARMED =
             new java.util.concurrent.atomic.AtomicBoolean();
@@ -70,23 +56,21 @@ public final class FrameDump {
 
     /** Whether a frame is being written, so a caller can add a line to it. */
     public static boolean active() {
-        return ENABLED && burst > 0 && notes.size() < 4096;
+        return burst > 0 && notes.size() < 4096;
     }
 
     /**
      * Asks for the frame the render thread records next, and a few after it.
      *
-     * <p>Called from the screenshot path, which runs on the client thread while the render thread is between frames: a
-     * flag is all the hand-over that needs, and it is read at the one place that already knows the frame's number.
-     * Does nothing at all unless the diagnostic is enabled.</p>
+     * <p>Called from F3+D, from the client thread while the render thread is between frames: a flag is all the hand-over
+     * that needs, and it is read at the one place that already knows the frame's number.</p>
      */
     public static void arm() {
-        if (ENABLED && armed < MAX_ARMED) {
+        if (armed < MAX_ARMED) {
             ARMED.set(true);
         }
     }
 
-    /** Adds one line to the frame being recorded, tagged with its number so it can be lined up with its operations. */
     /**
      * The last few state changes, kept across frames.
      *
@@ -99,9 +83,6 @@ public final class FrameDump {
 
     /** Records a line for the rolling log, whether or not a frame is armed: it is for the frame that comes next. */
     public static void remember(String line) {
-        if (!ENABLED) {
-            return;
-        }
         synchronized (RECENT) {
             RECENT.addLast((frames + 1) + " " + line);
             while (RECENT.size() > RECENT_LIMIT) {
@@ -213,7 +194,7 @@ public final class FrameDump {
      * Anything that is not one of this diagnostic's own buffers is ignored.</p>
      */
     public static void onReadback(ByteBuffer destination, int width, int height) {
-        if (!ENABLED || destination == null || width <= 0 || height <= 0) {
+        if (destination == null || width <= 0 || height <= 0) {
             return;
         }
         PendingReadback pending = null;
@@ -317,19 +298,7 @@ public final class FrameDump {
     }
 
     static void maybeDump(List<FrameDraws.Operation> ops) {
-        if (!ENABLED) {
-            return;
-        }
         frames++;
-        if (frames == 1) {
-            // This run's file, not every run's: the dump appends, and a file that only grows is a file nobody opens.
-            try {
-                java.nio.file.Files.writeString(Path.of("logs/outlands-frame-dump.txt"), "",
-                        StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING);
-            } catch (IOException e) {
-                throw new UncheckedIOException(e);
-            }
-        }
         boolean requested = false;
         if (ARMED.getAndSet(false) && armed < MAX_ARMED) {
             requested = true;
@@ -338,14 +307,19 @@ public final class FrameDump {
         } else if (burst > 0) {
             requested = true;
             burst--;
-        } else if (dumps >= MAX_DUMPS || frames % EVERY_FRAMES != 0) {
-            return;
-        }
-        if (!requested && !interesting(ops)) {
-            return;
         }
         if (!requested) {
-            dumps++;
+            return;
+        }
+        if (!fileInitialized) {
+            // This run's file, not every run's: the dump appends, and a file that only grows is a file nobody opens.
+            try {
+                java.nio.file.Files.writeString(Path.of("logs/outlands-frame-dump.txt"), "",
+                        StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING);
+                fileInitialized = true;
+            } catch (IOException e) {
+                throw new UncheckedIOException(e);
+            }
         }
         sampledTargets.clear();
         for (FrameDraws.Operation op : ops) {
@@ -413,37 +387,6 @@ public final class FrameDump {
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
-    }
-
-    /**
-     * Whether a frame is worth dumping on its own.
-     *
-     * <p>Either a frame with a mod program in it (the model case), or one with a wide draw above the horizon (the
-     * floating black box case): both are artifacts that cannot be chased without knowing which draw made them.</p>
-     */
-    private static boolean interesting(List<FrameDraws.Operation> ops) {
-        for (FrameDraws.Operation op : ops) {
-            if (!(op instanceof FrameDraws.Draw draw)) {
-                continue;
-            }
-            if (draw.state().program() != null) {
-                return true;
-            }
-            float[] rect = rect(draw);
-            if (rect == null) {
-                continue;
-            }
-            // A wide flat thing above the horizon: the floating black box, which is a model part.
-            if (rect[1] - rect[0] > 0.25F && rect[2] > 0.05F && rect[3] - rect[2] < 0.6F) {
-                return true;
-            }
-            // A small thing near the top left of the screen: the icon that sits at the same place in every screenshot,
-            // which means it is drawn in screen space and something is placing it there.
-            if (rect[0] > -0.45F && rect[1] < -0.15F && rect[2] > 0.7F && rect[3] < 1.0F) {
-                return true;
-            }
-        }
-        return false;
     }
 
     /**
