@@ -113,6 +113,14 @@ class PipelineCacheFileTest {
     }
 
     @Test
+    void theDirectoryNamesOneDeviceWithoutPathSyntax() {
+        String directory = THIS_DEVICE.directory();
+
+        assertTrue(directory.matches("[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{8}-[0-9a-f]{8}"), directory);
+        assertFalse(directory.equals(OTHER_DRIVER.directory()), "a driver update gets its own file");
+    }
+
+    @Test
     void theKeyUnpacksTheFieldsVulkanPacksIntoBitRanges() {
         // The one line the startup log carries is the only place a user can see why their cache was thrown away, so
         // the packed fields have to be unpacked the way the spec packs them - a wrong shift shows a driver version that

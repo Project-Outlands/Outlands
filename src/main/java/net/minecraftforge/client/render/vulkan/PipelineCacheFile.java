@@ -40,6 +40,12 @@ final class PipelineCacheFile {
                     vendorId, deviceId, driverVersion >>> 22, (driverVersion >>> 12) & 0x3FF,
                     driverVersion & 0xFFF, apiVersion >>> 22, (apiVersion >>> 12) & 0x3FF, apiVersion & 0xFFF);
         }
+
+        /** Filesystem-safe identity for the per-device directory under the user's Vulkan cache. */
+        String directory() {
+            return String.format(java.util.Locale.ROOT, "%04x-%04x-%08x-%08x",
+                    vendorId, deviceId, driverVersion, apiVersion);
+        }
     }
 
     /**

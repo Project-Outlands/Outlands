@@ -1,9 +1,11 @@
 package net.minecraftforge.client.render.vulkan;
 
+import net.minecraftforge.fml.common.cache.CacheFiles;
+import net.minecraftforge.fml.common.cache.CacheLayout;
+
 import org.lwjgl.PointerBuffer;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.vulkan.VkDevice;
-import org.lwjgl.vulkan.VkPhysicalDeviceProperties;
 import org.lwjgl.vulkan.VkPipelineCacheCreateInfo;
 
 import java.io.IOException;
@@ -36,27 +38,16 @@ import static org.lwjgl.vulkan.VK10.vkGetPipelineCacheData;
  * out captures everything; writing it per creation would cost a driver query and a file write per pipeline for bytes
  * that would have been written anyway. The cost of a lost save - the process killed, a crash - is one run of
  * compilation, which is exactly what happens today with no cache at all.</p>
+ *
+ * <p><b>Where it lives.</b> The blob is keyed only by the device and driver, not by an instance or mod pack, so it is
+ * shared through the user cache under {@code vulkan/<vendor>-<device>-<driver>-<api>/pipeline-cache.bin}. A per-device
+ * directory keeps two GPUs from replacing each other's cache; the header remains the final authority when a driver
+ * update makes the directory's identity insufficient.</p>
  */
 final class VulkanPipelineCache {
 
     private static final org.apache.logging.log4j.Logger LOGGER =
             org.apache.logging.log4j.LogManager.getLogger("Outlands|render");
-
-    /**
-     * Where the cache lives, relative to the game directory.
-     *
-     * <p><b>Why a dot-directory and not {@code config/}.</b> Three kinds of file live beside a Minecraft installation and
-     * they are told apart by where they go: {@code config/} is what a user edits - the mappings directory next door is
-     * documented as "where a user can drop a mapping file" - {@code logs/} is what a run reports, and derived state that
-     * a user never opens and may simply delete lives in a dot-directory at the root. That last one is the ecosystem's own
-     * convention rather than an invention here: {@code .fml}, {@code .fabric}, {@code .mixin.out} are all the same
-     * shape. A driver-private blob under {@code config/} would be backed up and shared with settings it has nothing to do
-     * with, and the first thing anybody would try - copying a working config to another machine - is exactly what the
-     * header has to reject.</p>
-     *
-     * <p>So the rule for a user is one sentence: deleting {@code .outlands/} resets everything the renderer derived.</p>
-     */
-    static final String FILE = ".outlands/pipeline-cache.bin";
 
     /**
      * Where this run keeps its cache, or {@code null} for memory only.
@@ -65,10 +56,10 @@ final class VulkanPipelineCache {
      * misbehaves and the cache is a suspect, {@code -Doutlands.render.pipelineCache=false} rules it in or out in one run
      * without deleting anything. Off means the same thing as a first run - the cache still works within the session.</p>
      */
-    static Path file() {
+    static Path file(PipelineCacheFile.Key key) {
         return Boolean.getBoolean("outlands.render.pipelineCache")
                 || System.getProperty("outlands.render.pipelineCache") == null
-                ? Path.of(FILE)
+                ? CacheLayout.user().namespace("vulkan").resolve(key.directory() + "/pipeline-cache.bin")
                 : null;
     }
 
@@ -94,16 +85,15 @@ final class VulkanPipelineCache {
     /**
      * Creates the device's cache, seeded from the file if it belongs to this device.
      *
-     * @param properties the device properties the cache is keyed on, already queried where the device was made
-     * @param file       the file to read and later write, or {@code null} to keep the cache in memory only
+     * @param key         the device properties the cache is keyed on, already queried where the device was made
+     * @param file        the file to read and later write, or {@code null} to keep the cache in memory only
      */
-    static VulkanPipelineCache create(VkDevice device, VkPhysicalDeviceProperties properties, Path file) {
-        PipelineCacheFile.Key key = new PipelineCacheFile.Key(properties.vendorID(), properties.deviceID(),
-                properties.driverVersion(), properties.apiVersion());
+    static VulkanPipelineCache create(VkDevice device, PipelineCacheFile.Key key, Path file) {
         byte[] payload = new byte[0];
         String note = "no cache file yet";
         if (file != null) {
             try {
+                CacheFiles.checkNoSymlinks(file, CacheLayout.user().namespace("vulkan").root());
                 if (Files.exists(file)) {
                     PipelineCacheFile.Loaded loaded = PipelineCacheFile.decode(Files.readAllBytes(file), key);
                     if (loaded.accepted()) {
@@ -147,6 +137,11 @@ final class VulkanPipelineCache {
         return handle;
     }
 
+    /** The file this run will read and write, or {@code null} when the cache is memory-only. */
+    Path file() {
+        return file;
+    }
+
     /** One line for the startup log: whether a cache was used, and why not when it was not. */
     String report() {
         if (handle == VK_NULL_HANDLE) {
@@ -169,10 +164,8 @@ final class VulkanPipelineCache {
             return 0;
         }
         try {
-            if (path.getParent() != null) {
-                Files.createDirectories(path.getParent());
-            }
-            Files.write(path, PipelineCacheFile.encode(key, data));
+            CacheFiles.checkNoSymlinks(path, CacheLayout.user().namespace("vulkan").root());
+            CacheFiles.writeAtomic(path, PipelineCacheFile.encode(key, data));
         } catch (IOException | RuntimeException e) {
             // A read-only installation, a full disk, a path somebody made a directory: none of these is a reason to
             // fail the shutdown of the game. The cost of not writing is that the next run compiles again, which is

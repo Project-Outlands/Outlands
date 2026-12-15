@@ -413,8 +413,10 @@ final class VulkanContext {
                             deviceResult.fillModeNonSolid());
                     // Created here rather than lazily: the first pipeline is built during the first frame, and a cache
                     // made after that would miss the compilation it exists to avoid.
-                    VulkanPipelineCache pipelineCache = VulkanPipelineCache.create(device, properties,
-                            VulkanPipelineCache.file());
+                    PipelineCacheFile.Key cacheKey = new PipelineCacheFile.Key(properties.vendorID(),
+                            properties.deviceID(), properties.driverVersion(), properties.apiVersion());
+                    VulkanPipelineCache pipelineCache = VulkanPipelineCache.create(device, cacheKey,
+                            VulkanPipelineCache.file(cacheKey));
                     VulkanPipeline.setPipelineCache(pipelineCache.handle());
                     LOGGER.info("{}", pipelineCache.report());
                     return new VulkanContext(instance, debugMessenger, surface, physicalDevice, device, queue,
@@ -444,7 +446,7 @@ final class VulkanContext {
         VulkanPipeline.setPipelineCache(0L);
         int written = pipelineCache.close();
         if (written > 0) {
-            LOGGER.info("pipeline cache: wrote {} bytes to {}", written, VulkanPipelineCache.FILE);
+            LOGGER.info("pipeline cache: wrote {} bytes to {}", written, pipelineCache.file());
         }
         vkDestroyDevice(device, null);
         vkDestroySurfaceKHR(instance, surface, null);
