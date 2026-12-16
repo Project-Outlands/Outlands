@@ -89,6 +89,7 @@ import static net.minecraftforge.common.ForgeModContainer.VERSION_CHECK_CAT;
  *                  - etc.
  *          - Version Check Settings (from forge.cfg)
  *          - Early Config (from forge.cfg [early])
+ *          - Cache Config (from forge.cfg [cache])
  *
  * Other things to check out:
  *      ForgeModContainer.syncConfig()
@@ -126,6 +127,7 @@ public class ForgeGuiFactory implements IModGuiFactory
             list.add(new DummyCategoryElement("forgeChunkLoadingCfg", "forge.configgui.ctgy.forgeChunkLoadingConfig", ChunkLoaderEntry.class));
             list.add(new DummyCategoryElement("forgeVersionCheckCfg", "forge.configgui.ctgy.VersionCheckConfig", VersionCheckEntry.class));
             list.add(new DummyCategoryElement("forgeEarlyCfg", "forge.configgui.ctgy.forgeEarlyConfig", EarlyConfigEntry.class));
+            list.add(new DummyCategoryElement("forgeCacheCfg", "forge.configgui.ctgy.forgeCacheConfig", CacheConfigEntry.class));
             return list;
         }
 
@@ -266,6 +268,25 @@ public class ForgeGuiFactory implements IModGuiFactory
                 return new GuiConfig(this.owningScreen,
                         new ConfigElement(ForgeModContainer.getConfig().getCategory("early")).getChildElements(),
                         this.owningScreen.modID, "early",
+                        this.configElement.requiresWorldRestart() || this.owningScreen.allRequireWorldRestart,
+                        this.configElement.requiresMcRestart() || this.owningScreen.allRequireMcRestart,
+                        GuiConfig.getAbridgedConfigPath("config/forge.cfg"));
+            }
+        }
+
+        public static class CacheConfigEntry extends CategoryEntry
+        {
+            public CacheConfigEntry(GuiConfig owningScreen, GuiConfigEntries owningEntryList, IConfigElement prop)
+            {
+                super(owningScreen, owningEntryList, prop);
+            }
+
+            @Override
+            protected GuiScreen buildChildScreen()
+            {
+                return new GuiConfig(this.owningScreen,
+                        new ConfigElement(ForgeModContainer.getConfig().getCategory("cache")).getChildElements(),
+                        this.owningScreen.modID, "cache",
                         this.configElement.requiresWorldRestart() || this.owningScreen.allRequireWorldRestart,
                         this.configElement.requiresMcRestart() || this.owningScreen.allRequireMcRestart,
                         GuiConfig.getAbridgedConfigPath("config/forge.cfg"));

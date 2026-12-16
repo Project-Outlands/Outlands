@@ -11,10 +11,10 @@ import net.minecraftforge.fml.common.FMLLog;
 import zone.rong.mixinbooter.Tags;
 
 /**
- * Settings the game needs before the loader has finished starting: the SDL window, the OpenGL context, input handling
- * and the mod discovery pass.
+ * Settings the game needs before or during startup: the SDL window, the OpenGL context, input handling, render
+ * backend selection, caches and mod discovery.
  *
- * <p>These live in {@code config/forge.cfg} under {@code [early]}: the same file and the same
+ * <p>These live in {@code config/forge.cfg} under {@code [early]} and {@code [cache]}: the same file and the same
  * {@link Configuration} instance that {@link ForgeModContainer} owns. That is why this class does not carry
  * {@code @Config}: the classic {@code config.get(...)} API is what keeps one object as the only writer.
  *
@@ -25,6 +25,7 @@ import zone.rong.mixinbooter.Tags;
 public final class ForgeEarlyConfig
 {
     private static final String CATEGORY = "early";
+    private static final String CACHE_CATEGORY = "cache";
     private static final String WINDOWS_STYLES = CATEGORY + ".modern_windows_styles";
 
     private static final String[] DEFAULT_LOADING_PLUGIN_BLACKLIST = new String[] {
@@ -66,11 +67,17 @@ public final class ForgeEarlyConfig
     public static boolean inputAltGrEscapeCodes = false;
     public static boolean inputKeybindAllMatching = true;
     public static boolean commandCompletion = false;
+    /** Render backend id, or {@code auto} to probe the registered candidates. */
+    public static String renderBackend = "auto";
 
     public static boolean ignoreScanCache = false;
     public static ModScanDepth modScanDepth = ModScanDepth.FLAT;
     /** Whether a library bundled inside a mod jar is stored in the directory shared by every instance. */
     public static boolean sharedBundledLibraries = true;
+
+    /** Optional overrides for the instance and user cache roots. Empty uses the default location. */
+    public static String instanceCacheRoot = "";
+    public static String globalCacheRoot = "";
 
     public static boolean customBuiltInModVersion = false;
     public static String configAnytimeVersion = "3.0";
@@ -277,6 +284,19 @@ public final class ForgeEarlyConfig
         commandCompletion = p.getBoolean(false);
         order.add(p.getName());
 
+        p = cfg.get(CATEGORY, "renderBackend", "auto", comment(
+                "Render backend id, or auto to probe the registered candidates.",
+                "This is read before the SDL window is created, because OpenGL and Vulkan window flags are mutually exclusive.",
+                "Changing it requires a restart."));
+        p.setRequiresMcRestart(true);
+        p.setLanguageKey("forge.configgui.early." + p.getName());
+        renderBackend = p.getString().trim();
+        if (renderBackend.isEmpty()) {
+            renderBackend = "auto";
+            p.setValue("auto");
+        }
+        order.add(p.getName());
+
         p = cfg.get(CATEGORY, "ignoreScanCache", false,
                 "Ignore the annotation scan cache, reparse every jar and write the records again.");
         p.setRequiresMcRestart(true);
@@ -433,6 +453,23 @@ public final class ForgeEarlyConfig
         cfg.setCategoryLanguageKey(WINDOWS_STYLES, "forge.configgui.early.modern_windows_styles");
         cfg.setCategoryPropertyOrder(WINDOWS_STYLES, styleOrder);
 
+        List<String> cacheOrder = new ArrayList<>();
+        p = cfg.get(CACHE_CATEGORY, "instanceRoot", "", comment(
+                "Optional override for the instance cache root. Empty uses <gameDir>/.outlands/cache."));
+        p.setRequiresMcRestart(true);
+        p.setLanguageKey("forge.configgui." + CACHE_CATEGORY + "." + p.getName());
+        instanceCacheRoot = p.getString().trim();
+        cacheOrder.add(p.getName());
+
+        p = cfg.get(CACHE_CATEGORY, "globalRoot", "", comment(
+                "Optional override for the user cache root. Empty uses the operating system's cache directory."));
+        p.setRequiresMcRestart(true);
+        p.setLanguageKey("forge.configgui." + CACHE_CATEGORY + "." + p.getName());
+        globalCacheRoot = p.getString().trim();
+        cacheOrder.add(p.getName());
+        cfg.setCategoryLanguageKey(CACHE_CATEGORY, "forge.configgui.ctgy.forgeCacheConfig");
+        cfg.setCategoryPropertyOrder(CACHE_CATEGORY, cacheOrder);
+
         if (save && cfg.hasChanged())
             cfg.save();
     }
@@ -441,5 +478,8 @@ public final class ForgeEarlyConfig
     static void resetForTesting()
     {
         loaded = false;
+        renderBackend = "auto";
+        instanceCacheRoot = "";
+        globalCacheRoot = "";
     }
 }

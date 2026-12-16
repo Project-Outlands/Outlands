@@ -1,5 +1,8 @@
 package net.minecraftforge.client.render;
 
+import net.minecraftforge.common.ForgeEarlyConfig;
+
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -18,6 +21,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * {@code values()} as if it were real.</p>
  */
 class RenderBackendsTest {
+
+    private String previousRenderBackend;
 
     private static RenderBackend backend(String id, boolean openGl) {
         return new RenderBackend() {
@@ -40,8 +45,15 @@ class RenderBackendsTest {
 
     @BeforeEach
     void reset() {
+        previousRenderBackend = ForgeEarlyConfig.renderBackend;
+        ForgeEarlyConfig.renderBackend = "auto";
         RenderBackends.resetForTests();
         RenderBackendSelection.resetForTests();
+    }
+
+    @AfterEach
+    void restoreBackendConfig() {
+        ForgeEarlyConfig.renderBackend = previousRenderBackend;
     }
 
     @Test
@@ -94,6 +106,40 @@ class RenderBackendsTest {
         RenderBackendSelection.register(new RenderBackendSelection.Candidate(vulkan, () -> {
             throw new IllegalStateException("no driver");
         }, 10));
+
+        assertSame(RenderBackend.VANILLA, RenderBackendSelection.select());
+    }
+
+    @Test
+    void configuredBackendIsForcedButStillProbed() {
+        RenderBackend vulkan = backend("vulkan", false);
+        RenderBackends.register(vulkan);
+        RenderBackendSelection.register(new RenderBackendSelection.Candidate(vulkan, () -> true, 10));
+        ForgeEarlyConfig.renderBackend = "vulkan";
+
+        assertSame(vulkan, RenderBackendSelection.select());
+    }
+
+    @Test
+    void forcedConfiguredBackendMustBeAvailable() {
+        RenderBackend vulkan = backend("vulkan", false);
+        RenderBackends.register(vulkan);
+        RenderBackendSelection.register(new RenderBackendSelection.Candidate(vulkan, () -> false, 10));
+        ForgeEarlyConfig.renderBackend = "vulkan";
+
+        assertSame(RenderBackend.VANILLA, RenderBackendSelection.select());
+    }
+
+    @Test
+    void unknownConfiguredBackendFallsBackToVanilla() {
+        ForgeEarlyConfig.renderBackend = "missing";
+
+        assertSame(RenderBackend.VANILLA, RenderBackendSelection.select());
+    }
+
+    @Test
+    void blankConfiguredBackendBehavesLikeAuto() {
+        ForgeEarlyConfig.renderBackend = "   ";
 
         assertSame(RenderBackend.VANILLA, RenderBackendSelection.select());
     }

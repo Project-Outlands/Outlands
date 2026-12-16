@@ -1,5 +1,7 @@
 package net.minecraftforge.fml.common.cache;
 
+import net.minecraftforge.common.ForgeEarlyConfig;
+
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -59,28 +61,20 @@ class CacheLayoutTest {
     }
 
     @Test
-    void systemPropertiesOverrideBothRoots(@TempDir Path dir) {
-        String instance = System.getProperty(CacheLayout.INSTANCE_ROOT_PROPERTY);
-        String global = System.getProperty(CacheLayout.GLOBAL_ROOT_PROPERTY);
+    void configuredRootsOverrideBothDefaults(@TempDir Path dir) {
+        String instance = ForgeEarlyConfig.instanceCacheRoot;
+        String global = ForgeEarlyConfig.globalCacheRoot;
         try {
             Path instanceRoot = dir.resolve("instance-cache");
             Path globalRoot = dir.resolve("global-cache");
-            System.setProperty(CacheLayout.INSTANCE_ROOT_PROPERTY, instanceRoot.toString());
-            System.setProperty(CacheLayout.GLOBAL_ROOT_PROPERTY, globalRoot.toString());
+            ForgeEarlyConfig.instanceCacheRoot = instanceRoot.toString();
+            ForgeEarlyConfig.globalCacheRoot = globalRoot.toString();
 
             assertEquals(instanceRoot.toAbsolutePath().normalize(), CacheLayout.instance(dir.toFile()).root());
             assertEquals(globalRoot.toAbsolutePath().normalize(), CacheLayout.user().root());
         } finally {
-            restore(CacheLayout.INSTANCE_ROOT_PROPERTY, instance);
-            restore(CacheLayout.GLOBAL_ROOT_PROPERTY, global);
-        }
-    }
-
-    private static void restore(String key, String value) {
-        if (value == null) {
-            System.clearProperty(key);
-        } else {
-            System.setProperty(key, value);
+            ForgeEarlyConfig.instanceCacheRoot = instance;
+            ForgeEarlyConfig.globalCacheRoot = global;
         }
     }
 }

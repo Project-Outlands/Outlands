@@ -31,12 +31,6 @@ public final class RenderBackendSelection {
 
     private static final Logger LOGGER = LogManager.getLogger("Outlands|render");
 
-    /**
-     * Configuration key. Kept as a system property so it can be set from the launcher before any mod loads,
-     * which is the only window in which the answer can still influence the window flags.
-     */
-    public static final String PROPERTY = "outlands.render.backend";
-
     /** Candidates in descending preference. Populated by providers before {@link #select()}. */
     private static final List<Candidate> CANDIDATES = new ArrayList<>();
 
@@ -84,7 +78,7 @@ public final class RenderBackendSelection {
      *
      * <p>Resolution order:</p>
      * <ol>
-     *     <li>an explicit {@value #PROPERTY} value, if it names a known backend;</li>
+     *     <li>an explicit {@code early.renderBackend} value, if it names a known backend;</li>
      *     <li>otherwise the highest-priority candidate whose probe reports available;</li>
      *     <li>otherwise the vanilla renderer.</li>
      * </ol>
@@ -110,11 +104,11 @@ public final class RenderBackendSelection {
     }
 
     private static RenderBackend resolve() {
-        String forced = System.getProperty(PROPERTY);
-        if (forced != null && !forced.isEmpty()) {
+        String forced = net.minecraftforge.common.ForgeEarlyConfig.renderBackend;
+        if (forced != null && !forced.isBlank() && !"auto".equalsIgnoreCase(forced)) {
             RenderBackend backend = RenderBackends.get(forced);
             if (backend == null) {
-                LOGGER.warn("Unknown render backend '{}' in -D{}; falling back to {}", forced, PROPERTY,
+                LOGGER.warn("Unknown render backend '{}' in early.renderBackend; falling back to {}", forced,
                         RenderBackends.VANILLA_GL_ID);
                 return RenderBackend.VANILLA;
             }

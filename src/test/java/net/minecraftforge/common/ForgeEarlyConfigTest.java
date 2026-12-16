@@ -49,14 +49,14 @@ class ForgeEarlyConfigTest {
     }
 
     @Test
-    void everyEarlyKeyIsCamelCaseAndCarriesItsCommentAndLanguageKey(@TempDir Path root) throws IOException {
+    void everyEarlyAndCacheKeyIsCamelCaseAndCarriesItsCommentAndLanguageKey(@TempDir Path root) throws IOException {
         Path dir = configDir(root);
         ForgeEarlyConfig.loadEarly(dir.toFile());
 
         Configuration cfg = ForgeConfig.get(dir.toFile());
         int checked = 0;
         for (String category : cfg.getCategoryNames()) {
-            if (!"early".equals(category) && !category.startsWith("early.")) {
+            if (!"early".equals(category) && !category.startsWith("early.") && !"cache".equals(category)) {
                 continue;
             }
             for (Property property : cfg.getCategory(category).values()) {
@@ -94,6 +94,51 @@ class ForgeEarlyConfigTest {
         reread.load();
         assertEquals(3, prop(reread, "early", "openglVersionMajor").getInt());
         assertTrue(prop(reread, "early", "commandCompletion").getBoolean());
+    }
+
+    @Test
+    void backendAndCacheDefaultsMatchTheHistoricalBehaviour(@TempDir Path root) throws IOException {
+        Path dir = configDir(root);
+        ForgeEarlyConfig.loadEarly(dir.toFile());
+
+        assertEquals("auto", ForgeEarlyConfig.renderBackend);
+        assertEquals("", ForgeEarlyConfig.instanceCacheRoot);
+        assertEquals("", ForgeEarlyConfig.globalCacheRoot);
+    }
+
+    @Test
+    void backendAndCacheSettingsReloadFromForgeConfig(@TempDir Path root) throws IOException {
+        Path dir = configDir(root);
+        ForgeEarlyConfig.loadEarly(dir.toFile());
+        Configuration cfg = ForgeConfig.get(dir.toFile());
+
+        prop(cfg, "early", "renderBackend").setValue("vulkan");
+        prop(cfg, "cache", "instanceRoot").setValue("/tmp/instance-cache");
+        prop(cfg, "cache", "globalRoot").setValue("/tmp/global-cache");
+        ForgeEarlyConfig.sync(cfg, true);
+
+        assertEquals("vulkan", ForgeEarlyConfig.renderBackend);
+        assertEquals("/tmp/instance-cache", ForgeEarlyConfig.instanceCacheRoot);
+        assertEquals("/tmp/global-cache", ForgeEarlyConfig.globalCacheRoot);
+
+        String text = Files.readString(cfg.getConfigFile().toPath());
+        assertTrue(text.contains("S:renderBackend=vulkan"), text);
+        assertTrue(text.contains("cache {"), text);
+        assertTrue(text.contains("S:instanceRoot=/tmp/instance-cache"), text);
+        assertTrue(text.contains("S:globalRoot=/tmp/global-cache"), text);
+    }
+
+    @Test
+    void blankRenderBackendNormalizesToAuto(@TempDir Path root) throws IOException {
+        Path dir = configDir(root);
+        ForgeEarlyConfig.loadEarly(dir.toFile());
+        Configuration cfg = ForgeConfig.get(dir.toFile());
+
+        prop(cfg, "early", "renderBackend").setValue("   ");
+        ForgeEarlyConfig.sync(cfg, true);
+
+        assertEquals("auto", ForgeEarlyConfig.renderBackend);
+        assertEquals("auto", prop(cfg, "early", "renderBackend").getString());
     }
 
     @Test

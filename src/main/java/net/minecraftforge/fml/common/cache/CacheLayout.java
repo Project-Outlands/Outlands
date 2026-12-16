@@ -16,9 +16,6 @@ import java.util.Locale;
  */
 public final class CacheLayout {
 
-    public static final String INSTANCE_ROOT_PROPERTY = "outlands.cache.root.instance";
-    public static final String GLOBAL_ROOT_PROPERTY = "outlands.cache.root.global";
-
     private static final String INSTANCE_DIR = ".outlands/cache";
     private static final String USER_DIR = "outlands";
 
@@ -33,9 +30,9 @@ public final class CacheLayout {
         return instance(Launch.minecraftHome);
     }
 
-    /** The cache of one instance, unless {@value #INSTANCE_ROOT_PROPERTY} overrides the root. */
+    /** The cache of one instance, unless {@code cache.instanceRoot} overrides the root. */
     public static CacheLayout instance(@Nullable File gameDir) {
-        String override = System.getProperty(INSTANCE_ROOT_PROPERTY);
+        String override = net.minecraftforge.common.ForgeEarlyConfig.instanceCacheRoot;
         if (override != null && !override.isBlank()) {
             return at(Path.of(override));
         }
@@ -43,16 +40,16 @@ public final class CacheLayout {
         return new CacheLayout(base.resolve(INSTANCE_DIR));
     }
 
-    /** The cache shared by every instance on this machine, unless {@value #GLOBAL_ROOT_PROPERTY} overrides it. */
+    /** The cache shared by every instance on this machine, unless {@code cache.globalRoot} overrides it. */
     public static CacheLayout user() {
-        String override = System.getProperty(GLOBAL_ROOT_PROPERTY);
+        String override = net.minecraftforge.common.ForgeEarlyConfig.globalCacheRoot;
         if (override != null && !override.isBlank()) {
             return at(Path.of(override));
         }
         return new CacheLayout(userCacheHome().resolve(USER_DIR));
     }
 
-    /** Explicit root for tests and tools that must not consult system properties. */
+    /** Explicit root for tests and tools that must not consult configured overrides. */
     static CacheLayout at(Path root) {
         return new CacheLayout(root);
     }

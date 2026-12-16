@@ -576,7 +576,7 @@ public class ForgeModContainer extends DummyModContainer implements WorldAccessC
                     FMLCommonHandler.instance().reloadRenderers();
                 }
             }
-            case "early" -> ForgeEarlyConfig.sync(config, true);
+            case "early", "cache" -> ForgeEarlyConfig.sync(config, true);
             default -> syncConfig(false);
         }
     }
