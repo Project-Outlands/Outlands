@@ -35,6 +35,9 @@ import org.objectweb.asm.Type;
 import com.google.common.collect.Lists;
 import com.google.common.collect.Maps;
 
+import net.minecraftforge.fml.common.cache.CacheFiles;
+import net.minecraftforge.fml.common.cache.CacheLayout;
+
 /**
  * On-disk form of a {@link JarScanRecord}: header, string pool, sparse record body, trailing CRC32C.
  *
@@ -49,7 +52,6 @@ public final class RecordFile {
     public static final int CACHE_REV = 2;
 
     private static final int MAGIC = 0x4353; // 'C''S'
-    private static final String CACHE_DIR = "mods/.cache/outlands-scan";
     private static final String FILE_SUFFIX = ".bin";
     private static final String TEMP_SUFFIX = ".tmp";
     private static final String ERR_SUFFIX = ".errored";
@@ -86,7 +88,7 @@ public final class RecordFile {
 
     /** The root of the cache tree; every jar lives at its game-directory-relative path below it. */
     public static File cacheDir(File gameDir) {
-        return new File(gameDir, CACHE_DIR);
+        return CacheLayout.instance(gameDir).namespace("scan").root().toFile();
     }
 
     /**
@@ -143,8 +145,7 @@ public final class RecordFile {
         File sidecar = pathSidecar(file);
         try {
             if (!sidecar.isFile() || !Files.readString(sidecar.toPath()).equals(path)) {
-                Files.createDirectories(sidecar.toPath().getParent());
-                Files.writeString(sidecar.toPath(), path);
+                CacheFiles.writeAtomic(sidecar.toPath(), path.getBytes(java.nio.charset.StandardCharsets.UTF_8));
             }
         } catch (IOException | RuntimeException ignored) {
             // Without the sidecar the file cannot be cleaned up, but the cache still works.

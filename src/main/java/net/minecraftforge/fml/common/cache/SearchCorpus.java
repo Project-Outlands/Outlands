@@ -4,6 +4,7 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
+import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -38,6 +39,12 @@ public final class SearchCorpus {
     private static final int REV = 1;
 
     private SearchCorpus() {
+    }
+
+    /** The instance-local corpus file; {@code null} when there is no game directory to cache under. */
+    @Nullable
+    public static Path file(@Nullable File gameDir) {
+        return gameDir == null ? null : CacheLayout.instance(gameDir).namespace("search").resolve(FILE);
     }
 
     /**

@@ -519,6 +519,9 @@ public class Loader
         // fingerprint, so anything whose jar was removed replaced or rolled back is dropped here. Only when the
         // fingerprint set is complete - sweeping with part of it would delete entries that are still live.
         sweepAssetCaches();
+        FMLLog.log.info("{}", net.minecraftforge.fml.common.cache.CacheReport.line("instance",
+                net.minecraftforge.fml.common.cache.CacheLayout.instance(Launch.minecraftHome),
+                "scan", "assets", "search"));
         mods = identifiedMods.mods();
         identifyDuplicates(mods);
         namedMods = Maps.uniqueIndex(mods, ModContainer::getModId);

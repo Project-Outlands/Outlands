@@ -7,6 +7,7 @@ import java.nio.file.Path;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -25,6 +26,12 @@ class CacheSweepTest {
 
     private static File cacheRoot(File gameDir) {
         return RecordFile.cacheDir(gameDir);
+    }
+
+    @Test
+    void scanCacheLivesBelowTheInstanceCacheRoot(@TempDir Path dir) {
+        assertEquals(dir.resolve(".outlands/cache/scan").toAbsolutePath().normalize(),
+            cacheRoot(dir.toFile()).toPath().toAbsolutePath().normalize());
     }
 
     @Test

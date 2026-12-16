@@ -28,6 +28,14 @@ public class CacheSweepTest {
     }
 
     @Test
+    public void assetsLiveBelowTheInstanceCacheRoot(@TempDir Path gameDir) {
+        CacheRoot cache = CacheRoot.of(gameDir.toFile());
+
+        Assertions.assertNotNull(cache);
+        Assertions.assertEquals(gameDir.resolve(".outlands/cache/assets").toAbsolutePath().normalize(), cache.root());
+    }
+
+    @Test
     public void modelsOfJarsThatAreGoneAreDeleted(@TempDir Path gameDir) throws IOException {
         CacheRoot cache = CacheRoot.of(gameDir.toFile());
         cache.create();

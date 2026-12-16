@@ -28,16 +28,15 @@ public final class CacheRoot {
     /** Bump when the layout or the meaning of anything stored below the root changes. */
     public static final int FORMAT = 1;
 
-    /** Where the caches live, relative to the game directory. */
-    public static final String DIR = "mods/.cache/outlands-cache";
-
     /** Above this the sweep starts dropping the oldest entries; a pack that big is unusual. */
     public static final long DEFAULT_LIMIT = 200L << 20;
 
+    private final Path base;
     private final Path root;
     private final long limit;
 
-    private CacheRoot(Path root, long limit) {
+    private CacheRoot(Path base, Path root, long limit) {
+        this.base = base;
         this.root = root;
         this.limit = limit;
     }
@@ -51,7 +50,9 @@ public final class CacheRoot {
             return null;
         }
         try {
-            Path root = gameDir.getAbsoluteFile().toPath().normalize().resolve(DIR);
+            CacheLayout layout = CacheLayout.instance(gameDir);
+            Path root = layout.namespace("assets").root();
+            CacheFiles.checkNoSymlinks(root, layout.root());
             CacheManifest manifest = CacheManifest.read(root);
             if (manifest == null) {
                 // Content without a manifest is content this build cannot interpret.
@@ -59,14 +60,17 @@ public final class CacheRoot {
                     FMLLog.log.info("Dropping a cache without a readable manifest at {}", root);
                     deleteTree(root, root.getParent());
                 }
-                return new CacheRoot(root, DEFAULT_LIMIT);
+                return new CacheRoot(layout.root(), root, DEFAULT_LIMIT);
             }
             if (manifest.format() != FORMAT) {
                 FMLLog.log.info("Dropping cache format {} at {} (this build writes {})", manifest.format(), root, FORMAT);
                 deleteTree(root, root.getParent());
-                return new CacheRoot(root, DEFAULT_LIMIT);
+                return new CacheRoot(layout.root(), root, DEFAULT_LIMIT);
             }
-            return new CacheRoot(root, manifest.limit());
+            return new CacheRoot(layout.root(), root, manifest.limit());
+        } catch (CacheException e) {
+            FMLLog.log.warn("Unsafe cache directory under {}", gameDir, e);
+            return null;
         } catch (RuntimeException e) {
             FMLLog.log.warn("No cache directory under {}", gameDir, e);
             return null;
@@ -94,6 +98,7 @@ public final class CacheRoot {
     /** Creates the directories that do not exist yet; the caller has already vetted the format. */
     public void create() {
         try {
+            CacheFiles.checkNoSymlinks(root, base);
             Files.createDirectories(models());
             Files.createDirectories(atlas());
         } catch (IOException e) {
@@ -137,22 +142,7 @@ public final class CacheRoot {
     }
 
     static long sizeOf(Path dir) {
-        if (!Files.isDirectory(dir)) {
-            return 0;
-        }
-        long total = 0;
-        try (var stream = Files.walk(dir)) {
-            total = stream.filter(Files::isRegularFile).mapToLong(path -> {
-                try {
-                    return Files.size(path);
-                } catch (IOException e) {
-                    return 0;
-                }
-            }).sum();
-        } catch (IOException e) {
-            FMLLog.log.debug("Could not size {}", dir, e);
-        }
-        return total;
+        return CacheFiles.sizeOf(dir);
     }
 
     static List<Path> filesBelow(Path dir) {
@@ -173,27 +163,7 @@ public final class CacheRoot {
      * inside the cache must not be able to reach outside of it.
      */
     static boolean deleteTree(@Nullable Path target, @Nullable Path parent) {
-        if (target == null || parent == null) {
-            return false;
-        }
-        Path normalizedTarget = target.toAbsolutePath().normalize();
-        Path normalizedParent = parent.toAbsolutePath().normalize();
-        if (!normalizedTarget.startsWith(normalizedParent) || normalizedTarget.equals(normalizedParent)) {
-            return false;
-        }
-        if (!Files.exists(normalizedTarget, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
-            return false;
-        }
-        try (var stream = Files.walk(normalizedTarget)) {
-            List<Path> paths = stream.sorted(java.util.Comparator.reverseOrder()).toList();
-            for (Path path : paths) {
-                Files.deleteIfExists(path);
-            }
-            return true;
-        } catch (IOException e) {
-            FMLLog.log.warn("Could not delete {}", target, e);
-            return false;
-        }
+        return CacheFiles.safeDelete(target, parent);
     }
 
     @Override
