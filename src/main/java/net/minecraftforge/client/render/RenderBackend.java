@@ -1,6 +1,7 @@
 package net.minecraftforge.client.render;
 
 import org.jspecify.annotations.Nullable;
+import org.lwjgl.opengl.ContextCapabilities;
 
 /**
  * A render backend: something that can own the frame.
@@ -73,6 +74,82 @@ public interface RenderBackend {
     default @Nullable Object nativeContext() {
         return null;
     }
+
+    /**
+     * The GL feature level this backend implements, for the game's capability branches.
+     *
+     * <p>Only consulted when {@link #isOpenGl()} is {@code false}, where there is no context to ask. It is not a
+     * claim that a GL context exists: vanilla branches on these flags ({@code useVbo()}, {@code shadersSupported},
+     * {@code framebufferSupported}), and those branches have to agree with what the backend actually implements,
+     * or vanilla takes a path nobody built.</p>
+     *
+     * <p>Returning {@code null} means "use the loader's default contract", which is the one the shim promises:
+     * GL 2.1 plus {@code ARB_framebuffer_object}. A backend that implements exactly that should return
+     * {@code null} rather than restating it.</p>
+     */
+    default @Nullable ContextCapabilities glCapabilities() {
+        return null;
+    }
+
+    /**
+     * Requests a swap interval: {@code 1} for vsync, {@code 0} for uncapped.
+     *
+     * <p>A presentation property, not a rendering one. GL sets it with {@code SDL_GL_SetSwapInterval}, which fails
+     * outright without a context; a Vulkan backend expresses the same request as a present mode. Only consulted when
+     * {@link #isOpenGl()} is {@code false}.</p>
+     *
+     * <p>Throwing rather than ignoring by default: a backend that cannot change its present mode should say so at
+     * the one moment the game asks, not leave the user with a frame rate they did not choose.</p>
+     */
+    default void setSwapInterval(int interval) {
+        throw new UnsupportedOperationException(getClass().getName() + " cannot change its swap interval to "
+                + interval + ": it has no OpenGL context, and it did not say what it does instead");
+    }
+
+    /**
+     * The largest 2D texture edge this backend can create, or {@code 0} when GL should be asked.
+     *
+     * <p>A device capability, not a rendering operation: the game asks once during startup to decide atlas sizes,
+     * and GL answers it by uploading to a proxy texture target and reading the resulting width - a trick that needs
+     * a context. Only consulted when {@link #isOpenGl()} is {@code false}.</p>
+     */
+    default int maxTextureSize() {
+        return 0;
+    }
+
+    /**
+     * A device limit, named by the GL enum that asks for it, or {@code 0} when this backend has no honest answer.
+     *
+     * <p>Only consulted when {@link #isOpenGl()} is {@code false}. Same category as {@link #maxTextureSize()}: a
+     * property of the hardware rather than of a rendering operation, and the only reason GL is asked for it at all is
+     * that the game collects the values for telemetry once during startup.</p>
+     *
+     * <p>Zero means "nothing to say", never a limit: no device reports 0 of anything, so a caller can keep falling
+     * through to its own warning instead of publishing a number that looks measured.</p>
+     */
+    default int glLimit(int glEnum) {
+        return 0;
+    }
+
+    /**
+     * An identification string ({@code GL_VENDOR}, {@code GL_RENDERER}, {@code GL_VERSION}) for this backend.
+     *
+     * <p>Only consulted when {@link #isOpenGl()} is {@code false}. Returning {@code null} defers to the loader's
+     * generic answer, which is sufficient for everything the game does with these strings - it prints them.</p>
+     */
+    default @Nullable String glString(int name) {
+        return null;
+    }
+
+    /**
+     * Presents one frame. Called where the GL backend would swap buffers, once per frame.
+     *
+     * <p>This is deliberately one method rather than a begin/end pair: the only thing the caller knows is "the
+     * frame is over, show it", which is exactly what {@code SDL_GL_SwapWindow} means. Recording, submission and
+     * presentation all happen inside it. A backend that needs to interleave CPU work with the frame will grow a
+     * richer contract when the render graph exists, not before.</p>
+     */
+    default void present() {}
 
     /**
      * The unmodified vanilla renderer.
