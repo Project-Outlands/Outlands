@@ -138,7 +138,7 @@ dependencies {
     installer 'org.apache.commons:commons-text:1.15.0' // Some old classes in lang3 moved to here, wtf
     
     // xz in common-compress need this to work
-    installer 'org.tukaani:xz:1.12'
+    installer 'org.tukaani:xz:1.13'
 
     installer 'com.google.code.findbugs:jsr305:3.0.2'
     installer 'org.jspecify:jspecify:1.0.1'
