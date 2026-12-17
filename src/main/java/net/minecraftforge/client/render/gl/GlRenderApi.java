@@ -297,9 +297,14 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
         }
     }
 
-    /** Runs every anchor the frame has not reached yet, then retires resources whose owners closed them. */
+    /**
+     * Runs every anchor the frame has not reached yet, then retires resources whose owners closed them.
+     *
+     * <p>Called from {@code Display.swapBuffers()}, including the splash renderer's thread before the normal client
+     * render loop starts. The render-thread guard belongs to mod-facing pass/draw recording, not to backend frame
+     * finalization.</p>
+     */
     public void endFrame() {
-        ensureRenderThread("ending a frame");
         if (closed) {
             return;
         }
