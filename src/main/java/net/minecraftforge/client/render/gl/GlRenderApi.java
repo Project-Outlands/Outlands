@@ -52,6 +52,7 @@ import org.jspecify.annotations.Nullable;
 import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.ARBDrawBuffers;
 import org.lwjgl.opengl.ARBFramebufferObject;
+import org.lwjgl.opengl.ARBVertexArrayObject;
 import org.lwjgl.opengl.ContextCapabilities;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL12;
@@ -94,6 +95,7 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
     private final Thread renderThread = Thread.currentThread();
     private final String backendId = RenderBackends.VANILLA_GL_ID;
     private final Caps caps;
+    private final int vao;
     private final Map<ProgramKey, GlProgram> programs = new ConcurrentHashMap<>();
     private final ConcurrentLinkedQueue<Runnable> deletions = new ConcurrentLinkedQueue<>();
     private final Map<Integer, List<GlPass>> anchored = new HashMap<>();
@@ -104,6 +106,11 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
     private boolean closed;
 
     public GlRenderApi() {
+        ContextCapabilities gl = GLContext.getCapabilities();
+        if (!gl.OpenGL30 && !gl.GL_ARB_vertex_array_object) {
+            throw new UnsupportedOperationException("the GL render API requires OpenGL 3.0 or ARB_vertex_array_object");
+        }
+        vao = ARBVertexArrayObject.glGenVertexArrays();
         int maxTextureSize = GL11.glGetInteger(GL11.GL_MAX_TEXTURE_SIZE);
         FloatBuffer lineWidthRange = BufferUtils.createFloatBuffer(2);
         GL11.glGetFloatv(GL12.GL_ALIASED_LINE_WIDTH_RANGE, lineWidthRange);
@@ -116,6 +123,11 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
         RenderStages.listener(this);
         LOGGER.info("GL render API: {} (max texture {}, max line width {})", caps.groups(), maxTextureSize,
                 maxLineWidth);
+    }
+
+    public static boolean isSupported() {
+        ContextCapabilities gl = GLContext.getCapabilities();
+        return gl.OpenGL30 || gl.GL_ARB_vertex_array_object;
     }
 
     @Override
@@ -346,6 +358,10 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
         if (whiteTexture != null) {
             whiteTexture.close();
             whiteTexture = null;
+        }
+        int vertexArray = vao;
+        if (vertexArray != 0) {
+            deleteLater(() -> ARBVertexArrayObject.glDeleteVertexArrays(vertexArray));
         }
         runDeletions();
         RenderStages.clearListener(this);
@@ -1210,21 +1226,8 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
 
         private void draw(DrawCall call) {
             ensureCreated();
-            List<GenericArrayState> genericState = new ArrayList<>();
-            for (VertexLayout.Attribute attribute : desc.layout().attributesArray()) {
-                if (attribute.isAttribute()) {
-                    int location = VertexLayout.glAttributeLocation(attribute);
-                    genericState.add(new GenericArrayState(location,
-                            GL20.glGetVertexAttribi(location, GL20.GL_VERTEX_ATTRIB_ARRAY_ENABLED),
-                            GL20.glGetVertexAttribi(location, GL15.GL_ARRAY_BUFFER_BINDING),
-                            GL20.glGetVertexAttribi(location, GL20.GL_VERTEX_ATTRIB_ARRAY_SIZE),
-                            GL20.glGetVertexAttribi(location, GL20.GL_VERTEX_ATTRIB_ARRAY_TYPE),
-                            GL20.glGetVertexAttribi(location, GL20.GL_VERTEX_ATTRIB_ARRAY_NORMALIZED),
-                            GL20.glGetVertexAttribi(location, GL20.GL_VERTEX_ATTRIB_ARRAY_STRIDE),
-                            GL20.glGetVertexAttribPointer(location, GL20.GL_VERTEX_ATTRIB_ARRAY_POINTER)));
-                }
-            }
-
+            int previousVao = GL11.glGetInteger(ARBVertexArrayObject.GL_VERTEX_ARRAY_BINDING);
+            ARBVertexArrayObject.glBindVertexArray(api.vao);
             GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, vertexBuffer);
             if (desc.indices() != IndexType.NONE) {
                 GL15.glBindBuffer(GL15.GL_ELEMENT_ARRAY_BUFFER, indexBuffer);
@@ -1253,21 +1256,9 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
                     }
                 }
             } finally {
-                for (GenericArrayState state : genericState) {
-                    GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, state.buffer());
-                    GL20.glVertexAttribPointer(state.location(), state.size(), state.type(),
-                            state.normalized() != 0, state.stride(), state.pointer());
-                    if (state.enabled() == GL11.GL_FALSE) {
-                        GL20.glDisableVertexAttribArray(state.location());
-                    } else {
-                        GL20.glEnableVertexAttribArray(state.location());
-                    }
-                }
+                ARBVertexArrayObject.glBindVertexArray(previousVao);
             }
         }
-
-        private record GenericArrayState(int location, int enabled, int buffer, int size, int type,
-                                         int normalized, int stride, long pointer) {}
 
         @Override
         public void close() {

@@ -4,12 +4,15 @@ import net.minecraft.client.Minecraft;
 import net.minecraftforge.client.render.api.RenderApis;
 import net.minecraftforge.client.render.gl.GlRenderApi;
 import net.minecraftforge.client.render.vertex.FrameViews;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
 import org.lwjgl.opengl.Display;
 import org.lwjgl.sdl.SDLVideo;
 
 /** The vanilla OpenGL backend, including its implementation of the portable render API. */
 public final class GlRenderBackend implements RenderBackend {
 
+    private static final Logger LOGGER = LogManager.getLogger("RenderApi/GL");
     private GlRenderApi api;
 
     @Override
@@ -30,6 +33,10 @@ public final class GlRenderBackend implements RenderBackend {
     @Override
     public void init(long window) {
         if (api != null || !Display.hasGLContext()) {
+            return;
+        }
+        if (!GlRenderApi.isSupported()) {
+            LOGGER.warn("GL render API is unavailable: OpenGL 3.0 or ARB_vertex_array_object is required");
             return;
         }
         api = new GlRenderApi();
