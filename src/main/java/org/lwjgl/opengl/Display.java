@@ -274,9 +274,13 @@ public class Display {
                 GL.create(SDLVideo::SDL_GL_GetProcAddress);
                 drawable = new DrawableGL();
             }
+            if (drawable != null) drawable.makeCurrent();
+            // LWJGL's function wrappers need the thread-local capability snapshot before a backend may query GL.
+            // The native context being current is not enough: without this refresh, GL11C reports "No context is
+            // current" even though SDL successfully bound it.
+            if (hasGLContext) GLContext.refreshCapabilities();
             backendInitialized = true;
             backend.init(sdlWindow);
-            if (drawable != null) drawable.makeCurrent();
         } catch (LWJGLException | RuntimeException | Error failure) {
             try {
                 destroy();
@@ -289,7 +293,6 @@ public class Display {
         }
 
         displayCreated = true;
-        GLContext.refreshCapabilities();
 
         // Still window work, so still first-thread work: the deferred fullscreen request, bringing the window to the
         // foreground and the DWM style. The client thread reads the resulting geometry after the marshal returns.
