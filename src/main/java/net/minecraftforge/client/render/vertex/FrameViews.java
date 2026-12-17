@@ -1,0 +1,73 @@
+package net.minecraftforge.client.render.vertex;
+
+import net.minecraftforge.client.render.api.FrameView;
+
+import org.joml.Matrix4fc;
+
+import java.util.function.Supplier;
+
+/**
+ * The session's frame clock and world camera: what the render API's {@code frameView()} answers with.
+ *
+ * <p><b>Why a holder.</b> Three places feed it and none of them owns the others: the backend begins a frame where it
+ * starts collecting one, the frame state sees the world camera where the world pass establishes it, and whichever
+ * API implementation is installed reads it when a mod asks. A static is the shape the rest of the frame's state
+ * already has ({@link FrameDraws}, {@code RenderStages}), and the rules themselves live in
+ * {@link FrameViewTracker}, where they can be tested without a device.</p>
+ *
+ * <p><b>Render thread only.</b></p>
+ */
+public final class FrameViews {
+
+    private static final FrameViewTracker TRACKER = new FrameViewTracker();
+
+    /** Where the game's interpolation factor comes from; 0 until a backend says. */
+    private static volatile Supplier<Float> partialTicks = () -> 0.0F;
+
+    private FrameViews() {}
+
+    /**
+     * Starts a frame. Called by the backend where it starts collecting the next one, once per frame, with the size
+     * of the frame's own target.
+     */
+    public static void beginFrame(int width, int height) {
+        TRACKER.beginFrame(System.nanoTime(), width, height);
+    }
+
+    /**
+     * Records the world camera the world pass has established. Called by the frame state at the point where the
+     * game's model-view, the game's projection and the viewpoint are all in hand at once - the first terrain layer
+     * of the frame - and the first camera of a frame is the one kept.
+     *
+     * <p>The matrices are the ones the game uploaded, in GL's convention: this is not the place to hand over the
+     * backend's own remapping of them, which is what a mod's {@code gl_Position} is never asked to match.</p>
+     */
+    public static void camera(double originX, double originY, double originZ, Matrix4fc view, Matrix4fc projection) {
+        TRACKER.camera(originX, originY, originZ, view, projection);
+    }
+
+    /**
+     * Says where the frame's interpolation factor comes from.
+     *
+     * <p>It cannot be latched when the frame begins: the backend begins a frame at the end of the one before, and
+     * the game computes the next frame's factor at the start of the next frame. So it is read when a mod asks,
+     * which is always after the game has computed it.</p>
+     */
+    public static void partialTicksFrom(Supplier<Float> source) {
+        if (source == null) {
+            throw new IllegalArgumentException("the source of the frame's partial ticks must not be null");
+        }
+        partialTicks = source;
+    }
+
+    /** The frame as it stands. A fresh snapshot each call; nothing in one changes afterwards. */
+    public static FrameView current() {
+        return TRACKER.snapshot(partialTicks.get());
+    }
+
+    /** Puts the holder back to "nothing has begun". Tests only. */
+    static void resetForTests() {
+        TRACKER.reset();
+        partialTicks = () -> 0.0F;
+    }
+}

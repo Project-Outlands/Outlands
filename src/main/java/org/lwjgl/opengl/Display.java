@@ -996,6 +996,11 @@ public class Display {
         if (!displayCreated) {
             return;
         }
+        final RenderBackend backend = RenderBackendSelection.get();
+        // The backend finishes its frame before the image is handed to the window. On GL this runs anchored API
+        // passes; on a non-GL backend it submits and presents the recorded frame instead of swapping buffers.
+        backend.present();
+        if (!backend.isOpenGl()) return;
         if (!hasGLContext) return;
         Sys.checkSdl(SDLVideo.SDL_GL_SwapWindow(sdlWindow));
     }

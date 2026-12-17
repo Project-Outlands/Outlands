@@ -157,20 +157,5 @@ public interface RenderBackend {
      * <p>A singleton because there is exactly one: it is the renderer the game already runs. Its flags are the
      * ones the loader used before any of this existed.</p>
      */
-    RenderBackend VANILLA = new RenderBackend() {
-        @Override
-        public String id() {
-            return RenderBackends.VANILLA_GL_ID;
-        }
-
-        @Override
-        public long sdlWindowFlags() {
-            return org.lwjgl.sdl.SDLVideo.SDL_WINDOW_OPENGL;
-        }
-
-        @Override
-        public boolean isOpenGl() {
-            return true;
-        }
-    };
+    RenderBackend VANILLA = new GlRenderBackend();
 }
