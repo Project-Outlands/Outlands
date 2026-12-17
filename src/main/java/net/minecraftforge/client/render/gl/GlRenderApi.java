@@ -1,6 +1,5 @@
 package net.minecraftforge.client.render.gl;
 
-import net.minecraft.client.renderer.OpenGlHelper;
 import net.minecraft.client.renderer.vertex.VertexFormatElement;
 import net.minecraftforge.client.render.RenderBackends;
 import net.minecraftforge.client.render.api.AttachmentOp;
@@ -1213,7 +1212,7 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
             ensureCreated();
             List<GenericArrayState> genericState = new ArrayList<>();
             for (VertexLayout.Attribute attribute : desc.layout().attributesArray()) {
-                if (attribute.isAttribute() && isGeneric(attribute.usage())) {
+                if (attribute.isAttribute()) {
                     int location = VertexLayout.glAttributeLocation(attribute);
                     genericState.add(new GenericArrayState(location,
                             GL20.glGetVertexAttribi(location, GL20.GL_VERTEX_ATTRIB_ARRAY_ENABLED),
@@ -1239,31 +1238,9 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
                     int type = attribute.type().getGlConstant();
                     int stride = desc.layout().stride();
                     long offset = attribute.offset();
-                    switch (attribute.usage()) {
-                        case POSITION -> {
-                            GL11.glEnableClientState(GL11.GL_VERTEX_ARRAY);
-                            GL11.glVertexPointer(size, type, stride, offset);
-                        }
-                        case COLOR -> {
-                            GL11.glEnableClientState(GL11.GL_COLOR_ARRAY);
-                            GL11.glColorPointer(size, type, stride, offset);
-                        }
-                        case NORMAL -> {
-                            GL11.glEnableClientState(GL11.GL_NORMAL_ARRAY);
-                            GL11.glNormalPointer(type, stride, offset);
-                        }
-                        case UV -> {
-                            OpenGlHelper.setClientActiveTexture(OpenGlHelper.defaultTexUnit + attribute.uvIndex());
-                            GL11.glEnableClientState(GL11.GL_TEXTURE_COORD_ARRAY);
-                            GL11.glTexCoordPointer(size, type, stride, offset);
-                        }
-                        case GENERIC, MATRIX, BLEND_WEIGHT -> {
-                            int location = VertexLayout.glAttributeLocation(attribute);
-                            GL20.glEnableVertexAttribArray(location);
-                            GL20.glVertexAttribPointer(location, size, type, attribute.normalized(), stride, offset);
-                        }
-                        case PADDING -> {}
-                    }
+                    int location = VertexLayout.glAttributeLocation(attribute);
+                    GL20.glEnableVertexAttribArray(location);
+                    GL20.glVertexAttribPointer(location, size, type, attribute.normalized(), stride, offset);
                 }
 
                 int mode = primitive(desc.topology());
@@ -1291,12 +1268,6 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
 
         private record GenericArrayState(int location, int enabled, int buffer, int size, int type,
                                          int normalized, int stride, long pointer) {}
-
-        private static boolean isGeneric(VertexFormatElement.EnumUsage usage) {
-            return usage == VertexFormatElement.EnumUsage.GENERIC
-                    || usage == VertexFormatElement.EnumUsage.MATRIX
-                    || usage == VertexFormatElement.EnumUsage.BLEND_WEIGHT;
-        }
 
         @Override
         public void close() {
