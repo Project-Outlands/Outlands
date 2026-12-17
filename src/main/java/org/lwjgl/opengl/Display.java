@@ -275,9 +275,10 @@ public class Display {
                 drawable = new DrawableGL();
             }
             if (drawable != null) drawable.makeCurrent();
-            // LWJGL's function wrappers need the thread-local capability snapshot before a backend may query GL.
-            // The native context being current is not enough: without this refresh, GL11C reports "No context is
-            // current" even though SDL successfully bound it.
+            // The legacy ContextCapabilities table reads Display.isCreated() before it reads the native context.
+            // Publish the created state first, otherwise it caches an all-false table and vanilla reports OpenGL 2.0
+            // as missing even on a GL 4.6 context.
+            displayCreated = true;
             if (hasGLContext) GLContext.refreshCapabilities();
             backendInitialized = true;
             backend.init(sdlWindow);
@@ -291,8 +292,6 @@ public class Display {
             if (failure instanceof RuntimeException runtime) throw runtime;
             throw (Error) failure;
         }
-
-        displayCreated = true;
 
         // Still window work, so still first-thread work: the deferred fullscreen request, bringing the window to the
         // foreground and the DWM style. The client thread reads the resulting geometry after the marshal returns.
@@ -1016,21 +1015,22 @@ public class Display {
             failure = closeFailure;
         }
         try {
+            if (backendInitialized) {
+                backendInitialized = false;
+                // Flush deferred GPU deletions while the drawable and its GL context are still alive.
+                RenderBackendSelection.get().close();
+            }
+        } catch (RuntimeException | Error backendFailure) {
+            if (failure == null) failure = backendFailure;
+            else failure.addSuppressed(backendFailure);
+        }
+        try {
             if (drawable != null) drawable.destroy();
         } catch (RuntimeException | Error drawableFailure) {
             if (failure == null) failure = drawableFailure;
             else failure.addSuppressed(drawableFailure);
         } finally {
             drawable = null;
-        }
-        try {
-            if (backendInitialized) {
-                backendInitialized = false;
-                RenderBackendSelection.get().close();
-            }
-        } catch (RuntimeException | Error backendFailure) {
-            if (failure == null) failure = backendFailure;
-            else failure.addSuppressed(backendFailure);
         }
         try {
             destroyWindow();
