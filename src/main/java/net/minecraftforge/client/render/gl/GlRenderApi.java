@@ -42,6 +42,7 @@ import net.minecraftforge.client.render.api.TextureFormat;
 import net.minecraftforge.client.render.api.Topology;
 import net.minecraftforge.client.render.api.Uniforms;
 import net.minecraftforge.client.render.api.UnsupportedCapability;
+import net.minecraftforge.client.render.gl.GlTextureUploads.Region;
 import net.minecraftforge.client.render.stage.FrameBoundaries;
 import net.minecraftforge.client.render.stage.RenderStages;
 import net.minecraftforge.client.render.vertex.FrameViews;
@@ -54,6 +55,7 @@ import org.lwjgl.opengl.ARBDrawBuffers;
 import org.lwjgl.opengl.ARBFramebufferObject;
 import org.lwjgl.opengl.ContextCapabilities;
 import org.lwjgl.opengl.GL11;
+import org.lwjgl.opengl.GL12;
 import org.lwjgl.opengl.GL13;
 import org.lwjgl.opengl.GL14;
 import org.lwjgl.opengl.GL15;
@@ -63,6 +65,7 @@ import org.lwjgl.opengl.GL30;
 import org.lwjgl.opengl.GLContext;
 
 import java.nio.ByteBuffer;
+import java.nio.FloatBuffer;
 import java.nio.IntBuffer;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -103,9 +106,17 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
 
     public GlRenderApi() {
         int maxTextureSize = GL11.glGetInteger(GL11.GL_MAX_TEXTURE_SIZE);
-        caps = Caps.of(backendId, EnumSet.of(CapabilityGroup.CORE), 1, maxTextureSize, 0);
+        FloatBuffer lineWidthRange = BufferUtils.createFloatBuffer(2);
+        GL11.glGetFloatv(GL12.GL_ALIASED_LINE_WIDTH_RANGE, lineWidthRange);
+        float maxLineWidth = Math.max(1.0F, lineWidthRange.get(1));
+        EnumSet<CapabilityGroup> groups = EnumSet.of(CapabilityGroup.CORE);
+        if (maxLineWidth > 1.0F) {
+            groups.add(CapabilityGroup.LINE_WIDTH);
+        }
+        caps = Caps.of(backendId, groups, 1, maxTextureSize, 0, maxLineWidth);
         RenderStages.listener(this);
-        LOGGER.info("GL render API: {} (max texture {})", caps.groups(), maxTextureSize);
+        LOGGER.info("GL render API: {} (max texture {}, max line width {})", caps.groups(), maxTextureSize,
+                maxLineWidth);
     }
 
     @Override
@@ -371,6 +382,7 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
         int previousActiveTexture = GL11.glGetInteger(GL13.GL_ACTIVE_TEXTURE);
         int previousArrayBuffer = GL11.glGetInteger(GL15.GL_ARRAY_BUFFER_BINDING);
         int previousElementBuffer = GL11.glGetInteger(GL15.GL_ELEMENT_ARRAY_BUFFER_BINDING);
+        float previousLineWidth = GL11.glGetFloat(GL11.GL_LINE_WIDTH);
         GL11.glPushAttrib(ALL_ATTRIB_BITS);
         GL11.glPushClientAttrib(GL11.GL_CLIENT_VERTEX_ARRAY_BIT);
         try {
@@ -388,6 +400,7 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
             GL15.glBindBuffer(GL15.GL_ELEMENT_ARRAY_BUFFER, previousElementBuffer);
             GL11.glPopClientAttrib();
             GL11.glPopAttrib();
+            GL11.glLineWidth(previousLineWidth);
         }
     }
 
@@ -396,6 +409,16 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
         GL11.glDisable(GL11.GL_LIGHTING);
         GL11.glDisable(GL11.GL_FOG);
         GL11.glColorMask(true, true, true, true);
+
+        if (call.lineWidth() > 1.0F && !caps.supports(CapabilityGroup.LINE_WIDTH)) {
+            throw UnsupportedCapability.of(CapabilityGroup.LINE_WIDTH, backendId,
+                    "a draw with line width " + call.lineWidth());
+        }
+        if (call.lineWidth() > caps.maxLineWidth()) {
+            throw new IllegalArgumentException("line width " + call.lineWidth() + " exceeds the GL backend limit "
+                    + caps.maxLineWidth());
+        }
+        GL11.glLineWidth(call.lineWidth());
 
         if (call.blend() == Blend.REPLACE) {
             GL11.glDisable(GL11.GL_BLEND);
@@ -775,11 +798,12 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
     private static final class GlTexture implements Texture {
         private final GlRenderApi api;
         private final TextureDesc desc;
-        private volatile @Nullable ByteBuffer pixels;
-        private volatile boolean dirty;
+        private final ConcurrentLinkedQueue<PendingUpload> pending = new ConcurrentLinkedQueue<>();
+        private volatile boolean fullUploadQueued;
         private int id;
         private boolean created;
-        private boolean closed;
+        private boolean initialized;
+        private volatile boolean closed;
 
         private GlTexture(GlRenderApi api, TextureDesc desc) {
             this.api = api;
@@ -792,22 +816,36 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
         }
 
         @Override
-        public void upload(ByteBuffer pixels, int level) {
+        public synchronized void upload(ByteBuffer pixels, int level) {
             if (closed) {
                 throw new IllegalStateException("the texture is closed");
             }
-            if (level != 0) {
-                throw new UnsupportedOperationException("the GL render API currently uploads level 0 only");
+            Region region = GlTextureUploads.whole(desc, level);
+            enqueue(region, pixels);
+            fullUploadQueued = true;
+        }
+
+        @Override
+        public synchronized void uploadRegion(ByteBuffer pixels, int level, int x, int y, int width, int height) {
+            if (closed) {
+                throw new IllegalStateException("the texture is closed");
             }
-            int expected = desc.width() * desc.height() * bytesPerPixel(desc.format());
+            Region region = GlTextureUploads.region(desc, level, x, y, width, height);
+            if (!fullUploadQueued) {
+                throw new IllegalStateException("upload the texture's base level before updating a region of it");
+            }
+            enqueue(region, pixels);
+        }
+
+        private void enqueue(Region region, ByteBuffer pixels) {
+            int expected = GlTextureUploads.expectedBytes(desc, region);
             if (pixels.remaining() != expected) {
                 throw new IllegalArgumentException("texture upload has " + pixels.remaining() + " bytes, expected "
-                        + expected + " for " + desc.format());
+                        + expected + " for " + region.width() + "x" + region.height() + " " + desc.format());
             }
             ByteBuffer copy = BufferUtils.createByteBuffer(expected);
             copy.put(pixels.duplicate()).flip();
-            this.pixels = copy;
-            dirty = true;
+            pending.add(new PendingUpload(region, copy));
         }
 
         private void ensureCreated() {
@@ -815,9 +853,7 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
                 throw new IllegalStateException("the texture is closed");
             }
             if (created) {
-                if (dirty) {
-                    uploadNow();
-                }
+                applyPending();
                 return;
             }
             id = GL11.glGenTextures();
@@ -826,31 +862,43 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
             int alignment = GL11.glGetInteger(GL11.GL_UNPACK_ALIGNMENT);
             GL11.glPixelStorei(GL11.GL_UNPACK_ALIGNMENT, 1);
             try {
-                ByteBuffer data = pixels;
                 GL11.glTexImage2D(GL11.GL_TEXTURE_2D, 0, internalFormat(), desc.width(), desc.height(), 0,
-                        format(), type(), data);
+                        format(), type(), (ByteBuffer) null);
             } finally {
                 GL11.glPixelStorei(GL11.GL_UNPACK_ALIGNMENT, alignment);
             }
             created = true;
-            dirty = false;
+            applyPending();
         }
 
-        private void uploadNow() {
-            ByteBuffer data = pixels;
-            if (data == null) {
+        private void applyPending() {
+            if (pending.isEmpty()) {
                 return;
             }
             GL11.glBindTexture(GL11.GL_TEXTURE_2D, id);
             int alignment = GL11.glGetInteger(GL11.GL_UNPACK_ALIGNMENT);
             GL11.glPixelStorei(GL11.GL_UNPACK_ALIGNMENT, 1);
             try {
-                GL11.glTexSubImage2D(GL11.GL_TEXTURE_2D, 0, 0, 0, desc.width(), desc.height(), format(), type(),
-                        data.duplicate());
+                PendingUpload upload;
+                while ((upload = pending.peek()) != null) {
+                    Region region = upload.region();
+                    ByteBuffer flipped = GlTextureUploads.flipRows(upload.pixels(), region, desc);
+                    if (region.whole()) {
+                        GL11.glTexImage2D(GL11.GL_TEXTURE_2D, 0, internalFormat(), desc.width(), desc.height(), 0,
+                                format(), type(), flipped);
+                        initialized = true;
+                    } else {
+                        if (!initialized) {
+                            throw new IllegalStateException("a texture region cannot be uploaded before its base level");
+                        }
+                        GL11.glTexSubImage2D(GL11.GL_TEXTURE_2D, 0, region.x(), GlTextureUploads.glY(desc, region),
+                                region.width(), region.height(), format(), type(), flipped);
+                    }
+                    pending.poll();
+                }
             } finally {
                 GL11.glPixelStorei(GL11.GL_UNPACK_ALIGNMENT, alignment);
             }
-            dirty = false;
         }
 
         private void bind(int unit) {
@@ -904,24 +952,19 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
         }
 
         @Override
-        public void close() {
+        public synchronized void close() {
             if (closed) {
                 return;
             }
             closed = true;
+            pending.clear();
             int texture = id;
             if (created) {
                 api.deleteLater(() -> GL11.glDeleteTextures(texture));
             }
         }
 
-        private static int bytesPerPixel(TextureFormat format) {
-            return switch (format) {
-                case R8_UNORM -> 1;
-                case RGBA8_UNORM, RGBA8_SRGB, DEPTH32 -> 4;
-                case RGBA16_SFLOAT -> 8;
-            };
-        }
+        private record PendingUpload(Region region, ByteBuffer pixels) {}
     }
 
     private static final class GlTarget implements Target {
@@ -1325,7 +1368,8 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
             }
             GlUniforms snapshot = call.uniforms() instanceof GlUniforms uniforms ? uniforms.copy() : new GlUniforms();
             DrawCall frozen = new DrawCall(call.program(), snapshot, call.mesh(), call.blend(), call.depth(),
-                    call.cull(), call.instances(), call.scissor(), call.scissorBox(), call.stencil(), call.bias());
+                    call.cull(), call.instances(), call.scissor(), call.scissorBox(), call.stencil(), call.bias(),
+                    call.lineWidth());
             draws.add(new RecordedDraw(frozen, fullscreen));
         }
 

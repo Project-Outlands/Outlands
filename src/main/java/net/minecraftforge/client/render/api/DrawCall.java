@@ -20,7 +20,7 @@ import org.jspecify.annotations.Nullable;
  */
 public record DrawCall(Program program, Uniforms uniforms, Mesh mesh, Blend blend, Depth depth, Cull cull,
                        int instances, boolean scissor, Rect scissorBox,
-                       @Nullable Stencil stencil, @Nullable DepthBias bias) {
+                       @Nullable Stencil stencil, @Nullable DepthBias bias, float lineWidth) {
 
     public DrawCall {
         if (program == null || mesh == null) {
@@ -35,13 +35,24 @@ public record DrawCall(Program program, Uniforms uniforms, Mesh mesh, Blend blen
         if (scissor && scissorBox == null) {
             throw new IllegalArgumentException("a draw with scissor enabled needs a box");
         }
+        if (!(lineWidth >= 1.0F) || !Float.isFinite(lineWidth)) {
+            throw new IllegalArgumentException("a draw's line width must be a finite number at least one, got "
+                    + lineWidth);
+        }
         scissorBox = scissor ? scissorBox : null;
     }
 
     /** The same nine values this record had before stencil and depth bias existed: neither. */
     public DrawCall(Program program, Uniforms uniforms, Mesh mesh, Blend blend, Depth depth, Cull cull,
                     int instances, boolean scissor, Rect scissorBox) {
-        this(program, uniforms, mesh, blend, depth, cull, instances, scissor, scissorBox, null, null);
+        this(program, uniforms, mesh, blend, depth, cull, instances, scissor, scissorBox, null, null, 1.0F);
+    }
+
+    /** The same eleven values this record had before line width existed: one-pixel lines. */
+    public DrawCall(Program program, Uniforms uniforms, Mesh mesh, Blend blend, Depth depth, Cull cull,
+                    int instances, boolean scissor, Rect scissorBox, @Nullable Stencil stencil,
+                    @Nullable DepthBias bias) {
+        this(program, uniforms, mesh, blend, depth, cull, instances, scissor, scissorBox, stencil, bias, 1.0F);
     }
 
     /**
@@ -55,13 +66,14 @@ public record DrawCall(Program program, Uniforms uniforms, Mesh mesh, Blend blen
 
     /** The same, with a blend mode. */
     public DrawCall blending(Blend mode) {
-        return new DrawCall(program, uniforms, mesh, mode, depth, cull, instances, scissor, scissorBox, stencil, bias);
+        return new DrawCall(program, uniforms, mesh, mode, depth, cull, instances, scissor, scissorBox, stencil, bias,
+                lineWidth);
     }
 
     /** The same, without depth testing, as an overlay or a full-screen effect wants. */
     public DrawCall noDepth() {
         return new DrawCall(program, uniforms, mesh, blend, Depth.OFF, cull, instances, scissor, scissorBox, stencil,
-                bias);
+                bias, lineWidth);
     }
 
     /**
@@ -71,13 +83,14 @@ public record DrawCall(Program program, Uniforms uniforms, Mesh mesh, Blend blen
      * test at all.</p>
      */
     public DrawCall withStencil(@Nullable Stencil state) {
-        return new DrawCall(program, uniforms, mesh, blend, depth, cull, instances, scissor, scissorBox, state, bias);
+        return new DrawCall(program, uniforms, mesh, blend, depth, cull, instances, scissor, scissorBox, state, bias,
+                lineWidth);
     }
 
     /** The same, pushing its depth by {@code offset} - or by nothing, for a draw that should stop. */
     public DrawCall withBias(@Nullable DepthBias offset) {
         return new DrawCall(program, uniforms, mesh, blend, depth, cull, instances, scissor, scissorBox, stencil,
-                offset);
+                offset, lineWidth);
     }
 
     /**
@@ -89,6 +102,13 @@ public record DrawCall(Program program, Uniforms uniforms, Mesh mesh, Blend blen
      * the copy over; the call itself is unchanged.</p>
      */
     public DrawCall withUniforms(@Nullable Uniforms values) {
-        return new DrawCall(program, values, mesh, blend, depth, cull, instances, scissor, scissorBox, stencil, bias);
+        return new DrawCall(program, values, mesh, blend, depth, cull, instances, scissor, scissorBox, stencil, bias,
+                lineWidth);
+    }
+
+    /** The same draw with a different rasterised line width. Values above one require {@link CapabilityGroup#LINE_WIDTH}. */
+    public DrawCall withLineWidth(float width) {
+        return new DrawCall(program, uniforms, mesh, blend, depth, cull, instances, scissor, scissorBox, stencil, bias,
+                width);
     }
 }

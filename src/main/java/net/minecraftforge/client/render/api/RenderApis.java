@@ -194,6 +194,9 @@ public final class RenderApis {
             public void upload(ByteBuffer pixels, int level) {}
 
             @Override
+            public void uploadRegion(ByteBuffer pixels, int level, int x, int y, int width, int height) {}
+
+            @Override
             public void close() {}
         };
 

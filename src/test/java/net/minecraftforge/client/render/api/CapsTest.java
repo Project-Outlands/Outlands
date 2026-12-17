@@ -29,6 +29,7 @@ class CapsTest {
         assertFalse(caps.supports(CapabilityGroup.COMPUTE), "an absent group is absent, not a hint to approximate");
         assertEquals("vulkan", caps.backendId());
         assertEquals(1, caps.maxColorAttachments());
+        assertEquals(1.0F, caps.maxLineWidth(), "the old declaration defaults to one-pixel lines");
     }
 
     @Test
@@ -75,6 +76,19 @@ class CapsTest {
     }
 
     @Test
+    void lineWidthLimitIsDeclaredAndValidated() {
+        Caps caps = Caps.of("vanilla-gl", EnumSet.of(CapabilityGroup.CORE, CapabilityGroup.LINE_WIDTH),
+                1, 16384, 0, 8.5F);
+
+        assertTrue(caps.supports(CapabilityGroup.LINE_WIDTH));
+        assertEquals(8.5F, caps.maxLineWidth());
+        assertThrows(IllegalArgumentException.class,
+                () -> Caps.of("vanilla-gl", Set.of(CapabilityGroup.CORE), 1, 16384, 0, 0.5F));
+        assertThrows(IllegalArgumentException.class,
+                () -> Caps.of("vanilla-gl", Set.of(CapabilityGroup.CORE), 1, 16384, 0, Float.NaN));
+    }
+
+    @Test
     void theEmptyAnswerClaimsNothing() {
         Caps none = Caps.none();
 
@@ -83,6 +97,7 @@ class CapsTest {
         assertEquals(UnsupportedCapability.NO_BACKEND, none.backendId());
         assertFalse(none.supports(CapabilityGroup.CORE), "nothing is installed, so nothing is available");
         assertEquals(0, none.maxColorAttachments());
+        assertEquals(1.0F, none.maxLineWidth(), "no backend still has the ordinary one-pixel line state");
     }
 
     @Test

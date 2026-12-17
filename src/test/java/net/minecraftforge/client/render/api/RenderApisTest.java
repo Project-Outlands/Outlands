@@ -80,6 +80,7 @@ class RenderApisTest {
                 Topology.TRIANGLES));
 
         assertDoesNotThrow(() -> texture.upload(ByteBuffer.allocate(16), 0));
+        assertDoesNotThrow(() -> texture.uploadRegion(ByteBuffer.allocate(1), 0, 0, 0, 1, 1));
         assertDoesNotThrow(() -> mesh.upload(ByteBuffer.allocate(48), ByteBuffer.allocate(12)));
         assertDoesNotThrow(texture::close);
 

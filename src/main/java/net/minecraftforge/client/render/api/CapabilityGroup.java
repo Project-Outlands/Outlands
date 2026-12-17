@@ -30,6 +30,9 @@ public enum CapabilityGroup {
      */
     CORE,
 
+    /** Line primitives wider than one pixel, limited by {@link Caps#maxLineWidth()}. */
+    LINE_WIDTH,
+
     /** A pass writing two or more colour attachments: deferred shading, G-buffers, decals with a normal target. */
     MULTI_TARGET,
 

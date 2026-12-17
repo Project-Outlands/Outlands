@@ -201,6 +201,7 @@ class RenderApiTypesTest {
         assertEquals(Cull.BACK, call.cull(), "the winding is fixed by the contract, so the default can be specific");
         assertEquals(1, call.instances());
         assertNull(call.scissorBox());
+        assertEquals(1.0F, call.lineWidth(), "the ordinary draw uses one-pixel lines");
 
         assertThrows(IllegalArgumentException.class, () -> DrawCall.of(program, null, mesh).blending(null));
         assertThrows(IllegalArgumentException.class,
@@ -210,6 +211,26 @@ class RenderApiTypesTest {
                 () -> new DrawCall(program, null, mesh, Blend.ALPHA, Depth.READ, Cull.BACK, 1, true, null),
                 "scissor enabled with no box would cut everything or nothing, and the two are indistinguishable");
         assertNotNull(pass);
+    }
+
+    @Test
+    void lineWidthIsExplicitAndPreservedByBuilders() {
+        Program program = program();
+        Mesh mesh = mesh();
+        DrawCall plain = DrawCall.of(program, null, mesh);
+        DrawCall thick = plain.withLineWidth(2.5F);
+
+        assertEquals(2.5F, thick.lineWidth());
+        assertEquals(2.5F, thick.blending(Blend.ADDITIVE).lineWidth());
+        assertEquals(2.5F, thick.noDepth().lineWidth());
+        assertEquals(2.5F, thick.withStencil(Stencil.write(1)).lineWidth());
+        assertEquals(2.5F, thick.withBias(new DepthBias(0.0F, -1.0F)).lineWidth());
+        assertEquals(2.5F, thick.withUniforms(null).lineWidth());
+        assertEquals(1.0F, plain.lineWidth(), "the call it came from is untouched");
+
+        assertThrows(IllegalArgumentException.class, () -> plain.withLineWidth(0.5F));
+        assertThrows(IllegalArgumentException.class, () -> plain.withLineWidth(Float.NaN));
+        assertThrows(IllegalArgumentException.class, () -> plain.withLineWidth(Float.POSITIVE_INFINITY));
     }
 
     @Test

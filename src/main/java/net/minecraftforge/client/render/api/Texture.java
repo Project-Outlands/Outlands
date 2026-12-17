@@ -30,6 +30,25 @@ public interface Texture extends AutoCloseable {
      */
     void upload(ByteBuffer pixels, int level);
 
+    /**
+     * Replaces one rectangle of a mip level.
+     *
+     * <p>The rectangle uses the same top-left origin and tightly packed, top-row-first pixel order as
+     * {@link #upload(ByteBuffer, int)}. The base level must already have been uploaded; a region of an uninitialised
+     * texture would otherwise leave every other texel undefined. The upload may happen on any thread and lands before
+     * the next frame that samples the texture.</p>
+     *
+     * @param pixels tightly packed pixels for the rectangle, in this texture's format
+     * @param level  the mip level to update
+     * @param x      the rectangle's left edge, in texels
+     * @param y      the rectangle's top edge, in texels
+     * @param width  the rectangle's width, in texels
+     * @param height the rectangle's height, in texels
+     */
+    default void uploadRegion(ByteBuffer pixels, int level, int x, int y, int width, int height) {
+        throw new UnsupportedOperationException("this texture backend does not implement region uploads");
+    }
+
     /** Releases the image. Deferred to a frame boundary, never immediate. */
     @Override
     void close();
