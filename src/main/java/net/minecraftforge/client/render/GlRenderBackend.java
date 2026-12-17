@@ -45,6 +45,13 @@ public final class GlRenderBackend implements RenderBackend {
     }
 
     @Override
+    public void beforePresent() {
+        if (api != null) {
+            api.beforePresent();
+        }
+    }
+
+    @Override
     public void present() {
         if (api != null) {
             api.endFrame();

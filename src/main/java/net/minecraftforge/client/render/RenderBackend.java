@@ -142,6 +142,15 @@ public interface RenderBackend {
     }
 
     /**
+     * Finishes backend-owned work that must become part of the game's framebuffer before its final blit.
+     *
+     * <p>Called after the game and mods have rendered, but before Minecraft unbinds and copies its framebuffer to the
+     * window. Work recorded here is therefore visible to both presentation and {@code ScreenShotHelper}, unlike work
+     * deferred to {@link #present()} on the default framebuffer.</p>
+     */
+    default void beforePresent() {}
+
+    /**
      * Presents one frame. Called where the GL backend would swap buffers, once per frame.
      *
      * <p>This is deliberately one method rather than a begin/end pair: the only thing the caller knows is "the

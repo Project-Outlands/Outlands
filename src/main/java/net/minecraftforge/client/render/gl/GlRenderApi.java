@@ -101,6 +101,7 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
     private final Map<Integer, List<GlPass>> anchored = new HashMap<>();
     private final Set<GlPass> openPasses = Collections.newSetFromMap(new ConcurrentHashMap<>());
     private final FrameBoundaries.Cursor cursor = new FrameBoundaries.Cursor();
+    private boolean anchorsFlushed;
     private final Map<VertexLayout, GlMesh> fullscreenMeshes = new HashMap<>();
     private @Nullable GlTexture whiteTexture;
     private boolean closed;
@@ -309,20 +310,39 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
     }
 
     /**
-     * Runs every anchor the frame has not reached yet, then retires resources whose owners closed them.
+     * Flushes every anchored pass into the game's current framebuffer before Minecraft copies it to the window.
      *
-     * <p>Called from {@code Display.swapBuffers()}, including the splash renderer's thread before the normal client
-     * render loop starts. The render-thread guard belongs to mod-facing pass/draw recording, not to backend frame
-     * finalization.</p>
+     * <p>This is deliberately separate from {@link #endFrame()}: content drawn after the framebuffer blit would be
+     * visible on screen but absent from vanilla's {@code ScreenShotHelper}, which reads the Minecraft framebuffer
+     * texture.</p>
      */
-    public void endFrame() {
-        if (closed) {
+    public void beforePresent() {
+        if (closed || anchorsFlushed) {
             return;
         }
         try {
             for (int gap : cursor.finish()) {
                 executeAnchored(gap);
             }
+            anchorsFlushed = true;
+        } catch (RuntimeException | Error failure) {
+            anchorsFlushed = false;
+            throw failure;
+        }
+    }
+
+    /**
+     * Retires resources whose owners closed them and resets frame state.
+     *
+     * <p>Called from {@code Display.swapBuffers()}, including the splash renderer's thread before the normal client
+     * render loop starts. If no earlier {@link #beforePresent()} hook ran, anchors are flushed here as a fallback.</p>
+     */
+    public void endFrame() {
+        if (closed) {
+            return;
+        }
+        try {
+            beforePresent();
             for (GlPass pass : List.copyOf(openPasses)) {
                 pass.close();
             }
@@ -330,6 +350,7 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
             anchored.clear();
             runDeletions();
             cursor.reset();
+            anchorsFlushed = false;
         }
     }
 
