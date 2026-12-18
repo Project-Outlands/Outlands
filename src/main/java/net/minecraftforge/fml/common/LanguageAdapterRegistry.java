@@ -22,9 +22,10 @@ import javax.annotation.Nullable;
  * under the same signature, and can be named in an error message. An instance handed over from code makes the same claim
  * in a place nobody can find.
  *
- * <p>Declarations stay data until they are used, because jars are scanned before any coremod is constructed: a provider
- * loaded at scan time would be loaded before the transformers that were going to apply to it exist. Resolution therefore
- * happens at the first lookup, which is still during discovery and therefore still before {@link #freeze()}.
+ * <p>Declarations stay data until they are used, because jars are scanned before discovered coremods are constructed and
+ * before their transformers are registered: a provider loaded at scan time would be loaded before the transformers that
+ * were going to apply to it exist. Resolution therefore happens at the first lookup, which is still during discovery and
+ * therefore still before {@link #freeze()}.
  *
  * <p>A language nobody provides is an error, not a fallback. Until this was changed, the lookup returned the Java
  * adapter for any unknown name, so {@code modLanguage="scala"} without a Scala provider was constructed reflectively as
@@ -74,7 +75,7 @@ public final class LanguageAdapterRegistry {
      * Records the providers a jar declares in its {@code jar} section.
      *
      * <p>Called while the jar is scanned, where two things must not happen: instantiating the provider (jars are scanned
-     * before any coremod exists, so the class would be loaded before the transformers meant for it) and accepting a
+     * before discovered coremods exist, so the class would be loaded before the transformers meant for it) and accepting a
      * second claim to the same language. Both are handled here, the first by only recording the class name.
      *
      * @param declaration the jar section of the jar's {@code mcmod.info}
@@ -157,7 +158,7 @@ public final class LanguageAdapterRegistry {
     /**
      * Turns a declaration into a registered adapter, at the first lookup.
      *
-     * <p>Deferred to here rather than done while the jar was scanned: scanning happens before any coremod is
+     * <p>Deferred to here rather than done while the jar was scanned: scanning happens before discovered coremods are
      * constructed, so a class loaded then would never see the transformers that were going to apply to it. This runs
      * during discovery - containers resolve their language when their metadata is bound - so the registration still
      * lands before {@link #freeze()}, and every later lookup finds it in the registry instead of resolving again.

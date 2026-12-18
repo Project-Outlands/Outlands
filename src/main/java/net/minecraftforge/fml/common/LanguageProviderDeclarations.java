@@ -11,10 +11,10 @@ import javax.annotation.Nullable;
  * What the jars of this instance say about the languages they provide.
  *
  * <p>Pure declarations: a language name, the class that would serve it, and the jar that claims it. Nothing here is
- * loaded or instantiated, and that is deliberate - jars are scanned before any coremod has been constructed, so loading
- * a class at that point would skip whatever transformers the coremods were going to install. A declared provider is
- * therefore turned into an adapter only when something asks for its language, and that resolution goes through
- * {@link LanguageAdapterRegistry#registerLanguageAdapter} like every other adapter.
+ * loaded or instantiated, and that is deliberate - jars are scanned before discovered coremods are constructed, so
+ * loading a class at that point would skip whatever transformers the coremods were going to install. A declared
+ * provider is therefore turned into an adapter only when something asks for its language, and that resolution goes
+ * through {@link LanguageAdapterRegistry#registerLanguageAdapter} like every other adapter.
  *
  * <p>Kept separate from the registry so that "what was declared" and "what can be used" stay distinguishable: the error
  * message for a language nobody provides has to be able to list declarations that exist without implying they work yet.

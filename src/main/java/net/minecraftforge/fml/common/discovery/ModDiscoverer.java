@@ -174,6 +174,8 @@ public final class ModDiscoverer {
     private final Map<String, File> mixinConfigOwners = new HashMap<>();
     /** Bundled library id to the first declaration of it, for the report that two jars bundle different versions. */
     private final ASMDataTable asmDataTable = new ASMDataTable();
+    /** Jars that provide a language. Their code and bundled libraries must be visible before coremods are loaded. */
+    private final Set<File> languageProviderJars = new LinkedHashSet<>();
 
     private List<File> nonModLibs = List.of();
 
@@ -362,6 +364,10 @@ public final class ModDiscoverer {
             } catch (URISyntaxException ignored) { }
         }
 
+        // A provider is a prerequisite, not an ordinary mod: coremods may need the runtime it ships before normal mod
+        // discovery begins. Mount only the jars here; their classes are still loaded on first use.
+        mountLanguageProviders();
+
         // The class index answers from the scans taken above and, for anything this run did not scan, from the cached
         // records. Its order is the loader's own search order - the class path first, then every jar added to the
         // loader as discovery went on - so a name resolves to the class the loader would define for it.
@@ -469,6 +475,7 @@ public final class ModDiscoverer {
                     // manifest keys read below, this is a claim about code that would run before any mod does.
                     if (!declaration.providers().isEmpty()) {
                         LanguageAdapterRegistry.declareProviders(declaration, absolute.getPath());
+                        languageProviderJars.add(absolute);
                     }
                     FMLLog.log.debug("{} declares {}", file.getName(), declaration);
                 }
@@ -544,6 +551,26 @@ public final class ModDiscoverer {
                 coremod,
                 tweaker);
         discoveredFiles.put(absolute, info);
+    }
+
+    /**
+     * Puts provider jars and their declared libraries on the launch class path before discovered coremod plugins load.
+     *
+     * <p>This does not instantiate a provider. It only makes the code available to the two earlier consumers that need
+     * it: a coremod written in the provided language, and the normal language-adapter lookup during container binding.
+     */
+    private void mountLanguageProviders() {
+        for (File provider : languageProviderJars) {
+            try {
+                for (URL library : LibraryManager.earlyLibraryUrls(provider)) {
+                    Launch.classLoader.addURL(library);
+                }
+                Launch.classLoader.addURL(provider.toURI().toURL());
+                FMLLog.log.debug("Mounted language provider {} on the launch class path", provider);
+            } catch (MalformedURLException e) {
+                throw new LoaderException("Could not add language provider " + provider + " to the class path", e);
+            }
+        }
     }
 
     /** @return the jar section of {@code file}, or {@code null} when it declares none */
