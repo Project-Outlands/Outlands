@@ -42,7 +42,6 @@ on:
 
 permissions:
   contents: write
-  pull-requests: write
 
 concurrency:
   group: release
@@ -441,25 +440,6 @@ jobs:
           else
             git branch "$BRANCH" "$TAG"
             git push origin "refs/heads/$BRANCH"
-          fi
-
-      - name: Open forward-port PR
-        if: ${{ !inputs.dry_run && steps.version.outputs.branch != 'main' }}
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          BRANCH: ${{ steps.version.outputs.branch }}
-          VERSION: ${{ steps.version.outputs.version }}
-        run: |
-          set -euo pipefail
-          if gh pr list --head "$BRANCH" --base main --state open --json number --jq 'length' | grep -qv '^0$'; then
-            echo "An open forward-port PR already exists for $BRANCH"
-          else
-            gh pr create \
-              --base main \
-              --head "$BRANCH" \
-              --title "ci: forward-port $BRANCH fixes to main" \
-              --body "Automated forward-port PR after releasing $VERSION. Review and merge when the fixes are ready for the next main-line release."
           fi
 
       - name: Verify release

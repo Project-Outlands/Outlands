@@ -31,23 +31,33 @@ jobs:
         run: |
           set -euo pipefail
           found=0
+          main_tree=$(git rev-parse 'main^{tree}')
           while read -r remote_branch; do
             [ -n "$remote_branch" ] || continue
             branch=${remote_branch#origin/}
-            commits=$(git cherry -v main "$remote_branch" | grep '^+' || true)
-            if [ -z "$commits" ]; then
-              echo "$branch: all fixes are already in main"
-              continue
+
+            # Compare merge results instead of commit history. Squash merges do
+            # not preserve the original commit IDs or patch IDs.
+            if merge_output=$(git merge-tree --write-tree main "$remote_branch" 2>/dev/null); then
+              merged_tree=${merge_output%%$'\n'*}
+              if [ "$merged_tree" = "$main_tree" ]; then
+                echo "$branch: merging into main would not change main"
+                continue
+              fi
+              summary=$(git diff --stat "$main_tree" "$merged_tree")
+              echo "$branch: merging into main would change main"
+            else
+              summary=$(git diff --stat main..."$remote_branch")
+              echo "$branch: merging into main has conflicts; forward-port PR required"
             fi
+
             found=1
-            echo "$branch: missing fixes:"
-            echo "$commits"
             open=$(gh pr list --head "$branch" --base main --state open --json number --jq 'length')
             if [ "$open" != "0" ]; then
               echo "$branch: forward-port PR already exists"
               continue
             fi
-            body=$(printf 'Automated forward-port PR for `%s`.\n\nMissing commits:\n\n```text\n%s\n```\n' "$branch" "$commits")
+            body=$(printf 'Automated forward-port PR for `%s`.\n\nMerge result:\n\n```text\n%s\n```\n' "$branch" "$summary")
             gh pr create \
               --base main \
               --head "$branch" \
