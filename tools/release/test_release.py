@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from release import ReleaseError, normalize_r2_endpoint
+from release import ReleaseError, normalize_content_type, normalize_r2_endpoint
 
 
 SCRIPT = Path(__file__).with_name("release.py")
@@ -155,6 +155,11 @@ class ReleaseValidationTests(unittest.TestCase):
             normalize_r2_endpoint("https://updates.arcseekers.com")
         with self.assertRaises(ReleaseError):
             normalize_r2_endpoint("https://abc.r2.cloudflarestorage.com/outlands-manifest")
+
+    def test_text_content_type_defaults_to_utf8(self) -> None:
+        self.assertEqual(normalize_content_type("text/markdown"), "text/markdown; charset=utf-8")
+        self.assertEqual(normalize_content_type("text/plain; charset=iso-8859-1"), "text/plain; charset=iso-8859-1")
+        self.assertEqual(normalize_content_type("application/json"), "application/json")
 
     def test_main_rejects_patch(self) -> None:
         self.git("tag", "v0.13.0")

@@ -488,6 +488,16 @@ def normalize_r2_endpoint(value: str | None) -> str:
     return endpoint.rstrip("/")
 
 
+def normalize_content_type(content_type: str) -> str:
+    """Declare UTF-8 for text uploads unless the caller selected a charset."""
+    media_type, *parameters = content_type.split(";", 1)
+    if media_type.strip().lower().startswith("text/") and not any(
+        parameter.strip().lower().startswith("charset=") for parameter in parameters
+    ):
+        return f"{content_type.strip()}; charset=utf-8"
+    return content_type
+
+
 def r2_client():
     try:
         import boto3  # type: ignore
@@ -516,7 +526,7 @@ def r2_put(args: argparse.Namespace) -> None:
     client, bucket = r2_client()
     extra: dict[str, str] = {}
     if args.content_type:
-        extra["ContentType"] = args.content_type
+        extra["ContentType"] = normalize_content_type(args.content_type)
     if args.cache_control:
         extra["CacheControl"] = args.cache_control
     client.upload_file(str(Path(args.file).resolve()), bucket, args.key, ExtraArgs=extra or None)
