@@ -155,16 +155,30 @@ jobs:
           SHA: ${{ steps.version.outputs.sha }}
         run: |
           set -euo pipefail
+          git fetch --prune origin
+          sha_tree=$(git rev-parse "$SHA^{tree}")
           missing=0
           while read -r remote_branch; do
             [ -n "$remote_branch" ] || continue
             branch=${remote_branch#origin/}
-            commits=$(git cherry -v "$SHA" "$remote_branch" | grep '^+' || true)
-            if [ -n "$commits" ]; then
-              echo "::error::$branch has fixes that are not forward-ported to main:"
-              echo "$commits"
-              missing=1
+
+            # A maintenance branch is forward-ported when merging it would
+            # leave the main release tree unchanged. This remains accurate for
+            # squash, rebase, and merge commits alike.
+            if merge_output=$(git merge-tree --write-tree "$SHA" "$remote_branch" 2>/dev/null); then
+              merged_tree=${merge_output%%$'\n'*}
+              if [ "$merged_tree" = "$sha_tree" ]; then
+                echo "$branch: all fixes are already in the main release commit"
+                continue
+              fi
+              summary=$(git diff --stat "$sha_tree" "$merged_tree")
+            else
+              summary=$(git diff --stat "$SHA"..."$remote_branch")
             fi
+
+            echo "::error::$branch has fixes that are not forward-ported to main:"
+            echo "$summary"
+            missing=1
           done < <(git branch -r --list 'origin/release/*' | tr -d ' ')
           if [ "$missing" -ne 0 ]; then
             echo "::error::forward-port all maintenance fixes before releasing a new main-line version"
