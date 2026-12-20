@@ -1,5 +1,7 @@
 package net.minecraftforge.client.render.api;
 
+import net.minecraft.util.ResourceLocation;
+
 /**
  * The render surface a mod talks to, whichever backend is drawing.
  *
@@ -9,8 +11,9 @@ package net.minecraftforge.client.render.api;
  *
  * <p><b>Objects are created once, draws are recorded per frame.</b> {@code texture/sampler/target/program/compute/
  * mesh/storage} create objects and may be called from any thread; {@code pass/uniforms/draw} record work and are
- * render-thread only. A mod that creates a texture from a worker is doing something legal; one that draws from a
- * worker is not, and the backend reports it rather than racing.</p>
+ * render-thread only. {@link #importTexture(ResourceLocation)} is the exception: it resolves Minecraft's live texture
+ * state and is render-thread only. A mod that creates a texture from a worker is doing something legal; one that draws
+ * from a worker is not, and the backend reports it rather than racing.</p>
  *
  * <p><b>Never null.</b> {@link #get()} answers in every session, including a backend that offers no API: a mod that
  * probes at {@code preInit} gets an object that refuses by name, rather than a null check it might forget and a
@@ -46,6 +49,21 @@ public interface RenderApi {
 
     /** A texture. */
     Texture texture(TextureDesc desc);
+
+    /**
+     * Borrows a texture currently managed by Minecraft's {@code TextureManager}.
+     *
+     * <p>The returned texture is a non-owning view: {@code TextureManager} keeps ownership of the image, so uploads are
+     * refused and closing the view does not delete the vanilla texture. The view resolves the current texture again
+     * when it is bound, which means resource reloads and animated texture updates are visible without recreating the
+     * view.</p>
+     *
+     * <p>Unlike {@link #texture(TextureDesc)}, this call is render-thread only: it reads the live texture handle and
+     * queries its level-zero metadata. Refused unless {@link CapabilityGroup#VANILLA_TEXTURES} is present.</p>
+     *
+     * @param location the texture resource to borrow
+     */
+    Texture importTexture(ResourceLocation location);
 
     /** A sampler. */
     Sampler sampler(SamplerDesc desc);

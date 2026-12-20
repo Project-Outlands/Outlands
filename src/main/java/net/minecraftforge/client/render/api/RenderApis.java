@@ -1,5 +1,6 @@
 package net.minecraftforge.client.render.api;
 
+import net.minecraft.util.ResourceLocation;
 import net.minecraftforge.client.render.vertex.FrameViews;
 
 import org.apache.logging.log4j.LogManager;
@@ -98,6 +99,11 @@ public final class RenderApis {
         @Override
         public Texture texture(TextureDesc desc) {
             return discard("creating a texture", Inert.TEXTURE);
+        }
+
+        @Override
+        public Texture importTexture(ResourceLocation location) {
+            return discard("importing a vanilla texture", Inert.TEXTURE);
         }
 
         @Override

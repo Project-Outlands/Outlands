@@ -60,6 +60,9 @@ public enum CapabilityGroup {
     /** Sampling this frame's colour or depth: refraction, distortion, blurring what was just drawn. */
     SCENE_INPUTS,
 
+    /** Borrowing textures owned by Minecraft's texture manager, including resource-pack and animated textures. */
+    VANILLA_TEXTURES,
+
     /** Geometry shaders. Rare, and two of the three backends cannot do it at all. */
     GEOMETRY_SHADERS,
 

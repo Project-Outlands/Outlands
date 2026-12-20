@@ -12,6 +12,10 @@ import java.nio.ByteBuffer;
  * <p><b>Uploads are described in the texture's own format.</b> The buffer is tightly packed pixels in
  * {@link TextureDesc#format()}, top row first, and the backend converts layouts and aligns rows itself - a caller that
  * had to know about row padding would be a caller implementing a backend.</p>
+ *
+ * <p><b>Borrowed textures are read-only.</b> A texture returned by
+ * {@link RenderApi#importTexture(net.minecraft.util.ResourceLocation)} is a view of an image owned by Minecraft's
+ * texture manager. Its upload methods are refused and closing the view does not delete the underlying image.</p>
  */
 public interface Texture extends AutoCloseable {
 

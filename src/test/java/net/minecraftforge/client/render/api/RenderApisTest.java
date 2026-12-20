@@ -1,6 +1,7 @@
 package net.minecraftforge.client.render.api;
 
 import net.minecraft.client.renderer.vertex.DefaultVertexFormats;
+import net.minecraft.util.ResourceLocation;
 import net.minecraftforge.client.render.vertex.VertexLayout;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -70,6 +71,7 @@ class RenderApisTest {
         assertNotNull(api.sampler(SamplerDesc.NEAREST));
         assertNotNull(api.storage(new StorageDesc("Particles", 1024, Access.READ_WRITE)));
         assertNotNull(api.compute(new ComputeDesc("#version 430\nvoid main() {}\n")));
+        assertNotNull(api.importTexture(new ResourceLocation("test", "textures/example.png")));
     }
 
     @Test
@@ -167,6 +169,11 @@ class RenderApisTest {
 
         @Override
         public Texture texture(TextureDesc desc) {
+            throw new AssertionError("not used");
+        }
+
+        @Override
+        public Texture importTexture(ResourceLocation location) {
             throw new AssertionError("not used");
         }
 

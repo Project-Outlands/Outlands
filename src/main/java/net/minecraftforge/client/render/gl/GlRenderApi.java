@@ -1,6 +1,9 @@
 package net.minecraftforge.client.render.gl;
 
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.renderer.texture.ITextureObject;
 import net.minecraft.client.renderer.vertex.VertexFormatElement;
+import net.minecraft.util.ResourceLocation;
 import net.minecraftforge.client.render.RenderBackends;
 import net.minecraftforge.client.render.api.AttachmentOp;
 import net.minecraftforge.client.render.api.Blend;
@@ -103,6 +106,7 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
     private final FrameBoundaries.Cursor cursor = new FrameBoundaries.Cursor();
     private boolean anchorsFlushed;
     private final Map<VertexLayout, GlMesh> fullscreenMeshes = new HashMap<>();
+    private final Map<ResourceLocation, GlTexture> importedTextures = new HashMap<>();
     private @Nullable GlTexture whiteTexture;
     private boolean closed;
 
@@ -116,7 +120,7 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
         FloatBuffer lineWidthRange = BufferUtils.createFloatBuffer(2);
         GL11.glGetFloatv(GL12.GL_ALIASED_LINE_WIDTH_RANGE, lineWidthRange);
         float maxLineWidth = Math.max(1.0F, lineWidthRange.get(1));
-        EnumSet<CapabilityGroup> groups = EnumSet.of(CapabilityGroup.CORE);
+        EnumSet<CapabilityGroup> groups = EnumSet.of(CapabilityGroup.CORE, CapabilityGroup.VANILLA_TEXTURES);
         if (maxLineWidth > 1.0F) {
             groups.add(CapabilityGroup.LINE_WIDTH);
         }
@@ -168,6 +172,16 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
     }
 
     @Override
+    public Texture importTexture(ResourceLocation location) {
+        ensureRenderThread("importing a vanilla texture");
+        ensureOpen();
+        if (location == null) {
+            throw new IllegalArgumentException("the imported texture location is null");
+        }
+        return importedTextures.computeIfAbsent(location, ignored -> new GlTexture(this, location));
+    }
+
+    @Override
     public Sampler sampler(SamplerDesc desc) {
         throw UnsupportedCapability.of(CapabilityGroup.SEPARATE_SAMPLER, backendId, "a sampler object");
     }
@@ -193,6 +207,9 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
         if (depth != null && (depth.desc().width() != color.desc().width()
                 || depth.desc().height() != color.desc().height())) {
             throw new IllegalArgumentException("colour and depth attachments must have the same size");
+        }
+        if (color.imported || (depth != null && depth.imported)) {
+            throw new IllegalArgumentException("imported vanilla textures cannot be render targets");
         }
         return new GlTarget(this, desc, color, depth);
     }
@@ -376,6 +393,8 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
             mesh.close();
         }
         fullscreenMeshes.clear();
+        importedTextures.values().forEach(GlTexture::close);
+        importedTextures.clear();
         if (whiteTexture != null) {
             whiteTexture.close();
             whiteTexture = null;
@@ -838,7 +857,9 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
 
     private static final class GlTexture implements Texture {
         private final GlRenderApi api;
-        private final TextureDesc desc;
+        private volatile TextureDesc desc;
+        private final @Nullable ResourceLocation location;
+        private final boolean imported;
         private final ConcurrentLinkedQueue<PendingUpload> pending = new ConcurrentLinkedQueue<>();
         private volatile boolean fullUploadQueued;
         private int id;
@@ -847,8 +868,18 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
         private volatile boolean closed;
 
         private GlTexture(GlRenderApi api, TextureDesc desc) {
+            this(api, desc, null, false);
+        }
+
+        private GlTexture(GlRenderApi api, ResourceLocation location) {
+            this(api, describeImported(location), location, true);
+        }
+
+        private GlTexture(GlRenderApi api, TextureDesc desc, @Nullable ResourceLocation location, boolean imported) {
             this.api = api;
             this.desc = desc;
+            this.location = location;
+            this.imported = imported;
         }
 
         @Override
@@ -858,6 +889,7 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
 
         @Override
         public synchronized void upload(ByteBuffer pixels, int level) {
+            rejectImportedUpload();
             if (closed) {
                 throw new IllegalStateException("the texture is closed");
             }
@@ -868,6 +900,7 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
 
         @Override
         public synchronized void uploadRegion(ByteBuffer pixels, int level, int x, int y, int width, int height) {
+            rejectImportedUpload();
             if (closed) {
                 throw new IllegalStateException("the texture is closed");
             }
@@ -892,6 +925,9 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
         private void ensureCreated() {
             if (closed) {
                 throw new IllegalStateException("the texture is closed");
+            }
+            if (imported) {
+                throw new IllegalStateException("imported vanilla textures cannot be render targets");
             }
             if (created) {
                 applyPending();
@@ -943,10 +979,100 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
         }
 
         private void bind(int unit) {
+            if (closed) {
+                throw new IllegalStateException("the texture is closed");
+            }
+            if (imported) {
+                ResourceLocation location = this.location;
+                if (location == null) {
+                    throw new IllegalStateException("an imported texture has no resource location");
+                }
+                id = resolveTextureId(location);
+                GL13.glActiveTexture(GL13.GL_TEXTURE0 + unit);
+                GL11.glBindTexture(GL11.GL_TEXTURE_2D, id);
+                desc = describeBoundTexture(id);
+                return;
+            }
             ensureCreated();
             GL13.glActiveTexture(GL13.GL_TEXTURE0 + unit);
             GL11.glBindTexture(GL11.GL_TEXTURE_2D, id);
             applySampler(desc.sampler());
+        }
+
+        private void rejectImportedUpload() {
+            if (imported) {
+                throw new UnsupportedOperationException("imported vanilla textures are read-only");
+            }
+        }
+
+        private static TextureDesc describeImported(ResourceLocation location) {
+            int id = resolveTextureId(location);
+            int previous = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
+            GL11.glBindTexture(GL11.GL_TEXTURE_2D, id);
+            try {
+                return describeBoundTexture(id);
+            } finally {
+                GL11.glBindTexture(GL11.GL_TEXTURE_2D, previous);
+            }
+        }
+
+        private static int resolveTextureId(ResourceLocation location) {
+            ITextureObject texture = Minecraft.getMinecraft().getTextureManager().getTexture(location);
+            int id = texture == null ? 0 : texture.getGlTextureId();
+            if (id == 0) {
+                throw new IllegalArgumentException("the vanilla texture has no GL id: " + location);
+            }
+            return id;
+        }
+
+        private static TextureDesc describeBoundTexture(int id) {
+            int width = GL11.glGetTexLevelParameteri(GL11.GL_TEXTURE_2D, 0, GL11.GL_TEXTURE_WIDTH);
+            int height = GL11.glGetTexLevelParameteri(GL11.GL_TEXTURE_2D, 0, GL11.GL_TEXTURE_HEIGHT);
+            if (width <= 0 || height <= 0) {
+                throw new IllegalStateException("the vanilla texture has no level-zero image: " + id);
+            }
+            int internal = GL11.glGetTexLevelParameteri(GL11.GL_TEXTURE_2D, 0, GL11.GL_TEXTURE_INTERNAL_FORMAT);
+            return new TextureDesc(width, height, 1, 1, Dimensions.D2, importedFormat(internal), true,
+                    importedSampler());
+        }
+
+        private static TextureFormat importedFormat(int internal) {
+            return switch (internal) {
+                case GL21.GL_SRGB8_ALPHA8 -> TextureFormat.RGBA8_SRGB;
+                case GL30.GL_R8 -> TextureFormat.R8_UNORM;
+                case GL14.GL_DEPTH_COMPONENT32, GL14.GL_DEPTH_COMPONENT24, GL11.GL_DEPTH_COMPONENT ->
+                        TextureFormat.DEPTH32;
+                default -> TextureFormat.RGBA8_UNORM;
+            };
+        }
+
+        private static SamplerDesc importedSampler() {
+            int min = GL11.glGetTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER);
+            int mag = GL11.glGetTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER);
+            int wrapS = GL11.glGetTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_S);
+            int wrapT = GL11.glGetTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_T);
+            SamplerDesc.Filter minFilter = switch (min) {
+                case GL11.GL_NEAREST, GL11.GL_NEAREST_MIPMAP_NEAREST, GL11.GL_NEAREST_MIPMAP_LINEAR ->
+                        SamplerDesc.Filter.NEAREST;
+                default -> SamplerDesc.Filter.LINEAR;
+            };
+            SamplerDesc.Filter magFilter = mag == GL11.GL_NEAREST
+                    ? SamplerDesc.Filter.NEAREST : SamplerDesc.Filter.LINEAR;
+            SamplerDesc.MipRange mips = switch (min) {
+                case GL11.GL_NEAREST_MIPMAP_NEAREST, GL11.GL_LINEAR_MIPMAP_NEAREST,
+                        GL11.GL_NEAREST_MIPMAP_LINEAR, GL11.GL_LINEAR_MIPMAP_LINEAR ->
+                        new SamplerDesc.MipRange(0, Integer.MAX_VALUE);
+                default -> null;
+            };
+            return new SamplerDesc(minFilter, magFilter, importedWrap(wrapS), importedWrap(wrapT), mips);
+        }
+
+        private static SamplerDesc.Wrap importedWrap(int wrap) {
+            return switch (wrap) {
+                case GL11.GL_REPEAT -> SamplerDesc.Wrap.REPEAT;
+                case GL14.GL_MIRRORED_REPEAT -> SamplerDesc.Wrap.MIRRORED_REPEAT;
+                default -> SamplerDesc.Wrap.CLAMP;
+            };
         }
 
         private static void applySampler(SamplerDesc sampler) {

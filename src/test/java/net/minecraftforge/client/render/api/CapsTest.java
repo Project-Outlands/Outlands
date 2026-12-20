@@ -33,6 +33,18 @@ class CapsTest {
     }
 
     @Test
+    void vanillaTextureImportIsANamedCapabilityRatherThanPartOfCore() {
+        Caps coreOnly = Caps.of("test", EnumSet.of(CapabilityGroup.CORE), 1, 16384, 0);
+        Caps withVanilla = Caps.of("test", EnumSet.of(CapabilityGroup.CORE, CapabilityGroup.VANILLA_TEXTURES),
+                1, 16384, 0);
+
+        assertFalse(coreOnly.supports(CapabilityGroup.VANILLA_TEXTURES));
+        assertTrue(withVanilla.supports(CapabilityGroup.VANILLA_TEXTURES));
+        assertThrows(UnsupportedCapability.class,
+                () -> coreOnly.require(CapabilityGroup.VANILLA_TEXTURES, "importing a resource-pack texture"));
+    }
+
+    @Test
     void requiringAMissingGroupThrowsAndNamesBothTheGroupAndTheBackend() {
         Caps caps = Caps.of("vanilla-gl", Set.of(), 1, 16384, 0);
 
