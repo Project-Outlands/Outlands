@@ -8,6 +8,7 @@ import net.minecraft.block.material.Material;
 import net.minecraft.block.properties.IProperty;
 import net.minecraft.block.properties.PropertyBool;
 import net.minecraft.block.properties.PropertyEnum;
+import net.minecraft.block.properties.PropertyHelper;
 import net.minecraft.block.properties.PropertyInteger;
 import net.minecraft.block.state.BlockStateBase;
 import net.minecraft.block.state.BlockStateContainer;
@@ -15,6 +16,8 @@ import net.minecraft.block.state.IBlockState;
 import net.minecraft.util.IStringSerializable;
 import org.junit.jupiter.api.Test;
 
+import com.google.common.base.Optional;
+import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.Lists;
 import com.google.common.collect.Maps;
@@ -51,6 +54,7 @@ class BlockStateNeighbourhoodTest
     private static final PropertyBool POWERED = PropertyBool.create("powered");
     private static final PropertyInteger AGE = PropertyInteger.create("age", 0, 2);
     private static final PropertyEnum<Shape> SHAPE = PropertyEnum.create("shape", Shape.class);
+    private static final DuplicateProperty DUPLICATE = new DuplicateProperty("variant", 1, 99, 2, 99);
 
     /**
      * No real {@link Block}: constructing one reads {@code SoundType.STONE}, which pulls in SoundEvents and the sound
@@ -60,6 +64,68 @@ class BlockStateNeighbourhoodTest
     private static BlockStateContainer container()
     {
         return new BlockStateContainer(null, POWERED, AGE, SHAPE);
+    }
+
+    @Test
+    void duplicateAllowedValuesKeepTheRawStateListAndUseOneGridCellPerValue()
+    {
+        BlockStateContainer container = new BlockStateContainer(null, DUPLICATE);
+
+        assertEquals(4, container.getValidStates().size());
+        assertEquals(ImmutableList.of(1, 99, 2, 99), DUPLICATE.getAllowedValues());
+        for (int i = 0; i < DUPLICATE.getAllowedValues().size(); ++i)
+        {
+            assertEquals(DUPLICATE.getAllowedValues().get(i), container.getValidStates().get(i).getValue(DUPLICATE));
+        }
+    }
+
+    @Test
+    void duplicateAllowedValuesUseTheLastStateAsTheCanonicalNeighbour()
+    {
+        BlockStateContainer container = new BlockStateContainer(null, DUPLICATE);
+        IBlockState firstPlaceholder = container.getValidStates().get(1);
+        IBlockState lastPlaceholder = container.getValidStates().get(3);
+
+        assertNotSame(firstPlaceholder, lastPlaceholder);
+        assertSame(lastPlaceholder, container.getBaseState().withProperty(DUPLICATE, 99));
+        assertSame(lastPlaceholder, firstPlaceholder.withProperty(DUPLICATE, 1).withProperty(DUPLICATE, 99));
+    }
+
+    @Test
+    void everyStateCanReachEveryDistinctValueWhenAllowedValuesContainDuplicates()
+    {
+        BlockStateContainer container = new BlockStateContainer(null, DUPLICATE);
+
+        for (IBlockState state : container.getValidStates())
+        {
+            for (int value : ImmutableList.of(1, 99, 2))
+            {
+                IBlockState target = state.withProperty(DUPLICATE, value);
+                assertEquals(value, target.getValue(DUPLICATE));
+                assertTrue(container.getValidStates().contains(target));
+            }
+        }
+    }
+
+    @Test
+    void duplicateValuesAlsoWorkInACartesianProductWithAnotherProperty()
+    {
+        BlockStateContainer container = new BlockStateContainer(null, DUPLICATE, POWERED);
+
+        assertEquals(8, container.getValidStates().size());
+        for (IBlockState state : container.getValidStates())
+        {
+            for (int value : ImmutableList.of(1, 99, 2))
+            {
+                for (boolean powered : ImmutableList.of(false, true))
+                {
+                    IBlockState target = state.withProperty(DUPLICATE, value).withProperty(POWERED, powered);
+                    assertEquals(value, target.getValue(DUPLICATE));
+                    assertEquals(powered, target.getValue(POWERED));
+                    assertTrue(container.getValidStates().contains(target));
+                }
+            }
+        }
     }
 
     @Test
@@ -312,6 +378,43 @@ class BlockStateNeighbourhoodTest
     private static <T extends Comparable<T>> IBlockState withProperty(IBlockState state, IProperty<?> property, Object value)
     {
         return state.withProperty((IProperty<T>) property, (T) value);
+    }
+
+    static final class DuplicateProperty extends PropertyHelper<Integer>
+    {
+        private final ImmutableList<Integer> values;
+
+        DuplicateProperty(String name, Integer... values)
+        {
+            super(name, Integer.class);
+            this.values = ImmutableList.copyOf(values);
+        }
+
+        @Override
+        public ImmutableList<Integer> getAllowedValues()
+        {
+            return this.values;
+        }
+
+        @Override
+        public Optional<Integer> parseValue(String name)
+        {
+            for (Integer value : this.values)
+            {
+                if (value.toString().equals(name))
+                {
+                    return Optional.of(value);
+                }
+            }
+
+            return Optional.absent();
+        }
+
+        @Override
+        public String getName(Integer value)
+        {
+            return value.toString();
+        }
     }
 
     /** Minimal unlisted property, the enum-free shape Forge's own tests use. */

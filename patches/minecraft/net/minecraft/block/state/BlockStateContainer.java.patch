@@ -30,7 +30,7 @@
          this.block = blockIn;
          Map < String, IProperty<? >> map = Maps.newHashMap();
  
-@@ -67,22 +80,20 @@
+@@ -67,23 +80,16 @@
          }
  
          this.properties = ImmutableSortedMap.copyOf(map);
@@ -49,16 +49,14 @@
          }
  
 -        for (BlockStateContainer.StateImplementation blockstatecontainer$stateimplementation1 : list1)
-+        this.neighbourhood = new Neighbourhood(this, list1);
-+
-+        for (int i = 0; i < list1.size(); ++i)
-         {
+-        {
 -            blockstatecontainer$stateimplementation1.buildPropertyValueTable(map2);
-+            list1.get(i).setNeighbourhood(this.neighbourhood, i);
-         }
+-        }
++        this.neighbourhood = new Neighbourhood(this, list1);
  
          this.validStates = ImmutableList.<IBlockState>copyOf(list1);
-@@ -164,12 +175,43 @@
+     }
+@@ -164,12 +170,43 @@
              private final Block block;
              private final ImmutableMap < IProperty<?>, Comparable<? >> properties;
              protected ImmutableTable < IProperty<?>, Comparable<?>, IBlockState > propertyValueTable;
@@ -102,7 +100,7 @@
  
              @Override
              public Collection < IProperty<? >> getPropertyKeys()
-@@ -207,7 +249,20 @@
+@@ -207,7 +244,20 @@
                  }
                  else
                  {
@@ -124,7 +122,7 @@
  
                      if (iblockstate == null)
                      {
-@@ -249,9 +304,33 @@
+@@ -249,9 +299,33 @@
              @Override
              public int hashCode()
              {
@@ -161,7 +159,7 @@
              public void buildPropertyValueTable(Map < Map < IProperty<?>, Comparable<? >> , BlockStateContainer.StateImplementation > map)
              {
                  if (this.propertyValueTable != null)
-@@ -528,5 +607,221 @@
+@@ -528,5 +602,232 @@
              {
                  return this.block.getBlockFaceShape(worldIn, this, pos, facing);
              }
@@ -295,7 +293,12 @@
 +
 +                for (Comparable<?> value : property.getAllowedValues())
 +                {
-+                    values.put(value, index++);
++                    // IProperty exposes a Collection, so duplicate values are legal. The raw list stays intact for
++                    // metadata mappings, while the grid indexes each distinct value only once.
++                    if (!values.containsKey(value))
++                    {
++                        values.put(value, index++);
++                    }
 +                }
 +
 +                int axis = values.size();
@@ -318,17 +321,23 @@
 +            {
 +                int index = this.indexOf(state.getProperties());
 +
-+                if (index < 0 || index >= size || this.states[index] != null)
++                if (index < 0 || index >= size)
 +                {
 +                    throw new IllegalStateException("Block state " + state + " does not fit the property grid of " + container);
 +                }
 +
++                // Duplicate values create several states for one grid cell. Vanilla's LinkedHashMap kept the
++                // last state as the canonical neighbour target, so preserve that behaviour here.
++                state.setNeighbourhood(this, index);
 +                this.states[index] = state;
 +            }
 +
-+            if (created.size() != size)
++            for (IBlockState state : this.states)
 +            {
-+                throw new IllegalStateException("Expected " + size + " block states for " + container + ", but got " + created.size());
++                if (state == null)
++                {
++                    throw new IllegalStateException("Block state grid of " + container + " is incomplete");
++                }
 +            }
 +        }
 +
