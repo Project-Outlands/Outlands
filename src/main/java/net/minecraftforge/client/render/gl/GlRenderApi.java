@@ -2,6 +2,8 @@ package net.minecraftforge.client.render.gl;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.texture.ITextureObject;
+import net.minecraft.client.renderer.texture.SimpleTexture;
+import net.minecraft.client.renderer.texture.TextureManager;
 import net.minecraft.client.renderer.vertex.VertexFormatElement;
 import net.minecraft.util.ResourceLocation;
 import net.minecraftforge.client.render.RenderBackends;
@@ -1017,8 +1019,19 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
         }
 
         private static int resolveTextureId(ResourceLocation location) {
-            ITextureObject texture = Minecraft.getMinecraft().getTextureManager().getTexture(location);
-            int id = texture == null ? 0 : texture.getGlTextureId();
+            TextureManager manager = Minecraft.getMinecraft().getTextureManager();
+            ITextureObject texture = manager.getTexture(location);
+            if (texture == null) {
+                texture = new SimpleTexture(location);
+                if (!manager.loadTexture(location, texture)) {
+                    throw new IllegalArgumentException("could not load the vanilla texture: " + location);
+                }
+            } else if (texture.getGlTextureId() == 0) {
+                if (!manager.loadTexture(location, texture)) {
+                    throw new IllegalArgumentException("could not load the vanilla texture: " + location);
+                }
+            }
+            int id = texture.getGlTextureId();
             if (id == 0) {
                 throw new IllegalArgumentException("the vanilla texture has no GL id: " + location);
             }
