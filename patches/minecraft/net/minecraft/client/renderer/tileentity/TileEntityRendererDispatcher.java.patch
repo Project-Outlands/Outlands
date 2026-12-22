@@ -1,15 +1,42 @@
 --- before/net/minecraft/client/renderer/tileentity/TileEntityRendererDispatcher.java
 +++ after/net/minecraft/client/renderer/tileentity/TileEntityRendererDispatcher.java
-@@ -92,7 +92,7 @@
+@@ -92,7 +92,34 @@
      @Nullable
      public <T extends TileEntity> TileEntitySpecialRenderer<T> getRenderer(@Nullable TileEntity tileEntityIn)
      {
 -        return tileEntityIn == null ? null : this.getRenderer((Class <? extends TileEntity >)tileEntityIn.getClass());
 +        return tileEntityIn == null || tileEntityIn.isInvalid() ? null : this.getRenderer(tileEntityIn.getClass()); // Forge: fix MC-123363
++    }
++
++    /**
++     * Whether either the portable API registry or the legacy renderer map can handle this tile entity.
++     */
++    public boolean hasRenderer(@Nullable TileEntity tileEntityIn)
++    {
++        return tileEntityIn != null && !tileEntityIn.isInvalid()
++            && (net.minecraftforge.client.render.registry.TileEntityRenderRegistry.hasRenderer(tileEntityIn.getClass())
++                || this.getRenderer(tileEntityIn) != null);
++    }
++
++    /**
++     * Whether the active renderer belongs in the global tile entity list rather than a compiled chunk list.
++     */
++    public boolean isGlobalRenderer(@Nullable TileEntity tileEntityIn)
++    {
++        if (tileEntityIn == null || tileEntityIn.isInvalid())
++        {
++            return false;
++        }
++        if (net.minecraftforge.client.render.registry.TileEntityRenderRegistry.hasRenderer(tileEntityIn.getClass()))
++        {
++            return net.minecraftforge.client.render.registry.TileEntityRenderRegistry.isGlobalRenderer(tileEntityIn.getClass());
++        }
++        TileEntitySpecialRenderer<TileEntity> renderer = this.getRenderer(tileEntityIn);
++        return renderer != null && renderer.isGlobalRenderer(tileEntityIn);
      }
  
      public void prepare(
-@@ -119,13 +119,17 @@
+@@ -119,13 +146,17 @@
      {
          if (tileentityIn.getDistanceSq(this.entityX, this.entityY, this.entityZ) < tileentityIn.getMaxRenderDistanceSquared())
          {
@@ -27,7 +54,20 @@
              this.render(
                  tileentityIn,
                  blockpos.getX() - staticPlayerX,
-@@ -158,6 +162,9 @@
+@@ -152,12 +183,22 @@
+         TileEntity tileEntityIn, double x, double y, double z, float partialTicks, int destroyStage, float p_192854_10_
+     )
+     {
++        if (net.minecraftforge.client.render.registry.TileEntityRenderRegistry.render(
++            tileEntityIn, x, y, z, partialTicks, destroyStage, p_192854_10_,
++            net.minecraftforge.client.MinecraftForgeClient.getRenderPass()))
++        {
++            return;
++        }
++
+         TileEntitySpecialRenderer<TileEntity> tileentityspecialrenderer = this.getRenderer(tileEntityIn);
+ 
+         if (tileentityspecialrenderer != null)
          {
              try
              {
@@ -37,7 +77,7 @@
                  tileentityspecialrenderer.render(tileEntityIn, x, y, z, partialTicks, destroyStage, p_192854_10_);
              }
              catch (Throwable throwable)
-@@ -183,5 +190,54 @@
+@@ -183,5 +224,54 @@
      public FontRenderer getFontRenderer()
      {
          return this.fontRenderer;

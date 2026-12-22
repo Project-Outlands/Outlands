@@ -29,6 +29,8 @@ import net.minecraft.client.renderer.tileentity.TileEntityRendererDispatcher;
 import net.minecraft.client.renderer.tileentity.TileEntitySpecialRenderer;
 import net.minecraft.client.settings.KeyBinding;
 import net.minecraft.tileentity.TileEntity;
+import net.minecraftforge.client.render.registry.ApiTileEntityRenderer;
+import net.minecraftforge.client.render.registry.TileEntityRenderRegistry;
 import net.minecraftforge.fml.common.registry.GameRegistry;
 
 import java.util.Map;
@@ -55,6 +57,32 @@ public class ClientRegistry
     {
         TileEntityRendererDispatcher.instance.renderers.put(tileEntityClass, specialRenderer);
         specialRenderer.setRendererDispatcher(TileEntityRendererDispatcher.instance);
+    }
+
+    /**
+     * Registers a tile entity renderer that draws through the portable render API.
+     *
+     * <p>The API renderer takes precedence over a legacy special renderer while a render API is installed. With no
+     * API installed, the dispatcher keeps using the legacy renderer.</p>
+     *
+     * @param tileEntityClass the exact tile entity class to register
+     * @param renderer        the API renderer
+     */
+    public static <T extends TileEntity> void bindTileEntityRenderer(Class<T> tileEntityClass, ApiTileEntityRenderer<? super T> renderer)
+    {
+        TileEntityRenderRegistry.register(tileEntityClass, renderer);
+    }
+
+    /**
+     * Registers an API tile entity renderer and selects whether it uses the global tile entity list.
+     *
+     * @param tileEntityClass the exact tile entity class to register
+     * @param global          true for the global list, false for the compiled chunk list
+     * @param renderer        the API renderer
+     */
+    public static <T extends TileEntity> void bindTileEntityRenderer(Class<T> tileEntityClass, boolean global, ApiTileEntityRenderer<? super T> renderer)
+    {
+        TileEntityRenderRegistry.register(tileEntityClass, global, renderer);
     }
 
     public static void registerKeyBinding(KeyBinding key)
