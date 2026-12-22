@@ -510,6 +510,12 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
                     srcAlpha = GL11.GL_ONE;
                     dstAlpha = GL11.GL_ONE;
                 }
+                case ADDITIVE_ALPHA -> {
+                    srcColor = GL11.GL_SRC_ALPHA;
+                    dstColor = GL11.GL_ONE;
+                    srcAlpha = GL11.GL_SRC_ALPHA;
+                    dstAlpha = GL11.GL_ONE;
+                }
                 case SUBTRACT -> {
                     srcColor = GL11.GL_ONE;
                     dstColor = GL11.GL_ONE;

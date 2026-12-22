@@ -214,6 +214,17 @@ class RenderApiTypesTest {
     }
 
     @Test
+    void additiveAlphaBlendIsPreservedByDrawBuilders() {
+        DrawCall plain = DrawCall.of(program(), null, mesh());
+        DrawCall glowing = plain.blending(Blend.ADDITIVE_ALPHA);
+
+        assertEquals(Blend.ADDITIVE_ALPHA, glowing.blend());
+        assertEquals(Blend.ADDITIVE_ALPHA, glowing.noDepth().blend());
+        assertEquals(Blend.ADDITIVE_ALPHA, glowing.withLineWidth(2.0F).blend());
+        assertEquals(Blend.REPLACE, plain.blend(), "the original draw is untouched");
+    }
+
+    @Test
     void lineWidthIsExplicitAndPreservedByBuilders() {
         Program program = program();
         Mesh mesh = mesh();
