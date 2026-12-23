@@ -114,6 +114,26 @@ class TileEntityRenderRegistryTest {
     }
 
     @Test
+    void contextWritesIntoCallerSuppliedMatrices() {
+        FrameView frame = frameWithCamera();
+        TileEntityRenderContext context = new TileEntityRenderContext(installApi(frame), frame,
+                new BlockPos(1, 2, 3), 2, 3, 4, 0, -1, 1, 0);
+        Matrix4f modelView = new Matrix4f();
+        Matrix4f modelViewProjection = new Matrix4f();
+
+        assertSame(modelView, context.modelView(modelView));
+        assertSame(modelViewProjection, context.modelViewProjection(modelViewProjection));
+        assertEquals(2.0F, modelView.m30(), 0.0F);
+        assertEquals(3.0F, modelView.m31(), 0.0F);
+        assertEquals(4.0F, modelView.m32(), 0.0F);
+        assertEquals(2.0F, modelViewProjection.m30(), 0.0F);
+        assertEquals(3.0F, modelViewProjection.m31(), 0.0F);
+        assertEquals(4.0F, modelViewProjection.m32(), 0.0F);
+        assertThrows(NullPointerException.class, () -> context.modelView(null));
+        assertThrows(NullPointerException.class, () -> context.modelViewProjection(null));
+    }
+
+    @Test
     void contextExplainsWhyWorldMatricesAreUnavailableBeforeTheCameraExists() {
         FrameView frame = new FrameView(1, 0, 0, 0, new Rect(0, 0, 800, 600), null, null);
         TileEntityRenderContext context = new TileEntityRenderContext(installApi(frame), frame,

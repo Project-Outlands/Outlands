@@ -7,6 +7,8 @@ import net.minecraftforge.client.render.api.RenderApi;
 import org.joml.Matrix4f;
 import org.jspecify.annotations.Nullable;
 
+import java.util.Objects;
+
 /**
  * The explicit state supplied to an {@link ApiTileEntityRenderer}.
  *
@@ -55,8 +57,19 @@ public record TileEntityRenderContext(RenderApi api, FrameView frame, BlockPos p
      * @throws IllegalStateException if the frame has no world camera
      */
     public Matrix4f modelView() {
+        return modelView(new Matrix4f());
+    }
+
+    /**
+     * Writes the camera-relative model-view matrix into {@code destination}.
+     *
+     * @return {@code destination}, for chaining
+     * @throws IllegalStateException if the frame has no world camera
+     */
+    public Matrix4f modelView(Matrix4f destination) {
         Camera camera = requiredCamera();
-        return new Matrix4f().set(camera.view()).translate((float) x, (float) y, (float) z);
+        Objects.requireNonNull(destination, "destination");
+        return destination.set(camera.view()).translate((float) x, (float) y, (float) z);
     }
 
     /**
@@ -65,8 +78,19 @@ public record TileEntityRenderContext(RenderApi api, FrameView frame, BlockPos p
      * @throws IllegalStateException if the frame has no world camera
      */
     public Matrix4f modelViewProjection() {
+        return modelViewProjection(new Matrix4f());
+    }
+
+    /**
+     * Writes the camera-relative model-view-projection matrix into {@code destination}.
+     *
+     * @return {@code destination}, for chaining
+     * @throws IllegalStateException if the frame has no world camera
+     */
+    public Matrix4f modelViewProjection(Matrix4f destination) {
         Camera camera = requiredCamera();
-        return new Matrix4f().set(camera.viewProjection()).translate((float) x, (float) y, (float) z);
+        Objects.requireNonNull(destination, "destination");
+        return destination.set(camera.viewProjection()).translate((float) x, (float) y, (float) z);
     }
 
     private Camera requiredCamera() {

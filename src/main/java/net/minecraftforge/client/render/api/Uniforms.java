@@ -1,6 +1,9 @@
 package net.minecraftforge.client.render.api;
 
+import org.joml.Matrix4fc;
 import org.jspecify.annotations.Nullable;
+
+import java.util.Objects;
 
 /**
  * The values one draw sends to its program, written by name.
@@ -23,6 +26,19 @@ public interface Uniforms {
 
     /** A {@code mat4}, as 16 floats in column-major order - the order GL and both backends already use. */
     Uniforms mat4(String name, float[] value);
+
+    /**
+     * The same matrix, read directly from JOML.
+     *
+     * <p>The default implementation converts to the canonical sixteen-float representation. Backends may override it
+     * to copy straight into their own storage without an intermediate array visible to the caller.</p>
+     *
+     * @param value the matrix to copy
+     */
+    default Uniforms mat4(String name, Matrix4fc value) {
+        Objects.requireNonNull(value, "value");
+        return mat4(name, value.get(new float[16]));
+    }
 
     Uniforms vec4(String name, float x, float y, float z, float w);
 

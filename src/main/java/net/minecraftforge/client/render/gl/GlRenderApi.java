@@ -53,6 +53,7 @@ import net.minecraftforge.client.render.vertex.FrameViews;
 import net.minecraftforge.client.render.vertex.VertexLayout;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
+import org.joml.Matrix4fc;
 import org.jspecify.annotations.Nullable;
 import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.ARBDrawBuffers;
@@ -79,6 +80,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
@@ -755,6 +757,15 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
                 throw new IllegalArgumentException("a mat4 has 16 floats, not " + value.length);
             }
             values.put(name, value.clone());
+            return this;
+        }
+
+        @Override
+        public Uniforms mat4(String name, Matrix4fc value) {
+            Objects.requireNonNull(value, "value");
+            float[] copy = new float[16];
+            value.get(copy);
+            values.put(name, copy);
             return this;
         }
 
