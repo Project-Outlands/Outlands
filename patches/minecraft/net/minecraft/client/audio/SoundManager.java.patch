@@ -8,7 +8,25 @@
          }
          catch (SoundSystemException soundsystemexception)
          {
-@@ -93,6 +94,7 @@
+@@ -76,6 +77,16 @@
+         }
+     }
+-
++
++    public top.outlands.harmonia.api.AudioEngine getAudioEngine()
++    {
++        return this.sndSystem == null ? null : this.sndSystem.getAudioEngine();
++    }
++
++    public boolean isAudioLoaded()
++    {
++        return this.loaded;
++    }
++
+     public void reloadSoundSystem()
+     {
+         UNABLE_TO_PLAY.clear();
+@@ -93,6 +104,7 @@
  
          this.unloadSoundSystem();
          this.loadSoundSystem();
@@ -16,7 +34,20 @@
      }
  
      private synchronized void loadSoundSystem()
-@@ -202,6 +204,7 @@
+@@ -134,11 +146,12 @@
+                                 }
+                             }
+                         });
++                        top.outlands.harmonia.minecraft.bridge.MinecraftAudioInstaller.install();
+                         SoundManager.this.sndSystem = SoundManager.this.new SoundSystemStarterThread();
+                         SoundManager.this.loaded = true;
+                         SoundManager.this.sndSystem.setMasterVolume(SoundManager.this.options.getSoundLevel(SoundCategory.MASTER));
+                         SoundManager.LOGGER.info(SoundManager.LOG_MARKER, "Sound engine started");
+                     }
+                 }, "Sound Library Loader").start();
+             }
+             catch (RuntimeException runtimeexception)
+@@ -202,6 +215,7 @@
                  this.sndSystem.stop(s);
              }
  
@@ -24,7 +55,7 @@
              this.playingSounds.clear();
              this.delayedSounds.clear();
              this.tickableSounds.clear();
-@@ -334,6 +337,9 @@
+@@ -334,6 +348,9 @@
      {
          if (this.loaded)
          {
@@ -34,7 +65,7 @@
              SoundEventAccessor soundeventaccessor = p_sound.createAccessor(this.sndHandler);
              ResourceLocation resourcelocation = p_sound.getSoundLocation();
  
-@@ -408,6 +414,7 @@
+@@ -408,6 +425,7 @@
                                      p_sound.getAttenuationType().getTypeInt(),
                                      f
                                  );
@@ -42,7 +73,7 @@
                              }
                              else
                              {
-@@ -424,6 +431,7 @@
+@@ -424,6 +442,7 @@
                                      p_sound.getAttenuationType().getTypeInt(),
                                      f
                                  );
@@ -50,7 +81,7 @@
                              }
  
                              LOGGER.debug(LOG_MARKER, "Playing sound {} for event {} as channel {}", sound.getSoundLocation(), resourcelocation, s);
-@@ -521,6 +529,11 @@
+@@ -521,6 +540,11 @@
      }
  
      public void setListener(EntityPlayer player, float p_148615_2_)

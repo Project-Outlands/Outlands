@@ -1,8 +1,10 @@
 package top.outlands.gradle.helpers.tasks
 
 import groovy.json.JsonSlurper
+import groovy.xml.XmlSlurper
 import org.gradle.api.GradleException
 import org.gradle.api.artifacts.Configuration
+import org.xml.sax.SAXException
 
 import java.security.MessageDigest
 import java.text.SimpleDateFormat
@@ -61,10 +63,13 @@ class Util {
 			]
 			def key = art.group + ':' + art.name
 			def folder = "${art.group.replace('.', '/')}/${art.name}/${art.version}/"
-			def filename = "${art.name}-${art.version}"
-			if (art.classifier != null)
-				filename += "-${art.classifier}"
-			filename += ".${art.extension}"
+			// Snapshot repositories publish timestamped filenames while the resolved module version stays
+			// '-SNAPSHOT'. Resolve the remote filename from Maven metadata; a local Maven cache may expose
+			// the same artifact under the non-timestamped '-SNAPSHOT.jar' name.
+			def filename = art.file.name
+			if (art.version.endsWith('-SNAPSHOT')) {
+				filename = resolveSnapshotFilename(art.group, art.name, art.version, art.classifier, art.extension) ?: filename
+			}
 			def path = "${folder}${filename}"
 			def url = getNativeURL(path, filename)
 			//TODO remove when Mojang launcher is updated
@@ -160,6 +165,42 @@ class Util {
 
 	/** path -> the base url that answered for it, so one build probes each artifact once. */
 	private static final Map<String, String> nativeUrls = [:]
+
+	/**
+	 * Finds the timestamped filename for a Maven snapshot artifact. Launcher metadata needs a concrete URL,
+	 * while Gradle may have resolved the artifact from mavenLocal() under the plain '-SNAPSHOT' filename.
+	 */
+	private static String resolveSnapshotFilename(String group, String name, String version, String classifier, String extension) {
+		String groupPath = group.replace('.', '/')
+		for (String base : LAUNCHER_REPOSITORIES) {
+			def connection = "${base}${groupPath}/${name}/${version}/maven-metadata.xml".toURL().openConnection()
+			connection.connectTimeout = 10000
+			connection.readTimeout = 10000
+			try {
+				if (connection.responseCode != 200) continue
+				String resolved = null
+				connection.inputStream.withCloseable { input ->
+					def metadata = new XmlSlurper().parse(input)
+					def versioning = metadata.children().find { it.name() == 'versioning' }
+					def snapshotVersions = versioning?.children()?.find { it.name() == 'snapshotVersions' }
+					def snapshotVersion = snapshotVersions?.children()?.findAll { it.name() == 'snapshotVersion' }?.find { node ->
+						def classifierNode = node.children().find { it.name() == 'classifier' }
+						def extensionNode = node.children().find { it.name() == 'extension' }
+						(classifierNode?.text() ?: '') == (classifier ?: '') && extensionNode?.text() == extension
+					}
+					if (snapshotVersion != null) {
+						def valueNode = snapshotVersion.children().find { it.name() == 'value' }
+						String suffix = classifier == null ? '' : "-${classifier}"
+						resolved = "${name}-${valueNode.text()}${suffix}.${extension}"
+					}
+				}
+				if (resolved != null) return resolved
+			} catch (IOException | SAXException | IllegalStateException ignored) {
+				// Try the next launcher repository.
+			}
+		}
+		return null
+	}
 
 	static def getNativeURL(path, filename) {
 		String known = nativeUrls.get(path)

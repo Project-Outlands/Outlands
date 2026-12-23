@@ -12,6 +12,9 @@ configurations {
     // verifyNoStaleLibraries.
     configureEach {
         exclude group: 'org.lwjgl.lwjgl'
+        // Harmonia's legacy-api supplies the paulscode.sound.* API. Keeping the vanilla jars here would
+        // put two copies of the same classes on the dev and launch classpaths.
+        exclude group: 'com.paulscode'
         exclude group: 'com.ibm.icu', module: 'icu4j-core-mojang'
         // fat jar holding netty 4.1.9 next to the split 4.2 modules: NoSuchMethodError in Bootstrap.init
         exclude group: 'io.netty', module: 'netty-all'
@@ -62,6 +65,23 @@ dependencies {
         classifiersFor(module).each { classifier ->
             lwjglNatives "org.lwjgl:$module:$props.lwjgl_version:$classifier"
         }
+    }
+
+    // Harmonia is published as several small modules. The installer configuration is deliberately
+    // non-transitive, so list the runtime closure explicitly instead of relying on runtime's POM.
+    [
+        'api',
+        'spi',
+        'codec-api',
+        'codec-ogg',
+        'codec-wav',
+        'core',
+        'backend-openal',
+        'legacy-api',
+        'runtime',
+        'minecraft-1.12.2',
+    ].each { module ->
+        installer "top.outlands.harmonia:${module}:${props.harmonia_version}"
     }
 
     // Config formats. These are loader-level libraries, so they belong on the launcher classpath rather than inside
