@@ -365,6 +365,26 @@ class RenderApiTypesTest {
     }
 
     @Test
+    void colorWriteMaskIsExplicitAndPreservedByBuilders() {
+        Program program = program();
+        Mesh mesh = mesh();
+        DrawCall plain = new DrawCall(program, null, mesh, Blend.ALPHA, Depth.READ_WRITE, Cull.BACK,
+                1, false, null);
+
+        assertEquals(ColorWriteMask.ALL, plain.colorWriteMask());
+        DrawCall depthOnly = plain.withColorWriteMask(ColorWriteMask.NONE);
+        assertEquals(ColorWriteMask.NONE, depthOnly.colorWriteMask());
+        assertEquals(ColorWriteMask.NONE, depthOnly.blending(Blend.ADDITIVE).colorWriteMask());
+        assertEquals(ColorWriteMask.NONE, depthOnly.noDepth().colorWriteMask());
+        assertEquals(ColorWriteMask.NONE, depthOnly.withStencil(Stencil.write(1)).colorWriteMask());
+        assertEquals(ColorWriteMask.NONE, depthOnly.withBias(new DepthBias(0.0F, -1.0F)).colorWriteMask());
+        assertEquals(ColorWriteMask.NONE, depthOnly.withUniforms(null).colorWriteMask());
+        assertEquals(ColorWriteMask.NONE, depthOnly.withLineWidth(2.0F).colorWriteMask());
+        assertEquals(ColorWriteMask.ALL, plain.colorWriteMask(), "the call it came from is untouched");
+        assertThrows(IllegalArgumentException.class, () -> plain.withColorWriteMask(null));
+    }
+
+    @Test
     void aDrawSaysWhetherItHasStencilStateAndABias() {
         Program program = program();
         Mesh mesh = mesh();

@@ -20,7 +20,8 @@ import org.jspecify.annotations.Nullable;
  */
 public record DrawCall(Program program, Uniforms uniforms, Mesh mesh, Blend blend, Depth depth, Cull cull,
                        int instances, boolean scissor, Rect scissorBox,
-                       @Nullable Stencil stencil, @Nullable DepthBias bias, float lineWidth) {
+                       @Nullable Stencil stencil, @Nullable DepthBias bias, float lineWidth,
+                       ColorWriteMask colorWriteMask) {
 
     public DrawCall {
         if (program == null || mesh == null) {
@@ -28,6 +29,9 @@ public record DrawCall(Program program, Uniforms uniforms, Mesh mesh, Blend blen
         }
         if (blend == null || depth == null || cull == null) {
             throw new IllegalArgumentException("a draw needs a blend mode, a depth mode and a cull mode");
+        }
+        if (colorWriteMask == null) {
+            throw new IllegalArgumentException("a draw needs a color write mask");
         }
         if (instances < 1) {
             throw new IllegalArgumentException("a draw draws at least one instance, got " + instances);
@@ -52,7 +56,16 @@ public record DrawCall(Program program, Uniforms uniforms, Mesh mesh, Blend blen
     public DrawCall(Program program, Uniforms uniforms, Mesh mesh, Blend blend, Depth depth, Cull cull,
                     int instances, boolean scissor, Rect scissorBox, @Nullable Stencil stencil,
                     @Nullable DepthBias bias) {
-        this(program, uniforms, mesh, blend, depth, cull, instances, scissor, scissorBox, stencil, bias, 1.0F);
+        this(program, uniforms, mesh, blend, depth, cull, instances, scissor, scissorBox, stencil, bias, 1.0F,
+                ColorWriteMask.ALL);
+    }
+
+    /** The same twelve values this record had before color write masks existed: write every color channel. */
+    public DrawCall(Program program, Uniforms uniforms, Mesh mesh, Blend blend, Depth depth, Cull cull,
+                    int instances, boolean scissor, Rect scissorBox, @Nullable Stencil stencil,
+                    @Nullable DepthBias bias, float lineWidth) {
+        this(program, uniforms, mesh, blend, depth, cull, instances, scissor, scissorBox, stencil, bias, lineWidth,
+                ColorWriteMask.ALL);
     }
 
     /**
@@ -67,13 +80,13 @@ public record DrawCall(Program program, Uniforms uniforms, Mesh mesh, Blend blen
     /** The same, with a blend mode. */
     public DrawCall blending(Blend mode) {
         return new DrawCall(program, uniforms, mesh, mode, depth, cull, instances, scissor, scissorBox, stencil, bias,
-                lineWidth);
+                lineWidth, colorWriteMask);
     }
 
     /** The same, without depth testing, as an overlay or a full-screen effect wants. */
     public DrawCall noDepth() {
         return new DrawCall(program, uniforms, mesh, blend, Depth.OFF, cull, instances, scissor, scissorBox, stencil,
-                bias, lineWidth);
+                bias, lineWidth, colorWriteMask);
     }
 
     /**
@@ -84,13 +97,13 @@ public record DrawCall(Program program, Uniforms uniforms, Mesh mesh, Blend blen
      */
     public DrawCall withStencil(@Nullable Stencil state) {
         return new DrawCall(program, uniforms, mesh, blend, depth, cull, instances, scissor, scissorBox, state, bias,
-                lineWidth);
+                lineWidth, colorWriteMask);
     }
 
     /** The same, pushing its depth by {@code offset} - or by nothing, for a draw that should stop. */
     public DrawCall withBias(@Nullable DepthBias offset) {
         return new DrawCall(program, uniforms, mesh, blend, depth, cull, instances, scissor, scissorBox, stencil,
-                offset, lineWidth);
+                offset, lineWidth, colorWriteMask);
     }
 
     /**
@@ -103,12 +116,18 @@ public record DrawCall(Program program, Uniforms uniforms, Mesh mesh, Blend blen
      */
     public DrawCall withUniforms(@Nullable Uniforms values) {
         return new DrawCall(program, values, mesh, blend, depth, cull, instances, scissor, scissorBox, stencil, bias,
-                lineWidth);
+                lineWidth, colorWriteMask);
     }
 
     /** The same draw with a different rasterised line width. Values above one require {@link CapabilityGroup#LINE_WIDTH}. */
     public DrawCall withLineWidth(float width) {
         return new DrawCall(program, uniforms, mesh, blend, depth, cull, instances, scissor, scissorBox, stencil, bias,
-                width);
+                width, colorWriteMask);
+    }
+
+    /** The same draw with a different color write mask. */
+    public DrawCall withColorWriteMask(ColorWriteMask mask) {
+        return new DrawCall(program, uniforms, mesh, blend, depth, cull, instances, scissor, scissorBox, stencil, bias,
+                lineWidth, mask);
     }
 }

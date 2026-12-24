@@ -13,6 +13,7 @@ import net.minecraftforge.client.render.api.Caps;
 import net.minecraftforge.client.render.api.CapabilityGroup;
 import net.minecraftforge.client.render.api.Compute;
 import net.minecraftforge.client.render.api.ComputeDesc;
+import net.minecraftforge.client.render.api.ColorWriteMask;
 import net.minecraftforge.client.render.api.Content;
 import net.minecraftforge.client.render.api.Cull;
 import net.minecraftforge.client.render.api.Depth;
@@ -472,7 +473,8 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
         GL11.glDisable(GL11.GL_ALPHA_TEST);
         GL11.glDisable(GL11.GL_LIGHTING);
         GL11.glDisable(GL11.GL_FOG);
-        GL11.glColorMask(true, true, true, true);
+        ColorWriteMask mask = call.colorWriteMask();
+        GL11.glColorMask(mask.red(), mask.green(), mask.blue(), mask.alpha());
 
         if (call.lineWidth() > 1.0F && !caps.supports(CapabilityGroup.LINE_WIDTH)) {
             throw UnsupportedCapability.of(CapabilityGroup.LINE_WIDTH, backendId,
@@ -1513,7 +1515,7 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
             GlUniforms snapshot = call.uniforms() instanceof GlUniforms uniforms ? uniforms.copy() : new GlUniforms();
             DrawCall frozen = new DrawCall(call.program(), snapshot, call.mesh(), call.blend(), call.depth(),
                     call.cull(), call.instances(), call.scissor(), call.scissorBox(), call.stencil(), call.bias(),
-                    call.lineWidth());
+                    call.lineWidth(), call.colorWriteMask());
             draws.add(new RecordedDraw(frozen, fullscreen));
         }
 
