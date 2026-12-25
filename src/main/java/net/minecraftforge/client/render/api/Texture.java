@@ -26,8 +26,8 @@ public interface Texture extends AutoCloseable {
      * Replaces one mip level's contents.
      *
      * <p>Allowed from any thread; the upload lands before the frame that next draws with it. Level {@code n} is
-     * {@code max(1, size >> n)} pixels on each axis when the backend supports that mip level. The current Vulkan
-     * backend accepts level {@code 0} only and refuses other levels by name.</p>
+     * {@code max(1, size >> n)} pixels on each axis. Levels outside that physical chain are rejected. Uploading a
+     * level does not generate the others: a sampler that reads mips must have those levels uploaded by the caller.</p>
      *
      * @param pixels tightly packed pixels in this texture's format
      * @param level  the mip level to replace
@@ -38,9 +38,9 @@ public interface Texture extends AutoCloseable {
      * Replaces one rectangle of a mip level.
      *
      * <p>The rectangle uses the same top-left origin and tightly packed, top-row-first pixel order as
-     * {@link #upload(ByteBuffer, int)}. The base level must already have been uploaded; a region of an uninitialised
-     * texture would otherwise leave every other texel undefined. The upload may happen on any thread and lands before
-     * the next frame that samples the texture.</p>
+     * {@link #upload(ByteBuffer, int)}, relative to the addressed mip level. That level must already have been
+     * uploaded; a region of an uninitialised level would otherwise leave every other texel undefined. The upload may
+     * happen on any thread and lands before the next frame that samples the texture.</p>
      *
      * @param pixels tightly packed pixels for the rectangle, in this texture's format
      * @param level  the mip level to update

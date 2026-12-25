@@ -170,9 +170,7 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
             throw new IllegalArgumentException("texture size " + desc.width() + "x" + desc.height()
                     + " exceeds the GL backend limit " + caps.maxTextureSize());
         }
-        if (desc.sampler().mips() != null && desc.sampler().mips().max() > 0) {
-            throw new UnsupportedOperationException("the GL render API currently uploads and samples the base level only");
-        }
+        GlTextureUploads.validateSampler(desc);
         return new GlTexture(this, desc);
     }
 
@@ -882,10 +880,10 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
         private final @Nullable ResourceLocation location;
         private final boolean imported;
         private final ConcurrentLinkedQueue<PendingUpload> pending = new ConcurrentLinkedQueue<>();
-        private volatile boolean fullUploadQueued;
+        private final boolean[] wholeUploadQueued;
+        private final boolean[] initializedLevels;
         private int id;
         private boolean created;
-        private boolean initialized;
         private volatile boolean closed;
 
         private GlTexture(GlRenderApi api, TextureDesc desc) {
@@ -901,6 +899,9 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
             this.desc = desc;
             this.location = location;
             this.imported = imported;
+            int levels = GlTextureUploads.physicalMaxLevel(desc) + 1;
+            this.wholeUploadQueued = new boolean[levels];
+            this.initializedLevels = new boolean[levels];
         }
 
         @Override
@@ -916,7 +917,7 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
             }
             Region region = GlTextureUploads.whole(desc, level);
             enqueue(region, pixels);
-            fullUploadQueued = true;
+            wholeUploadQueued[level] = true;
         }
 
         @Override
@@ -926,8 +927,9 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
                 throw new IllegalStateException("the texture is closed");
             }
             Region region = GlTextureUploads.region(desc, level, x, y, width, height);
-            if (!fullUploadQueued) {
-                throw new IllegalStateException("upload the texture's base level before updating a region of it");
+            if (!initializedLevels[level] && !wholeUploadQueued[level]) {
+                throw new IllegalStateException("upload mip level " + level
+                        + " before updating a region of it");
             }
             enqueue(region, pixels);
         }
@@ -956,7 +958,7 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
             }
             id = GL11.glGenTextures();
             GL11.glBindTexture(GL11.GL_TEXTURE_2D, id);
-            applySampler(desc.sampler());
+            applySampler(desc);
             int alignment = GL11.glGetInteger(GL11.GL_UNPACK_ALIGNMENT);
             GL11.glPixelStorei(GL11.GL_UNPACK_ALIGNMENT, 1);
             try {
@@ -969,7 +971,7 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
             applyPending();
         }
 
-        private void applyPending() {
+        private synchronized void applyPending() {
             if (pending.isEmpty()) {
                 return;
             }
@@ -982,15 +984,17 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
                     Region region = upload.region();
                     ByteBuffer flipped = GlTextureUploads.flipRows(upload.pixels(), region, desc);
                     if (region.whole()) {
-                        GL11.glTexImage2D(GL11.GL_TEXTURE_2D, 0, internalFormat(), desc.width(), desc.height(), 0,
-                                format(), type(), flipped);
-                        initialized = true;
+                        GL11.glTexImage2D(GL11.GL_TEXTURE_2D, region.level(), internalFormat(),
+                                region.width(), region.height(), 0, format(), type(), flipped);
+                        initializedLevels[region.level()] = true;
                     } else {
-                        if (!initialized) {
-                            throw new IllegalStateException("a texture region cannot be uploaded before its base level");
+                        if (!initializedLevels[region.level()]) {
+                            throw new IllegalStateException("a texture region cannot be uploaded before mip level "
+                                    + region.level());
                         }
-                        GL11.glTexSubImage2D(GL11.GL_TEXTURE_2D, 0, region.x(), GlTextureUploads.glY(desc, region),
-                                region.width(), region.height(), format(), type(), flipped);
+                        GL11.glTexSubImage2D(GL11.GL_TEXTURE_2D, region.level(), region.x(),
+                                GlTextureUploads.glY(desc, region), region.width(), region.height(),
+                                format(), type(), flipped);
                     }
                     pending.poll();
                 }
@@ -1017,7 +1021,7 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
             ensureCreated();
             GL13.glActiveTexture(GL13.GL_TEXTURE0 + unit);
             GL11.glBindTexture(GL11.GL_TEXTURE_2D, id);
-            applySampler(desc.sampler());
+            applySampler(desc);
         }
 
         private void rejectImportedUpload() {
@@ -1065,7 +1069,7 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
             }
             int internal = GL11.glGetTexLevelParameteri(GL11.GL_TEXTURE_2D, 0, GL11.GL_TEXTURE_INTERNAL_FORMAT);
             return new TextureDesc(width, height, 1, 1, Dimensions.D2, importedFormat(internal), true,
-                    importedSampler());
+                    importedSampler(width, height));
         }
 
         private static TextureFormat importedFormat(int internal) {
@@ -1078,7 +1082,7 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
             };
         }
 
-        private static SamplerDesc importedSampler() {
+        private static SamplerDesc importedSampler(int width, int height) {
             int min = GL11.glGetTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER);
             int mag = GL11.glGetTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER);
             int wrapS = GL11.glGetTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_S);
@@ -1092,8 +1096,14 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
                     ? SamplerDesc.Filter.NEAREST : SamplerDesc.Filter.LINEAR;
             SamplerDesc.MipRange mips = switch (min) {
                 case GL11.GL_NEAREST_MIPMAP_NEAREST, GL11.GL_LINEAR_MIPMAP_NEAREST,
-                        GL11.GL_NEAREST_MIPMAP_LINEAR, GL11.GL_LINEAR_MIPMAP_LINEAR ->
-                        new SamplerDesc.MipRange(0, Integer.MAX_VALUE);
+                        GL11.GL_NEAREST_MIPMAP_LINEAR, GL11.GL_LINEAR_MIPMAP_LINEAR -> {
+                    int physicalMax = GlTextureUploads.physicalMaxLevel(width, height);
+                    int base = Math.max(0, Math.min(physicalMax,
+                            GL11.glGetTexParameteri(GL11.GL_TEXTURE_2D, GL12.GL_TEXTURE_BASE_LEVEL)));
+                    int max = Math.max(base, Math.min(physicalMax,
+                            GL11.glGetTexParameteri(GL11.GL_TEXTURE_2D, GL12.GL_TEXTURE_MAX_LEVEL)));
+                    yield new SamplerDesc.MipRange(base, max);
+                }
                 default -> null;
             };
             return new SamplerDesc(minFilter, magFilter, importedWrap(wrapS), importedWrap(wrapT), mips);
@@ -1107,13 +1117,18 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
             };
         }
 
-        private static void applySampler(SamplerDesc sampler) {
+        private static void applySampler(TextureDesc desc) {
+            SamplerDesc sampler = desc.sampler();
             GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER,
-                    sampler.min() == SamplerDesc.Filter.NEAREST ? GL11.GL_NEAREST : GL11.GL_LINEAR);
+                    GlTextureUploads.glMinFilter(sampler));
             GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER,
                     sampler.mag() == SamplerDesc.Filter.NEAREST ? GL11.GL_NEAREST : GL11.GL_LINEAR);
             GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_S, wrap(sampler.wrapS()));
             GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_T, wrap(sampler.wrapT()));
+            GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL12.GL_TEXTURE_BASE_LEVEL,
+                    GlTextureUploads.sampledBaseLevel(desc));
+            GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL12.GL_TEXTURE_MAX_LEVEL,
+                    GlTextureUploads.sampledMaxLevel(desc));
         }
 
         private static int wrap(SamplerDesc.Wrap wrap) {

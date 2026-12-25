@@ -1,29 +1,33 @@
 package net.minecraftforge.client.render.gl;
 
+import net.minecraftforge.client.render.api.SamplerDesc;
 import net.minecraftforge.client.render.api.TextureDesc;
 import net.minecraftforge.client.render.api.TextureFormat;
 import org.lwjgl.BufferUtils;
+import org.lwjgl.opengl.GL11;
 
 import java.nio.ByteBuffer;
 
-/** Validation and row layout for API texture uploads on the GL backend. */
+/** Validation, mip layout and sampler mapping for API textures on the GL backend. */
 final class GlTextureUploads {
 
     private GlTextureUploads() {}
 
     static Region whole(TextureDesc desc, int level) {
-        validateLevel(level);
-        return new Region(level, 0, 0, desc.width(), desc.height(), true);
+        validateLevel(desc, level);
+        return new Region(level, 0, 0, levelWidth(desc, level), levelHeight(desc, level), true);
     }
 
     static Region region(TextureDesc desc, int level, int x, int y, int width, int height) {
-        validateLevel(level);
+        validateLevel(desc, level);
         if (width <= 0 || height <= 0) {
             throw new IllegalArgumentException("a texture region needs a positive size: " + width + "x" + height);
         }
-        if (x < 0 || y < 0 || x > desc.width() - width || y > desc.height() - height) {
+        int levelWidth = levelWidth(desc, level);
+        int levelHeight = levelHeight(desc, level);
+        if (x < 0 || y < 0 || x > levelWidth - width || y > levelHeight - height) {
             throw new IllegalArgumentException("texture region " + x + "," + y + " " + width + "x" + height
-                    + " is outside " + desc.width() + "x" + desc.height());
+                    + " is outside level " + level + " (" + levelWidth + "x" + levelHeight + ")");
         }
         return new Region(level, x, y, width, height, false);
     }
@@ -41,9 +45,55 @@ final class GlTextureUploads {
         };
     }
 
+    static int physicalMaxLevel(TextureDesc desc) {
+        return physicalMaxLevel(desc.width(), desc.height());
+    }
+
+    static int physicalMaxLevel(int width, int height) {
+        int size = Math.max(width, height);
+        return Math.max(0, 31 - Integer.numberOfLeadingZeros(size));
+    }
+
+    static int levelWidth(TextureDesc desc, int level) {
+        return Math.max(1, desc.width() >> level);
+    }
+
+    static int levelHeight(TextureDesc desc, int level) {
+        return Math.max(1, desc.height() >> level);
+    }
+
+    static void validateSampler(TextureDesc desc) {
+        SamplerDesc.MipRange mips = desc.sampler().mips();
+        if (mips != null && mips.min() > physicalMaxLevel(desc)) {
+            throw new IllegalArgumentException("sampler mip range starts at level " + mips.min()
+                    + ", but a " + desc.width() + "x" + desc.height() + " texture only has levels 0.."
+                    + physicalMaxLevel(desc));
+        }
+    }
+
+    static int glMinFilter(SamplerDesc sampler) {
+        boolean mipmapped = sampler.mips() != null && sampler.mips().max() > 0;
+        if (!mipmapped) {
+            return sampler.min() == SamplerDesc.Filter.NEAREST ? GL11.GL_NEAREST : GL11.GL_LINEAR;
+        }
+        return sampler.min() == SamplerDesc.Filter.NEAREST
+                ? GL11.GL_NEAREST_MIPMAP_NEAREST
+                : GL11.GL_LINEAR_MIPMAP_LINEAR;
+    }
+
+    static int sampledBaseLevel(TextureDesc desc) {
+        SamplerDesc.MipRange mips = desc.sampler().mips();
+        return mips != null && mips.max() > 0 ? mips.min() : 0;
+    }
+
+    static int sampledMaxLevel(TextureDesc desc) {
+        SamplerDesc.MipRange mips = desc.sampler().mips();
+        return mips != null && mips.max() > 0 ? Math.min(mips.max(), physicalMaxLevel(desc)) : 0;
+    }
+
     /** GL's texture origin is lower-left; API upload rows are top-first. */
     static int glY(TextureDesc desc, Region region) {
-        return desc.height() - region.y() - region.height();
+        return levelHeight(desc, region.level()) - region.y() - region.height();
     }
 
     /** Copies tightly packed top-first rows into a direct buffer in GL's bottom-first order. */
@@ -51,7 +101,8 @@ final class GlTextureUploads {
         int expected = expectedBytes(desc, region);
         if (source.remaining() != expected) {
             throw new IllegalArgumentException("texture upload has " + source.remaining() + " bytes, expected "
-                    + expected + " for " + region.width() + "x" + region.height() + " " + desc.format());
+                    + expected + " for level " + region.level() + " (" + region.width() + "x" + region.height()
+                    + ") " + desc.format());
         }
         int rowBytes = Math.multiplyExact(region.width(), bytesPerPixel(desc.format()));
         ByteBuffer flipped = BufferUtils.createByteBuffer(expected);
@@ -66,9 +117,14 @@ final class GlTextureUploads {
         return flipped;
     }
 
-    private static void validateLevel(int level) {
-        if (level != 0) {
-            throw new UnsupportedOperationException("the GL render API currently uploads level 0 only");
+    private static void validateLevel(TextureDesc desc, int level) {
+        if (level < 0) {
+            throw new IllegalArgumentException("mip level must be non-negative: " + level);
+        }
+        int maxLevel = physicalMaxLevel(desc);
+        if (level > maxLevel) {
+            throw new IllegalArgumentException("mip level " + level + " is outside 0.." + maxLevel + " for a "
+                    + desc.width() + "x" + desc.height() + " texture");
         }
     }
 
