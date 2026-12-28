@@ -16,6 +16,10 @@ import java.util.Map;
  * <p><b>Topology belongs to the mesh.</b> A program does not choose whether its input is triangles, lines or points;
  * the {@link MeshDesc} does, and every draw using that mesh has the same primitive topology.</p>
  *
+ * <p><b>Vertex shaders write Vulkan clip space.</b> {@code gl_Position} uses y-down NDC and depth in {@code [0, w]}.
+ * Backends convert internally. The identifiers {@code uOutlandsApiFlipY} and {@code outlandsApiMain} are reserved for
+ * that conversion and must not be declared by a mod.</p>
+ *
  * <p><b>v1 takes the layouts the backend can feed.</b> The shim's normalised layout is what a mesh is written in today;
  * a program that reads something else is refused by name rather than drawn with the wrong strides.</p>
  */

@@ -39,7 +39,16 @@ class FrameViewTrackerTest {
 
     /** GL's perspective: y up, clip z in [-w, w]. */
     private static Matrix4f projection() {
-        return new Matrix4f().setPerspective((float) Math.toRadians(70.0), 16.0f / 9.0f, 0.05f, 1024.0f);
+        return new Matrix4f().setPerspective((float) Math.toRadians(70.0), 16.0f / 9.0f, 0.05f, 1024.0f, false);
+    }
+
+    /** The same projection in the API's Vulkan clip space. */
+    private static Matrix4f vulkanProjection() {
+        return new Matrix4f(
+                1.0f, 0.0f, 0.0f, 0.0f,
+                0.0f, -1.0f, 0.0f, 0.0f,
+                0.0f, 0.0f, 0.5f, 0.0f,
+                0.0f, 0.0f, 0.5f, 1.0f).mul(projection());
     }
 
     private static float[] transform(float[] m, float x, float y, float z) {
@@ -152,20 +161,20 @@ class FrameViewTrackerTest {
     }
 
     @Test
-    void theMatricesAreTheGamesOwnInGlsConvention() {
+    void theMatricesAreConvertedToVulkanClipSpace() {
         tracker.beginFrame(SECOND, 1920, 1080);
         tracker.camera(0.0, 64.0, 0.0, view(), projection());
         Camera camera = tracker.snapshot(0.0f).camera();
 
         assertArrayEquals(view().get(new float[16]), camera.view(),
-                "the view is what the game uploaded: the backend's own remapping of it is not a mod's to reproduce");
-        assertArrayEquals(projection().get(new float[16]), camera.projection(),
-                "and the projection too - a remapped one would put a mod's geometry at the wrong depth against the"
-                        + " terrain, which is a wrong picture with nothing to read");
-        assertArrayEquals(new Matrix4f(projection()).mul(view()).get(new float[16]), camera.viewProjection());
+                "the view is world-to-view and needs no clip-space conversion");
+        assertArrayEquals(vulkanProjection().get(new float[16]), camera.projection(),
+                "the projection is converted once, at the API boundary");
+        assertArrayEquals(new Matrix4f(vulkanProjection()).mul(view()).get(new float[16]), camera.viewProjection());
         assertEquals(-1.0f, camera.projection()[11], 1.0e-6f,
-                "GL's perspective builds w from -z, so the w row's z column is -1; a Vulkan one would have 1 there"
-                        + " and y flipped");
+                "Vulkan's perspective builds w from -z, so the w row's z column is still -1");
+        assertTrue(projection().m11() > 0.0f, "GL's y row points up");
+        assertTrue(camera.projection()[5] < 0.0f, "the Vulkan y row points down");
     }
 
     @Test
@@ -195,10 +204,10 @@ class FrameViewTrackerTest {
         float[] clip = transform(camera.viewProjection(), p[0], p[1], p[2]);
         float u = (clip[0] / clip[3] + 1.0f) / 2.0f;
         float v = (clip[1] / clip[3] + 1.0f) / 2.0f;
-        float d = (clip[2] / clip[3] + 1.0f) / 2.0f;
-        assertTrue(d > 0.0f && d < 1.0f, "window depth is [0, 1], so a point in front of the camera lands inside it");
+        float d = clip[2] / clip[3];
+        assertTrue(d > 0.0f && d < 1.0f, "Vulkan window depth is [0, 1]");
 
-        float[] q = transform(camera.inverseViewProjection(), 2.0f * u - 1.0f, 2.0f * v - 1.0f, 2.0f * d - 1.0f);
+        float[] q = transform(camera.inverseViewProjection(), 2.0f * u - 1.0f, 2.0f * v - 1.0f, d);
 
         assertEquals(p[0], q[0] / q[3], 1.0e-3f);
         assertEquals(p[1], q[1] / q[3], 1.0e-3f);

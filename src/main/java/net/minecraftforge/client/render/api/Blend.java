@@ -20,7 +20,7 @@ public enum Blend {
     PREMULTIPLIED,
     /** {@code src + dst}, for light. */
     ADDITIVE,
-    /** Additive light scaled by source alpha: {@code src * srcA + dst}, for translucent holograms and glows. */
+    /** Additive light scaled by source alpha: {@code src * srcA + dst}; alpha itself adds normally. */
     ADDITIVE_ALPHA,
     /** {@code dst - src}, for shadow-ish subtraction. */
     SUBTRACT

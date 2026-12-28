@@ -25,8 +25,8 @@ class GlTextureUploadsTest {
         assertEquals(1, region.y());
         assertEquals(2, region.width());
         assertEquals(1, region.height());
-        assertEquals(1, GlTextureUploads.glY(desc, region), "API y=1 in a three-row texture is GL y=1");
-        assertEquals(2, GlTextureUploads.glY(desc, GlTextureUploads.region(desc, 0, 0, 0, 1, 1)),
+        assertEquals(1, GlTextureUploads.glY(desc, region), "API y=1 is uploaded at GL y=1");
+        assertEquals(0, GlTextureUploads.glY(desc, GlTextureUploads.region(desc, 0, 0, 0, 1, 1)),
                 "the API's top row is the GL texture's top row");
         assertEquals(8, GlTextureUploads.expectedBytes(desc, region));
     }
@@ -51,7 +51,7 @@ class GlTextureUploadsTest {
         TextureDesc desc = TextureDesc.of(8, 4, TextureFormat.RGBA8_UNORM);
         GlTextureUploads.Region region = GlTextureUploads.region(desc, 1, 1, 0, 2, 1);
 
-        assertEquals(1, GlTextureUploads.glY(desc, region), "level one is two rows high");
+        assertEquals(0, GlTextureUploads.glY(desc, region), "level one is two rows high and API y=0 stays y=0");
         assertEquals(0, GlTextureUploads.glY(desc, GlTextureUploads.region(desc, 2, 0, 0, 1, 1)),
                 "level two is one row high");
         assertThrows(IllegalArgumentException.class, () -> GlTextureUploads.region(desc, 1, 3, 0, 2, 1));
@@ -117,30 +117,30 @@ class GlTextureUploadsTest {
     }
 
     @Test
-    void rowsAreFlippedWithoutChangingTheCallerBuffer() {
+    void rowsStayTopFirstWithoutChangingTheCallerBuffer() {
         TextureDesc desc = TextureDesc.of(2, 2, TextureFormat.R8_UNORM);
         GlTextureUploads.Region region = GlTextureUploads.whole(desc, 0);
         ByteBuffer source = ByteBuffer.wrap(new byte[] {1, 2, 3, 4});
 
-        ByteBuffer flipped = GlTextureUploads.flipRows(source, region, desc);
+        ByteBuffer rows = GlTextureUploads.validatedRows(source, region, desc);
         byte[] bytes = new byte[4];
-        flipped.get(bytes);
+        rows.get(bytes);
 
-        assertArrayEquals(new byte[] {3, 4, 1, 2}, bytes);
+        assertArrayEquals(new byte[] {1, 2, 3, 4}, bytes);
         assertEquals(0, source.position(), "the upload buffer belongs to the caller");
     }
 
     @Test
-    void rowsAreFlippedWithinEachMipLevel() {
+    void rowsStayTopFirstWithinEachMipLevel() {
         TextureDesc desc = TextureDesc.of(8, 4, TextureFormat.R8_UNORM);
         GlTextureUploads.Region region = GlTextureUploads.whole(desc, 1);
         ByteBuffer source = ByteBuffer.wrap(new byte[] {1, 2, 3, 4, 5, 6, 7, 8});
 
-        ByteBuffer flipped = GlTextureUploads.flipRows(source, region, desc);
+        ByteBuffer rows = GlTextureUploads.validatedRows(source, region, desc);
         byte[] bytes = new byte[8];
-        flipped.get(bytes);
+        rows.get(bytes);
 
-        assertArrayEquals(new byte[] {5, 6, 7, 8, 1, 2, 3, 4}, bytes);
+        assertArrayEquals(new byte[] {1, 2, 3, 4, 5, 6, 7, 8}, bytes);
         assertEquals(0, source.position(), "the upload buffer belongs to the caller");
     }
 
@@ -150,7 +150,7 @@ class GlTextureUploadsTest {
         GlTextureUploads.Region region = GlTextureUploads.region(desc, 0, 0, 0, 1, 1);
 
         IllegalArgumentException failure = assertThrows(IllegalArgumentException.class,
-                () -> GlTextureUploads.flipRows(ByteBuffer.allocate(3), region, desc));
+                () -> GlTextureUploads.validatedRows(ByteBuffer.allocate(3), region, desc));
 
         assertTrue(failure.getMessage().contains("expected 4"));
     }

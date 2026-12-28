@@ -104,6 +104,8 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
     private final String backendId = RenderBackends.VANILLA_GL_ID;
     private final Caps caps;
     private final int vao;
+    private long enabledVertexAttributes;
+    private final IntBuffer viewportQuery = BufferUtils.createIntBuffer(4);
     private final Map<ProgramKey, GlProgram> programs = new ConcurrentHashMap<>();
     private final ConcurrentLinkedQueue<Runnable> deletions = new ConcurrentLinkedQueue<>();
     private final Map<Integer, List<GlPass>> anchored = new HashMap<>();
@@ -293,7 +295,7 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
         if (glPass.anchored) {
             glPass.record(call, false);
         } else {
-            executeDraw(call, false);
+            executeDraw(call, false, glPass.desc.target() == null);
         }
     }
 
@@ -315,7 +317,7 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
         if (glPass.anchored) {
             glPass.record(call, true);
         } else {
-            executeDraw(call, true);
+            executeDraw(call, true, glPass.desc.target() == null);
         }
     }
 
@@ -421,7 +423,7 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
         }
     }
 
-    private void executeDraw(DrawCall call, boolean fullscreen) {
+    private void executeDraw(DrawCall call, boolean fullscreen, boolean flipY) {
         if (closed) {
             throw new IllegalStateException("the GL render API is closed");
         }
@@ -451,7 +453,10 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
         try {
             program.ensureCompiled();
             GL20.glUseProgram(program.id);
-            applyState(call);
+            if (program.flipYLocation >= 0) {
+                GL20.glUniform1i(program.flipYLocation, flipY ? 1 : 0);
+            }
+            applyState(call, flipY);
             if (call.uniforms() instanceof GlUniforms uniforms) {
                 uniforms.apply(program, this);
             }
@@ -467,7 +472,7 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
         }
     }
 
-    private void applyState(DrawCall call) {
+    private void applyState(DrawCall call, boolean flipY) {
         GL11.glDisable(GL11.GL_ALPHA_TEST);
         GL11.glDisable(GL11.GL_LIGHTING);
         GL11.glDisable(GL11.GL_FOG);
@@ -488,47 +493,9 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
             GL11.glDisable(GL11.GL_BLEND);
         } else {
             GL11.glEnable(GL11.GL_BLEND);
-            int srcColor;
-            int dstColor;
-            int srcAlpha;
-            int dstAlpha;
-            int equation = GL14.GL_FUNC_ADD;
-            switch (call.blend()) {
-                case ALPHA -> {
-                    srcColor = GL11.GL_SRC_ALPHA;
-                    dstColor = GL11.GL_ONE_MINUS_SRC_ALPHA;
-                    srcAlpha = GL11.GL_ONE;
-                    dstAlpha = GL11.GL_ONE_MINUS_SRC_ALPHA;
-                }
-                case PREMULTIPLIED -> {
-                    srcColor = GL11.GL_ONE;
-                    dstColor = GL11.GL_ONE_MINUS_SRC_ALPHA;
-                    srcAlpha = GL11.GL_ONE;
-                    dstAlpha = GL11.GL_ONE_MINUS_SRC_ALPHA;
-                }
-                case ADDITIVE -> {
-                    srcColor = GL11.GL_ONE;
-                    dstColor = GL11.GL_ONE;
-                    srcAlpha = GL11.GL_ONE;
-                    dstAlpha = GL11.GL_ONE;
-                }
-                case ADDITIVE_ALPHA -> {
-                    srcColor = GL11.GL_SRC_ALPHA;
-                    dstColor = GL11.GL_ONE;
-                    srcAlpha = GL11.GL_SRC_ALPHA;
-                    dstAlpha = GL11.GL_ONE;
-                }
-                case SUBTRACT -> {
-                    srcColor = GL11.GL_ONE;
-                    dstColor = GL11.GL_ONE;
-                    srcAlpha = GL11.GL_ONE;
-                    dstAlpha = GL11.GL_ONE;
-                    equation = GL14.GL_FUNC_REVERSE_SUBTRACT;
-                }
-                default -> throw new IllegalArgumentException("unhandled blend mode " + call.blend());
-            }
-            GL14.glBlendEquation(equation);
-            GL14.glBlendFuncSeparate(srcColor, dstColor, srcAlpha, dstAlpha);
+            GlBlendState blend = GlBlendState.of(call.blend());
+            GL14.glBlendEquation(blend.equation());
+            GL14.glBlendFuncSeparate(blend.srcColor(), blend.dstColor(), blend.srcAlpha(), blend.dstAlpha());
         }
 
         if (call.depth().test()) {
@@ -543,14 +510,19 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
             GL11.glDisable(GL11.GL_CULL_FACE);
         } else {
             GL11.glEnable(GL11.GL_CULL_FACE);
-            GL11.glFrontFace(GL11.GL_CCW);
+            GL11.glFrontFace(GL11.GL_CW);
             GL11.glCullFace(call.cull() == Cull.FRONT ? GL11.GL_FRONT : GL11.GL_BACK);
         }
 
         if (call.scissor()) {
             Rect box = call.scissorBox();
+            int y = box.y();
+            if (flipY) {
+                GL11.glGetIntegerv(GL11.GL_VIEWPORT, viewportQuery);
+                y = viewportQuery.get(3) - box.y() - box.height();
+            }
             GL11.glEnable(GL11.GL_SCISSOR_TEST);
-            GL11.glScissor(box.x(), box.y(), box.width(), box.height());
+            GL11.glScissor(box.x(), y, box.width(), box.height());
         } else {
             GL11.glDisable(GL11.GL_SCISSOR_TEST);
         }
@@ -687,11 +659,11 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
         }
     }
 
-    private static ByteBuffer fullscreenVertices(VertexLayout layout) {
+    static ByteBuffer fullscreenVertices(VertexLayout layout) {
         int stride = layout.stride();
         ByteBuffer vertices = BufferUtils.createByteBuffer(stride * 3);
-        float[] positions = {-1.0F, -1.0F, 0.0F, 3.0F, -1.0F, 0.0F, -1.0F, 3.0F, 0.0F};
-        float[] uvs = {0.0F, 0.0F, 2.0F, 0.0F, 0.0F, 2.0F};
+        float[] positions = {-1.0F, -1.0F, 0.0F, -1.0F, 3.0F, 0.0F, 3.0F, -1.0F, 0.0F};
+        float[] uvs = {0.0F, 0.0F, 0.0F, 2.0F, 2.0F, 0.0F};
         for (int vertex = 0; vertex < 3; vertex++) {
             for (VertexLayout.Attribute attribute : layout.attributesArray()) {
                 int at = vertex * stride + attribute.offset();
@@ -709,7 +681,7 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
                 }
             }
         }
-        vertices.flip();
+        vertices.clear();
         return vertices;
     }
 
@@ -982,10 +954,10 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
                 PendingUpload upload;
                 while ((upload = pending.peek()) != null) {
                     Region region = upload.region();
-                    ByteBuffer flipped = GlTextureUploads.flipRows(upload.pixels(), region, desc);
+                    ByteBuffer rows = GlTextureUploads.validatedRows(upload.pixels(), region, desc);
                     if (region.whole()) {
                         GL11.glTexImage2D(GL11.GL_TEXTURE_2D, region.level(), internalFormat(),
-                                region.width(), region.height(), 0, format(), type(), flipped);
+                                region.width(), region.height(), 0, format(), type(), rows);
                         initializedLevels[region.level()] = true;
                     } else {
                         if (!initializedLevels[region.level()]) {
@@ -994,7 +966,7 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
                         }
                         GL11.glTexSubImage2D(GL11.GL_TEXTURE_2D, region.level(), region.x(),
                                 GlTextureUploads.glY(desc, region), region.width(), region.height(),
-                                format(), type(), flipped);
+                                format(), type(), rows);
                     }
                     pending.poll();
                 }
@@ -1187,6 +1159,7 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
         private final GlTexture color;
         private final @Nullable GlTexture depth;
         private int fbo;
+        private int stencil;
         private boolean created;
         private boolean closed;
 
@@ -1221,14 +1194,27 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
                 ARBFramebufferObject.glFramebufferTexture2D(ARBFramebufferObject.GL_FRAMEBUFFER,
                         ARBFramebufferObject.GL_DEPTH_ATTACHMENT, GL11.GL_TEXTURE_2D, depth.id, 0);
             }
+            int previousRenderbuffer = GL11.glGetInteger(ARBFramebufferObject.GL_RENDERBUFFER_BINDING);
+            int stencil = ARBFramebufferObject.glGenRenderbuffers();
+            try {
+                ARBFramebufferObject.glBindRenderbuffer(ARBFramebufferObject.GL_RENDERBUFFER, stencil);
+                ARBFramebufferObject.glRenderbufferStorage(ARBFramebufferObject.GL_RENDERBUFFER,
+                        ARBFramebufferObject.GL_STENCIL_INDEX8, color.desc.width(), color.desc.height());
+                ARBFramebufferObject.glFramebufferRenderbuffer(ARBFramebufferObject.GL_FRAMEBUFFER,
+                        ARBFramebufferObject.GL_STENCIL_ATTACHMENT, ARBFramebufferObject.GL_RENDERBUFFER, stencil);
+            } finally {
+                ARBFramebufferObject.glBindRenderbuffer(ARBFramebufferObject.GL_RENDERBUFFER, previousRenderbuffer);
+            }
             ARBDrawBuffers.glDrawBuffersARB(new int[] {ARBFramebufferObject.GL_COLOR_ATTACHMENT0});
             int status = ARBFramebufferObject.glCheckFramebufferStatus(ARBFramebufferObject.GL_FRAMEBUFFER);
             if (status != ARBFramebufferObject.GL_FRAMEBUFFER_COMPLETE) {
                 int framebuffer = fbo;
                 ARBFramebufferObject.glDeleteFramebuffers(framebuffer);
+                ARBFramebufferObject.glDeleteRenderbuffers(stencil);
                 created = false;
                 throw new IllegalStateException("GL framebuffer is incomplete: 0x" + Integer.toHexString(status));
             }
+            this.stencil = stencil;
             created = true;
         }
 
@@ -1239,8 +1225,14 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
             }
             closed = true;
             int framebuffer = fbo;
+            int stencil = this.stencil;
             if (created) {
-                api.deleteLater(() -> ARBFramebufferObject.glDeleteFramebuffers(framebuffer));
+                api.deleteLater(() -> {
+                    ARBFramebufferObject.glDeleteFramebuffers(framebuffer);
+                    if (stencil != 0) {
+                        ARBFramebufferObject.glDeleteRenderbuffers(stencil);
+                    }
+                });
             }
         }
     }
@@ -1250,6 +1242,7 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
         private final ProgramDesc desc;
         private final Map<String, Integer> uniforms = new HashMap<>();
         private final List<String> samplers = new ArrayList<>();
+        private int flipYLocation = -1;
         private int id;
         private boolean compiled;
         private boolean closed;
@@ -1290,6 +1283,7 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
                 if (GL20.glGetProgrami(program, GL20.GL_LINK_STATUS) == GL11.GL_FALSE) {
                     throw new IllegalStateException("GL program link failed:\n" + GL20.glGetProgramInfoLog(program));
                 }
+                flipYLocation = GL20.glGetUniformLocation(program, GlShaderSources.API_FLIP_Y_UNIFORM);
                 int count = GL20.glGetProgrami(program, GL20.GL_ACTIVE_UNIFORMS);
                 for (int i = 0; i < count; i++) {
                     IntBuffer uniformSize = BufferUtils.createIntBuffer(1);
@@ -1427,6 +1421,14 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
                 GL15.glBindBuffer(GL15.GL_ELEMENT_ARRAY_BUFFER, indexBuffer);
             }
             try {
+                long attributeMask = desc.layout().glAttributeMask();
+                long staleAttributes = api.enabledVertexAttributes & ~attributeMask;
+                while (staleAttributes != 0) {
+                    int location = Long.numberOfTrailingZeros(staleAttributes);
+                    GL20.glDisableVertexAttribArray(location);
+                    staleAttributes &= staleAttributes - 1;
+                }
+                api.enabledVertexAttributes = attributeMask;
                 for (VertexLayout.Attribute attribute : desc.layout().attributesArray()) {
                     if (!attribute.isAttribute()) {
                         continue;
@@ -1541,14 +1543,14 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
                     targetScope.begin();
                     applyAttachmentOps();
                     for (RecordedDraw draw : draws) {
-                        api.executeDraw(draw.call(), draw.fullscreen());
+                        api.executeDraw(draw.call(), draw.fullscreen(), false);
                     }
                 } finally {
                     targetScope.close();
                 }
             } else {
                 for (RecordedDraw draw : draws) {
-                    api.executeDraw(draw.call(), draw.fullscreen());
+                    api.executeDraw(draw.call(), draw.fullscreen(), true);
                 }
             }
             draws.clear();
@@ -1563,6 +1565,7 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
                 if (op.target() instanceof GlTexture texture
                         && texture.desc.format() == TextureFormat.DEPTH32) {
                     GL11.glClearDepth(value[0]);
+                    GL11.glClearStencil(0);
                     int mask = GL11.GL_DEPTH_BUFFER_BIT;
                     if (GL11.glGetInteger(GL11.GL_STENCIL_BITS) != 0) {
                         mask |= GL11.GL_STENCIL_BUFFER_BIT;
@@ -1593,6 +1596,7 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
         private final class TargetScope {
             private final GlTarget target;
             private int previousFbo;
+            private boolean previousSrgb;
             private final IntBuffer previousViewport = BufferUtils.createIntBuffer(4);
             private boolean pushed;
 
@@ -1602,6 +1606,7 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
 
             private void begin() {
                 previousFbo = GL11.glGetInteger(ARBFramebufferObject.GL_FRAMEBUFFER_BINDING);
+                previousSrgb = supportsSrgb() && GL11.glIsEnabled(GL30.GL_FRAMEBUFFER_SRGB);
                 GL11.glGetIntegerv(GL11.GL_VIEWPORT, previousViewport);
                 GL11.glPushAttrib(ALL_ATTRIB_BITS);
                 pushed = true;
@@ -1609,6 +1614,13 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
                     target.ensureCreated();
                     GL11.glDisable(GL11.GL_SCISSOR_TEST);
                     ARBFramebufferObject.glBindFramebuffer(ARBFramebufferObject.GL_FRAMEBUFFER, target.fbo);
+                    if (supportsSrgb()) {
+                        if (target.color.desc.format() == TextureFormat.RGBA8_SRGB) {
+                            GL11.glEnable(GL30.GL_FRAMEBUFFER_SRGB);
+                        } else {
+                            GL11.glDisable(GL30.GL_FRAMEBUFFER_SRGB);
+                        }
+                    }
                     GL11.glViewport(0, 0, target.color.desc.width(), target.color.desc.height());
                 } catch (RuntimeException | Error failure) {
                     close();
@@ -1621,6 +1633,13 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
                     return;
                 }
                 ARBFramebufferObject.glBindFramebuffer(ARBFramebufferObject.GL_FRAMEBUFFER, previousFbo);
+                if (supportsSrgb()) {
+                    if (previousSrgb) {
+                        GL11.glEnable(GL30.GL_FRAMEBUFFER_SRGB);
+                    } else {
+                        GL11.glDisable(GL30.GL_FRAMEBUFFER_SRGB);
+                    }
+                }
                 GL11.glViewport(previousViewport.get(0), previousViewport.get(1),
                         previousViewport.get(2), previousViewport.get(3));
                 GL11.glPopAttrib();

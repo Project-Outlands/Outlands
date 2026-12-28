@@ -19,7 +19,12 @@ public enum TextureFormat {
      * sRGB-encoded, and sampling them as linear is the washed-out look that comes from decoding twice.</p>
      */
     RGBA8_UNORM,
-    /** Four 8-bit channels, holding sRGB-encoded values. What an image file's pixels are. */
+    /**
+     * Four 8-bit channels, holding sRGB-encoded values. What an image file's pixels are.
+     *
+     * <p>Sampling decodes to linear values. When this format is a colour attachment, the backend encodes shader
+     * output on write; an intermediate that must preserve numeric values uses {@link #RGBA8_UNORM} instead.</p>
+     */
     RGBA8_SRGB,
     /** Four 16-bit floats, for anything that accumulates light past 1.0. */
     RGBA16_SFLOAT,

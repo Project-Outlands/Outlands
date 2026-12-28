@@ -3,7 +3,6 @@ package net.minecraftforge.client.render.gl;
 import net.minecraftforge.client.render.api.SamplerDesc;
 import net.minecraftforge.client.render.api.TextureDesc;
 import net.minecraftforge.client.render.api.TextureFormat;
-import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL11;
 
 import java.nio.ByteBuffer;
@@ -91,30 +90,20 @@ final class GlTextureUploads {
         return mips != null && mips.max() > 0 ? Math.min(mips.max(), physicalMaxLevel(desc)) : 0;
     }
 
-    /** GL's texture origin is lower-left; API upload rows are top-first. */
+    /** API y is top-first, which is also the row order GL accepts for a texture upload. */
     static int glY(TextureDesc desc, Region region) {
-        return levelHeight(desc, region.level()) - region.y() - region.height();
+        return region.y();
     }
 
-    /** Copies tightly packed top-first rows into a direct buffer in GL's bottom-first order. */
-    static ByteBuffer flipRows(ByteBuffer source, Region region, TextureDesc desc) {
+    /** Validates a tightly packed top-first upload and returns a view without moving the caller's buffer. */
+    static ByteBuffer validatedRows(ByteBuffer source, Region region, TextureDesc desc) {
         int expected = expectedBytes(desc, region);
         if (source.remaining() != expected) {
             throw new IllegalArgumentException("texture upload has " + source.remaining() + " bytes, expected "
                     + expected + " for level " + region.level() + " (" + region.width() + "x" + region.height()
                     + ") " + desc.format());
         }
-        int rowBytes = Math.multiplyExact(region.width(), bytesPerPixel(desc.format()));
-        ByteBuffer flipped = BufferUtils.createByteBuffer(expected);
-        int start = source.position();
-        for (int row = 0; row < region.height(); row++) {
-            int sourceRow = start + (region.height() - 1 - row) * rowBytes;
-            for (int column = 0; column < rowBytes; column++) {
-                flipped.put(source.get(sourceRow + column));
-            }
-        }
-        flipped.flip();
-        return flipped;
+        return source.duplicate();
     }
 
     private static void validateLevel(TextureDesc desc, int level) {

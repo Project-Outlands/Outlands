@@ -26,6 +26,10 @@ import java.util.concurrent.ConcurrentHashMap;
  *
  * <p><b>Padding elements produce no attribute.</b> {@code PADDING_1B} occupies a byte in the stride and is skipped
  * by GL entirely; it must occupy the byte here too, or every attribute after it lands one byte early.</p>
+ *
+ * <p><b>Colour bytes are RGBA.</b> A {@code COLOR_4UB} is four bytes in red, green, blue, alpha order. A packed
+ * {@code 0xRRGGBB} value must therefore be written high byte first; writing the low byte first produces the
+ * blue/red swap that is easy to miss in a white font.</p>
  */
 public final class VertexLayout {
 
@@ -233,6 +237,22 @@ public final class VertexLayout {
             case BLEND_WEIGHT -> 48 + attribute.uvIndex();
             case PADDING -> throw new IllegalArgumentException("padding is not a shader attribute");
         };
+    }
+
+    /** A bit set for each generic attribute location this layout enables. */
+    public long glAttributeMask() {
+        long mask = 0;
+        for (Attribute attribute : attributesArray) {
+            if (attribute.isAttribute()) {
+                int location = glAttributeLocation(attribute);
+                if (location >= Long.SIZE) {
+                    throw new IllegalArgumentException("vertex attribute location " + location
+                            + " exceeds the GL backend's tracked range");
+                }
+                mask |= 1L << location;
+            }
+        }
+        return mask;
     }
 
     @Override

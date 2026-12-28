@@ -39,8 +39,8 @@ public final class FrameViews {
      * game's model-view, the game's projection and the viewpoint are all in hand at once - the first terrain layer
      * of the frame - and the first camera of a frame is the one kept.
      *
-     * <p>The matrices are the ones the game uploaded, in GL's convention: this is not the place to hand over the
-     * backend's own remapping of them, which is what a mod's {@code gl_Position} is never asked to match.</p>
+     * <p>The game's matrices arrive in GL's convention. This method converts their projection to the API's Vulkan
+     * clip space once, so every backend and every mod receives the same y-down, zero-to-one matrix.</p>
      */
     public static void camera(double originX, double originY, double originZ, Matrix4fc view, Matrix4fc projection) {
         TRACKER.camera(originX, originY, originZ, view, projection);

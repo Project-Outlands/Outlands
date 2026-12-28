@@ -14,7 +14,7 @@ public enum SceneSource {
      * The colour the frame has produced so far, in the current target.
      *
      * <p>The copy goes into an {@code RGBA8} texture, whose size decides how much of the frame is taken: the
-     * rectangle is the target's lower-left corner, as large as the texture and clipped to the target.</p>
+     * rectangle is the target's top-left corner, as large as the texture and clipped to the target.</p>
      */
     COLOR,
 

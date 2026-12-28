@@ -94,7 +94,7 @@ public interface RenderApi {
      *
      * <p>Refused unless {@link CapabilityGroup#SCENE_INPUTS} is present. The copy is recorded where the call is made,
      * so a draw after it samples the frame as it stood; a draw before it does not. The rectangle is the current
-     * target's lower-left corner, as large as the texture and clipped to the target - a texture larger than the target
+     * target's top-left corner, as large as the texture and clipped to the target - a texture larger than the target
      * captures all there is rather than failing.</p>
      *
      * @param source {@code COLOR} for an {@code RGBA8} texture, {@code DEPTH} for a {@code DEPTH32} one
@@ -133,7 +133,7 @@ public interface RenderApi {
      *
      * <p><b>Where the triangle is.</b> In clip space: x and y cover the whole rectangle and z is the near plane, so
      * a program that passes the position through draws at the nearest depth there is. The texture coordinates follow
-     * the position ({@code uv = (xy + 1) / 2}), which is what makes {@code v = 0} the bottom row of a target.</p>
+     * the position ({@code uv = (xy + 1) / 2}), which is what makes {@code v = 0} the top row of a target.</p>
      */
     void fullscreenPass(Pass pass, DrawCall call);
 }

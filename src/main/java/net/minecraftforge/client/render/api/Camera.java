@@ -20,18 +20,17 @@ import java.util.Arrays;
  * uniforms.vec3("uRel", cam.relative(x, y, z));   // a world position, as the shader wants it
  * }</pre>
  *
- * <p><b>The convention is GL's, in every matrix.</b> Sixteen floats, column-major - the same order
- * {@link Uniforms#mat4(String, float[])} takes - and clip space with y up and z in {@code [-w, w]}. That is what an
- * API draw's {@code gl_Position} is in as well: the backend turns it into its own convention (y through the
- * viewport, z in the shader it compiles for the mod), so a mod writes one shader for every backend and never flips or
- * remaps anything itself.</p>
+ * <p><b>Vulkan conventions, on every backend.</b> Sixteen floats, column-major - the same order
+ * {@link Uniforms#mat4(String, float[])} takes - and Vulkan clip space: y points down and depth is in
+ * {@code [0, w]}. That is what an API draw's {@code gl_Position} is in as well. A backend whose native space differs
+ * converts internally, so a mod writes one shader for every backend and never flips or remaps anything itself.</p>
  *
  * <p><b>Reading a position back out of a depth capture.</b> A {@link SceneSource#DEPTH} capture holds window depth in
- * {@code [0, 1]}, and a capture into an API texture has GL's orientation ({@code v = 0} is the bottom row). So for a
+ * {@code [0, 1]}, and a capture into an API texture has Vulkan's orientation ({@code v = 0} is the top row). So for a
  * texel at {@code (u, v)} with depth {@code d}:</p>
  *
  * <pre>{@code
- * vec4 p = uInvViewProj * vec4(2.0 * u - 1.0, 2.0 * v - 1.0, 2.0 * d - 1.0, 1.0);
+ * vec4 p = uInvViewProj * vec4(2.0 * u - 1.0, 2.0 * v - 1.0, d, 1.0);
  * vec3 relative = p.xyz / p.w;     // from the origin; add it in doubles for a world position
  * }</pre>
  *
@@ -43,7 +42,7 @@ import java.util.Arrays;
  * @param view                  camera-relative world to view space: the game's own model-view, which carries the
  *                              rotation and the eye's offset from the origin (eye height, third-person distance,
  *                              view bobbing) and no world position
- * @param projection            view space to clip space, as the world pass drew the terrain with it
+ * @param projection            view space to Vulkan clip space: y down, depth in {@code [0, w]}
  * @param viewProjection        {@code projection * view}: camera-relative world to clip space
  * @param inverseViewProjection clip space back to camera-relative world; all zeros when the camera cannot be
  *                              inverted at all, which puts every reconstructed point at the origin rather than

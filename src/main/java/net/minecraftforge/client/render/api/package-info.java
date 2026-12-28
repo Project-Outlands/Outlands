@@ -7,6 +7,12 @@
  * program, pass, mesh - and it is allowed to grow. The two share a state machine and a frame; they do not
  * accommodate each other.</p>
  *
+ * <p><b>Vulkan conventions, on every backend.</b> The object model, explicit draw state, capability groups and
+ * hidden synchronisation follow Vulkan's shape, and so does the portable semantic facade: y-down clip space, depth
+ * in {@code [0, 1]}, counter-clockwise front faces in framebuffer coordinates, top-left target origins and
+ * top-row-first uploads. Backends whose native space differs map these conventions internally; a mod must not
+ * substitute GL's y-up or negative-one-to-one depth rules.</p>
+ *
  * <p><b>Three contracts, with different strengths.</b></p>
  * <ul>
  *   <li><b>The objects and their meanings are a contract.</b> A {@code Target} is a set of attachments, a pass's
