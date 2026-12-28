@@ -1095,21 +1095,14 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
                     GlTextureUploads.glMinFilter(sampler));
             GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER,
                     sampler.mag() == SamplerDesc.Filter.NEAREST ? GL11.GL_NEAREST : GL11.GL_LINEAR);
-            GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_S, wrap(sampler.wrapS()));
-            GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_T, wrap(sampler.wrapT()));
+            GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_S, GlTextureUploads.glWrap(sampler.wrapS()));
+            GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_T, GlTextureUploads.glWrap(sampler.wrapT()));
             GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL12.GL_TEXTURE_BASE_LEVEL,
                     GlTextureUploads.sampledBaseLevel(desc));
             GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL12.GL_TEXTURE_MAX_LEVEL,
                     GlTextureUploads.sampledMaxLevel(desc));
         }
 
-        private static int wrap(SamplerDesc.Wrap wrap) {
-            return switch (wrap) {
-                case REPEAT -> GL11.GL_REPEAT;
-                case CLAMP -> GL11.GL_CLAMP;
-                case MIRRORED_REPEAT -> GL14.GL_MIRRORED_REPEAT;
-            };
-        }
 
         private int internalFormat() {
             return switch (desc.format()) {

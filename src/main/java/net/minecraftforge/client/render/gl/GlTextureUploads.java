@@ -4,6 +4,8 @@ import net.minecraftforge.client.render.api.SamplerDesc;
 import net.minecraftforge.client.render.api.TextureDesc;
 import net.minecraftforge.client.render.api.TextureFormat;
 import org.lwjgl.opengl.GL11;
+import org.lwjgl.opengl.GL12;
+import org.lwjgl.opengl.GL14;
 
 import java.nio.ByteBuffer;
 
@@ -68,6 +70,14 @@ final class GlTextureUploads {
                     + ", but a " + desc.width() + "x" + desc.height() + " texture only has levels 0.."
                     + physicalMaxLevel(desc));
         }
+    }
+
+    static int glWrap(SamplerDesc.Wrap wrap) {
+        return switch (wrap) {
+            case REPEAT -> GL11.GL_REPEAT;
+            case CLAMP -> GL12.GL_CLAMP_TO_EDGE;
+            case MIRRORED_REPEAT -> GL14.GL_MIRRORED_REPEAT;
+        };
     }
 
     static int glMinFilter(SamplerDesc sampler) {

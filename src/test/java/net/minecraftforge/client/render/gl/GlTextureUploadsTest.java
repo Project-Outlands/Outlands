@@ -5,6 +5,8 @@ import net.minecraftforge.client.render.api.TextureDesc;
 import net.minecraftforge.client.render.api.TextureFormat;
 import org.junit.jupiter.api.Test;
 import org.lwjgl.opengl.GL11;
+import org.lwjgl.opengl.GL12;
+import org.lwjgl.opengl.GL14;
 
 import java.nio.ByteBuffer;
 
@@ -102,6 +104,13 @@ class GlTextureUploadsTest {
                 new SamplerDesc(SamplerDesc.Filter.LINEAR, SamplerDesc.Filter.LINEAR,
                         SamplerDesc.Wrap.CLAMP, SamplerDesc.Wrap.CLAMP, new SamplerDesc.MipRange(2, 2)));
         assertThrows(IllegalArgumentException.class, () -> GlTextureUploads.validateSampler(tooSmall));
+    }
+
+    @Test
+    void clampUsesEdgeClampForNonPowerOfTwoTextures() {
+        assertEquals(GL12.GL_CLAMP_TO_EDGE, GlTextureUploads.glWrap(SamplerDesc.Wrap.CLAMP));
+        assertEquals(GL11.GL_REPEAT, GlTextureUploads.glWrap(SamplerDesc.Wrap.REPEAT));
+        assertEquals(GL14.GL_MIRRORED_REPEAT, GlTextureUploads.glWrap(SamplerDesc.Wrap.MIRRORED_REPEAT));
     }
 
     @Test
