@@ -49,6 +49,31 @@ public class KeyCodes {
     /** reserved */
     public static final int L3F_SDLK_LANG9 = SDL_SCANCODE_LANG9 | SDLK_SCANCODE_MASK;
 
+    /**
+     * The printable character an SDL keycode stands for, or {@code '\0'} when it is not text input.
+     *
+     * <p>SDL reports keypad keys as {@code SDLK_KP_*}, not as ASCII. LWJGL2 callers expect the character the key
+     * produced, so numpad digits are translated while Num Lock is active. With Num Lock off they remain navigation
+     * keys and produce no character. Keypad operators and Enter are independent of Num Lock.</p>
+     */
+    public static char characterFromSdlKeycode(int keycode, int mods) {
+        if (keycode == SDLK_RETURN || keycode == SDLK_KP_ENTER) return '\r';
+        if (keycode == SDLK_KP_MULTIPLY) return '*';
+        if (keycode == SDLK_KP_DIVIDE) return '/';
+        if (keycode == SDLK_KP_MINUS) return '-';
+        if (keycode == SDLK_KP_PLUS) return '+';
+        if ((mods & SDL_KMOD_NUM) != 0) {
+            if (keycode == SDLK_KP_0) return '0';
+            if (keycode >= SDLK_KP_1 && keycode <= SDLK_KP_9) {
+                return (char) ('1' + keycode - SDLK_KP_1);
+            }
+            if (keycode == SDLK_KP_DECIMAL) return '.';
+            if (keycode == SDLK_KP_EQUALS) return '=';
+            if (keycode == SDLK_KP_COMMA) return ',';
+        }
+        return keycode >= 32 && keycode < 0xFFFF ? (char) keycode : '\0';
+    }
+
     public static int sdlKeycodeToLwjgl(int sdlKeycode) {
         return switch (sdlKeycode) {
             case -1 -> Keyboard.KEY_UNLABELED;

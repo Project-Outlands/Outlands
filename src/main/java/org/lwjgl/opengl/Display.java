@@ -928,7 +928,7 @@ public class Display {
 
         final int baseKeycode = SDLKeyboard.SDL_GetKeyFromScancode(scancode, (short) SDL_KMOD_NONE, false);
         final int characterCode = SDLKeyboard.SDL_GetKeyFromScancode(scancode, mods, false);
-        final char character = characterCode >= 32 && characterCode < 0xFFFF ? (char) characterCode : '\0';
+        final char character = KeyCodes.characterFromSdlKeycode(characterCode, mods);
 
         // Test the base key so Shift does not change which Ctrl shortcuts produce escape codes.
         if (baseKeycode >= SDLK_SPACE && baseKeycode <= SDLK_TILDE) {
