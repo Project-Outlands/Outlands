@@ -4,7 +4,10 @@ import net.minecraft.client.renderer.block.model.ItemCameraTransforms;
 import net.minecraft.entity.EntityLivingBase;
 import net.minecraft.item.ItemStack;
 import net.minecraft.world.World;
+import net.minecraftforge.client.render.api.CapabilityGroup;
 import net.minecraftforge.client.render.api.Rect;
+import net.minecraftforge.client.render.api.RenderApi;
+
 import org.joml.Matrix4fc;
 import org.jspecify.annotations.Nullable;
 
@@ -18,35 +21,20 @@ import org.jspecify.annotations.Nullable;
  *
  * <p>The current GL implementation uses an internal compatibility shader. A Vulkan implementation can replace that with
  * a Slang-compiled SPIR-V effect without changing this interface or any caller.</p>
+ *
+ * <p><b>Obtained through {@link RenderApi#itemRender()}, which refuses by name</b> unless
+ * {@link CapabilityGroup#ITEM_EFFECT} is present: a mod that did not check {@code caps()} gets a sentence saying which
+ * backend refused, not an object whose every method quietly answers {@code false}.</p>
  */
 public interface ItemRenderApi {
 
-    /** The answer when no backend offers the built-in item effect. */
-    ItemRenderApi NONE = new ItemRenderApi() {
-        @Override
-        public boolean isAvailable() {
-            return false;
-        }
-
-        @Override
-        public boolean canRender(ItemStack stack, @Nullable World world, @Nullable EntityLivingBase entity) {
-            return false;
-        }
-
-        @Override
-        public boolean drawWorld(ItemStack stack, Matrix4fc viewProjection, Matrix4fc model,
-                                 ItemCameraTransforms.TransformType transform, @Nullable World world,
-                                 @Nullable EntityLivingBase entity) {
-            return false;
-        }
-
-        @Override
-        public boolean drawGui(ItemStack stack, int guiWidth, int guiHeight, float x, float y, float scale,
-                               @Nullable Rect scissor) {
-            return false;
-        }
-    };
-
+    /**
+     * Whether this backend offers the effect at all.
+     *
+     * <p>The same answer as {@code caps().supports(}{@link CapabilityGroup#ITEM_EFFECT}{@code )}, for a caller that
+     * already holds the effect rather than the API. Asking {@link RenderApi#caps()} at {@code preInit} is how a mod
+     * decides what to register; this is how a call site re-checks.</p>
+     */
     boolean isAvailable();
 
     /** Whether this stack can use the portable effect rather than a legacy built-in renderer or glint pass. */

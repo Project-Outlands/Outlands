@@ -1,10 +1,12 @@
 package net.minecraftforge.client.render.vertex;
 
 import net.minecraft.client.renderer.vertex.DefaultVertexFormats;
+import net.minecraft.client.renderer.vertex.VertexFormat;
 import net.minecraft.client.renderer.vertex.VertexFormatElement;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class VertexLayoutTest {
@@ -30,5 +32,29 @@ class VertexLayoutTest {
         assertEquals((1L << 0) | (1L << 3),
                 VertexLayout.of(DefaultVertexFormats.POSITION_TEX).glAttributeMask(),
                 "a layout without colour must not leave the previous colour array enabled");
+    }
+
+    @Test
+    void aFormatThatDeclaresOneAttributeTwiceIsRefused() {
+        VertexFormat twice = new VertexFormat()
+                .addElement(DefaultVertexFormats.POSITION_3F)
+                .addElement(DefaultVertexFormats.TEX_2F)
+                .addElement(DefaultVertexFormats.TEX_2F);
+
+        IllegalArgumentException failure = assertThrows(IllegalArgumentException.class, () -> VertexLayout.of(twice));
+
+        assertTrue(failure.getMessage().contains("uv0"), failure.getMessage());
+    }
+
+    @Test
+    void paddingIsNotAnAttributeAndMayRepeat() {
+        VertexFormat padded = new VertexFormat()
+                .addElement(DefaultVertexFormats.POSITION_3F)
+                .addElement(DefaultVertexFormats.PADDING_1B)
+                .addElement(DefaultVertexFormats.PADDING_1B);
+
+        VertexLayout layout = VertexLayout.of(padded);
+
+        assertEquals(1, layout.shaderAttributes().size());
     }
 }

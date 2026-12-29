@@ -4,8 +4,10 @@ import net.minecraft.client.renderer.vertex.VertexFormat;
 import net.minecraft.client.renderer.vertex.VertexFormatElement;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
@@ -146,11 +148,18 @@ public final class VertexLayout {
     private static VertexLayout create(VertexFormat format) {
         int stride = format.getSize();
         List<Attribute> attributes = new ArrayList<>(format.getElementCount());
+        Set<String> declared = new HashSet<>();
         for (int i = 0; i < format.getElementCount(); i++) {
             VertexFormatElement element = format.getElement(i);
             boolean normalized = isNormalized(element);
-            attributes.add(new Attribute(element.getUsage(), element.getIndex(), format.getOffset(i),
-                    element.getElementCount(), element.getType(), normalized));
+            Attribute attribute = new Attribute(element.getUsage(), element.getIndex(), format.getOffset(i),
+                    element.getElementCount(), element.getType(), normalized);
+            if (attribute.isAttribute() && !declared.add(attributeName(attribute))) {
+                throw new IllegalArgumentException("the vertex format " + format + " declares the shader attribute '"
+                        + attributeName(attribute) + "' twice: GL would bind one location twice and Vulkan cannot"
+                        + " express it at all");
+            }
+            attributes.add(attribute);
         }
         return new VertexLayout(format, stride, attributes);
     }

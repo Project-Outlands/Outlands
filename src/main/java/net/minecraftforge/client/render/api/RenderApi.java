@@ -76,13 +76,17 @@ public interface RenderApi {
     Program program(ProgramDesc desc);
 
     /**
-     * The built-in item effect, if this backend offers one.
+     * The built-in item effect, for backends that offer one.
      *
      * <p>This is the standard path for porting vanilla {@code RenderItem} callers: the backend owns the shader and mesh
      * implementation, so the mod only supplies the stack, transform and matrices.</p>
+     *
+     * <p><b>Refused unless {@link CapabilityGroup#ITEM_EFFECT} is present.</b> A backend that offers the effect
+     * overrides this; every other implementation - including the one answering when no backend is installed -
+     * refuses by name rather than handing back an object whose every method quietly returns {@code false}.</p>
      */
     default ItemRenderApi itemRender() {
-        return ItemRenderApi.NONE;
+        throw UnsupportedCapability.of(CapabilityGroup.ITEM_EFFECT, caps().backendId(), "the built-in item effect");
     }
 
     /** A compute program. Refused unless {@link CapabilityGroup#COMPUTE} is present. */

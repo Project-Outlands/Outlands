@@ -6,8 +6,6 @@ import net.minecraftforge.client.render.vertex.FrameViews;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
-import java.nio.ByteBuffer;
-
 /**
  * Which {@link RenderApi} this session has, and the one it has when there is none.
  *
@@ -15,10 +13,13 @@ import java.nio.ByteBuffer;
  * and the answer is the same object whoever it asks. The alternative - a mod reaching into a backend implementation for
  * its surface - would make every mod a per-backend mod, which is the thing this layer exists to avoid.</p>
  *
- * <p><b>The empty answer still answers.</b> A backend is allowed to offer no API. Returning null there would put a null
- * check in every call site and produce a {@code NullPointerException} with no clue in it; returning an object that
- * refuses by name produces a sentence that says which backend refused and what was needed. It reports <b>once per
- * kind of request</b>: a mod calling {@code draw} sixty times a second is one line in the log, not sixty a second.</p>
+ * <p><b>The empty answer refuses by name.</b> A backend is allowed to offer no API. Returning null there would put a
+ * null check in every call site and produce a {@code NullPointerException} with no clue in it; returning an object
+ * that hands out inert stand-ins would produce a mod that loads, registers and draws nothing, with one log line
+ * nobody reads as the only evidence. Every request for a backend is therefore refused with
+ * {@link UnsupportedCapability#noBackend(String)}, which says what was asked for and that nothing is installed.
+ * Reading the frame and filling in uniform values are not requests for a backend, and are answered rather than
+ * refused.</p>
  */
 public final class RenderApis {
 
@@ -61,27 +62,15 @@ public final class RenderApis {
     }
 
     /**
-     * What a mod gets when the selected backend offers no API: a working object that refuses everything, once per kind
-     * of request.
+     * What a mod gets when the selected backend offers no API: an object that answers what it can and refuses
+     * everything else.
      *
-     * <p>Every method has to exist, because this is the same interface a real backend implements - but the only
-     * behaviour that matters is that each refusal is legible, and that the objects handed out are not null, so a mod
-     * that ignores the refusal fails where it draws rather than where it created something.</p>
+     * <p>Every method has to exist, because this is the same interface a real backend implements. The only behaviour
+     * that matters is that a refusal is legible and lands where the mod is deciding what to do - at {@code preInit},
+     * while it registers effects - rather than as a missing picture later. A mod that checks {@link Caps} first, which
+     * is what the API asks of it, never meets this object at all.</p>
      */
     private static final class Unavailable implements RenderApi {
-
-        /** The kinds of request already reported, so a per-frame call site produces one line rather than sixty a second. */
-        private final ReportOnce reported = new ReportOnce(message -> LOGGER.warn(message));
-
-        private void reportOnce(String what) {
-            reported.say(what, what + " needs the render API, and the selected backend does not offer one:"
-                    + " this request is being discarded, and further requests of this kind are silent");
-        }
-
-        private <T> T discard(String what, T object) {
-            reportOnce(what);
-            return object;
-        }
 
         @Override
         public Caps caps() {
@@ -90,240 +79,144 @@ public final class RenderApis {
 
         @Override
         public FrameView frameView() {
-            // Silent, like uniforms(): reading the frame is not a request for a backend, and what it answers with is
-            // still true - the session's frame number and time, and no camera, because nothing here draws a world
-            // through this API.
+            // Reading the frame is not a request for a backend: the session has a frame number and a time whether or
+            // not anything here can draw, and a mod that animates before it draws must not be told off for asking.
             return FrameViews.current();
         }
 
         @Override
+        public Uniforms uniforms() {
+            // Filling values is not a request for a backend either; a mod that fills one and then draws meets the
+            // refusal at the draw, which names the effect that will not appear.
+            return new InertUniforms();
+        }
+
+        @Override
         public Texture texture(TextureDesc desc) {
-            return discard("creating a texture", Inert.TEXTURE);
+            throw refuse("creating a texture");
         }
 
         @Override
         public Texture importTexture(ResourceLocation location) {
-            return discard("importing a vanilla texture", Inert.TEXTURE);
+            throw refuse("importing a vanilla texture");
         }
 
         @Override
         public Sampler sampler(SamplerDesc desc) {
-            return discard("creating a sampler", Inert.SAMPLER);
+            throw refuse("creating a sampler");
         }
 
         @Override
         public Target target(TargetDesc desc) {
-            return discard("creating a target", Inert.TARGET);
+            throw refuse("creating a target");
         }
 
         @Override
         public Program program(ProgramDesc desc) {
-            return discard("creating a program", Inert.PROGRAM);
+            throw refuse("creating a program");
         }
 
         @Override
         public Compute compute(ComputeDesc desc) {
-            return discard("creating a compute program", Inert.COMPUTE);
+            throw refuse("creating a compute program");
         }
 
         @Override
         public Mesh mesh(MeshDesc desc) {
-            return discard("creating a mesh", Inert.MESH);
+            throw refuse("creating a mesh");
         }
 
         @Override
         public Storage storage(StorageDesc desc) {
-            return discard("creating a storage buffer", Inert.STORAGE);
+            throw refuse("creating a storage buffer");
         }
 
         @Override
         public Pass pass(PassDesc desc) {
-            return discard("creating a pass", Inert.PASS);
-        }
-
-        @Override
-        public Uniforms uniforms() {
-            // Silent: filling values is not a request for a backend. A mod that fills one and draws gets the report
-            // from the draw, which is the line that explains the effect that will not appear.
-            return Inert.UNIFORMS;
+            throw refuse("creating a pass");
         }
 
         @Override
         public void captureScene(SceneSource source, Texture into) {
-            reportOnce("capturing the frame");
+            throw refuse("capturing the frame");
         }
 
         @Override
         public void captureScene(Pass pass, SceneSource source, Texture into) {
-            reportOnce("capturing the frame");
+            throw refuse("capturing the frame");
         }
 
         @Override
         public void draw(Pass pass, DrawCall call) {
-            reportOnce("drawing");
+            throw refuse("drawing");
         }
 
         @Override
         public void drawIndirect(Pass pass, DrawCall call, DrawIndirect commands) {
-            reportOnce("drawing indirectly");
+            throw refuse("drawing indirectly");
         }
 
         @Override
         public void dispatch(Pass pass, Compute compute, DispatchSize groups) {
-            reportOnce("dispatching");
+            throw refuse("dispatching");
         }
 
         @Override
         public void fullscreenPass(Pass pass, DrawCall call) {
-            reportOnce("drawing a full-screen pass");
+            throw refuse("drawing a full-screen pass");
+        }
+
+        private static UnsupportedCapability refuse(String what) {
+            return UnsupportedCapability.noBackend(what);
         }
     }
 
     /**
-     * The objects handed out when nothing is installed: every interface this API defines, implemented by doing nothing.
+     * The uniform set handed out when nothing is installed: it accepts every write and sends none.
      *
-     * <p>One class per interface rather than one class for all of them, because their {@code desc()} methods return
-     * different types and Java has no way to implement that twice; what they share is that none may be null and none
-     * may throw from a method that was not a request for a backend.</p>
+     * <p>A fresh one per call, because the contract is one instance per draw. It exists so that filling values is
+     * never what fails; the refusal names the draw instead.</p>
      */
-    private static final class Inert {
+    private static final class InertUniforms implements Uniforms {
 
-        private static final String WHY = "the selected render backend offers no render API, so this object is a stand-in";
+        @Override
+        public Uniforms texture(String name, Texture texture, Sampler sampler) {
+            return this;
+        }
 
-        static final Texture TEXTURE = new Texture() {
-            @Override
-            public TextureDesc desc() {
-                throw new IllegalStateException(WHY);
-            }
+        @Override
+        public Uniforms mat4(String name, float[] value) {
+            return this;
+        }
 
-            @Override
-            public void upload(ByteBuffer pixels, int level) {}
+        @Override
+        public Uniforms vec4(String name, float x, float y, float z, float w) {
+            return this;
+        }
 
-            @Override
-            public void uploadRegion(ByteBuffer pixels, int level, int x, int y, int width, int height) {}
+        @Override
+        public Uniforms vec3(String name, float x, float y, float z) {
+            return this;
+        }
 
-            @Override
-            public void close() {}
-        };
+        @Override
+        public Uniforms vec2(String name, float x, float y) {
+            return this;
+        }
 
-        static final Sampler SAMPLER = new Sampler() {
-            @Override
-            public SamplerDesc desc() {
-                throw new IllegalStateException(WHY);
-            }
+        @Override
+        public Uniforms f32(String name, float value) {
+            return this;
+        }
 
-            @Override
-            public void close() {}
-        };
+        @Override
+        public Uniforms i32(String name, int value) {
+            return this;
+        }
 
-        static final Target TARGET = new Target() {
-            @Override
-            public TargetDesc desc() {
-                throw new IllegalStateException(WHY);
-            }
-
-            @Override
-            public void close() {}
-        };
-
-        static final Program PROGRAM = new Program() {
-            @Override
-            public ProgramDesc desc() {
-                throw new IllegalStateException(WHY);
-            }
-
-            @Override
-            public void close() {}
-        };
-
-        static final Compute COMPUTE = new Compute() {
-            @Override
-            public ComputeDesc desc() {
-                throw new IllegalStateException(WHY);
-            }
-
-            @Override
-            public void close() {}
-        };
-
-        static final Mesh MESH = new Mesh() {
-            @Override
-            public MeshDesc desc() {
-                throw new IllegalStateException(WHY);
-            }
-
-            @Override
-            public void upload(ByteBuffer vertices, ByteBuffer indices) {}
-
-            @Override
-            public void close() {}
-        };
-
-        static final Storage STORAGE = new Storage() {
-            @Override
-            public StorageDesc desc() {
-                throw new IllegalStateException(WHY);
-            }
-
-            @Override
-            public void write(ByteBuffer data) {}
-
-            @Override
-            public void close() {}
-        };
-
-        static final Pass PASS = new Pass() {
-            @Override
-            public PassDesc desc() {
-                throw new IllegalStateException(WHY);
-            }
-
-            @Override
-            public void close() {}
-        };
-
-        static final Uniforms UNIFORMS = new Uniforms() {
-            @Override
-            public Uniforms texture(String name, Texture texture, Sampler sampler) {
-                return this;
-            }
-
-            @Override
-            public Uniforms mat4(String name, float[] value) {
-                return this;
-            }
-
-            @Override
-            public Uniforms vec4(String name, float x, float y, float z, float w) {
-                return this;
-            }
-
-            @Override
-            public Uniforms vec3(String name, float x, float y, float z) {
-                return this;
-            }
-
-            @Override
-            public Uniforms vec2(String name, float x, float y) {
-                return this;
-            }
-
-            @Override
-            public Uniforms f32(String name, float value) {
-                return this;
-            }
-
-            @Override
-            public Uniforms i32(String name, int value) {
-                return this;
-            }
-
-            @Override
-            public Uniforms clear() {
-                return this;
-            }
-        };
-
-        private Inert() {}
+        @Override
+        public Uniforms clear() {
+            return this;
+        }
     }
 }

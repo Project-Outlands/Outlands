@@ -5,6 +5,7 @@ import net.minecraft.client.renderer.RenderItem;
 import net.minecraft.client.renderer.block.model.BakedQuad;
 import net.minecraft.client.renderer.block.model.IBakedModel;
 import net.minecraft.client.renderer.block.model.ItemCameraTransforms;
+import net.minecraft.client.renderer.block.model.ItemOverrideList;
 import net.minecraft.client.renderer.texture.TextureMap;
 import net.minecraft.client.renderer.vertex.DefaultVertexFormats;
 import net.minecraft.client.renderer.vertex.VertexFormat;
@@ -14,7 +15,6 @@ import net.minecraft.client.resources.IReloadableResourceManager;
 import net.minecraft.entity.EntityLivingBase;
 import net.minecraft.item.Item;
 import net.minecraft.item.ItemStack;
-import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.util.EnumFacing;
 import net.minecraft.world.World;
 import net.minecraftforge.client.render.api.Blend;
@@ -37,6 +37,8 @@ import net.minecraftforge.client.render.api.Topology;
 import net.minecraftforge.client.render.api.Uniforms;
 import net.minecraftforge.client.render.vertex.VertexLayout;
 import org.apache.commons.lang3.tuple.Pair;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
 import org.joml.Matrix4f;
 import org.joml.Matrix4fc;
 import org.lwjgl.BufferUtils;
@@ -49,9 +51,24 @@ import java.util.EnumMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
 
-/** GL implementation of the built-in item effect. The shader is an implementation detail of this backend. */
+/**
+ * GL implementation of the built-in item effect. The shader is an implementation detail of this backend.
+ *
+ * <p><b>What is cached, and what is not.</b> A mesh is cached per item, damage value, NBT and transform - but only for
+ * a model whose override list is empty, because an override list is exactly the dependency on who holds the stack and
+ * which world it is in, and a key that ignored it would hand every other holder the first one's model. An item with
+ * overrides is rebuilt for each draw and its mesh released afterwards.</p>
+ *
+ * <p><b>Lighting.</b> The effect lights a world item with a fixed directional term rather than the lightmap, and a GUI
+ * item unlit. That is the current shader's simplification, not part of the effect's contract.</p>
+ */
 public final class GlItemRenderApi implements ItemRenderApi, IResourceManagerReloadListener {
+
+    private static final Logger LOGGER = LogManager.getLogger("RenderApi/GL");
+    private static final AtomicBoolean REPORTED_LOOKUP_FAILURE = new AtomicBoolean();
+
     private final RenderApi api;
     private final VertexLayout layout = VertexLayout.of(DefaultVertexFormats.POSITION_TEX_COLOR_NORMAL);
     private final Matrix4f viewProjection = new Matrix4f();
@@ -69,7 +86,7 @@ public final class GlItemRenderApi implements ItemRenderApi, IResourceManagerRel
 
     @Override
     public boolean isAvailable() {
-        return api.caps().supports(CapabilityGroup.CORE) && api.caps().supports(CapabilityGroup.VANILLA_TEXTURES);
+        return api.caps().supports(CapabilityGroup.ITEM_EFFECT);
     }
 
     @Override
@@ -78,7 +95,13 @@ public final class GlItemRenderApi implements ItemRenderApi, IResourceManagerRel
         try {
             IBakedModel model = Minecraft.getMinecraft().getRenderItem().getItemModelWithOverrides(stack, world, entity);
             return model != null && !model.isBuiltInRenderer();
-        } catch (Throwable ignored) {
+        } catch (Throwable failure) {
+            // Falling back to the legacy renderer is the right answer; doing it silently is not, because the mod then
+            // sees an item that renders through the old path with no hint as to why.
+            if (REPORTED_LOOKUP_FAILURE.compareAndSet(false, true)) {
+                LOGGER.warn("the built-in item effect could not read an item model and fell back to the legacy"
+                        + " renderer; further failures of this kind are silent", failure);
+            }
             return false;
         }
     }
@@ -91,22 +114,24 @@ public final class GlItemRenderApi implements ItemRenderApi, IResourceManagerRel
         Entry entry = mesh(stack, transform, world, entity);
         modelView.set(model).mul(entry.perspective()).translate(-0.5f, -0.5f, -0.5f);
         this.viewProjection.set(viewProjection).mul(modelView);
-        draw(entry.mesh(), this.viewProjection, modelView, Depth.READ_WRITE, 0.0f, null);
+        draw(entry, this.viewProjection, modelView, Depth.READ_WRITE, 0.0f, null);
         return true;
     }
 
     @Override
     public boolean drawGui(ItemStack stack, int guiWidth, int guiHeight, float x, float y, float scale,
                            @Nullable Rect scissor) {
-        if (!canRender(stack, null, Minecraft.getMinecraft().player) || guiWidth <= 0 || guiHeight <= 0) return false;
-        Entry entry = mesh(stack, ItemCameraTransforms.TransformType.GUI, null, Minecraft.getMinecraft().player);
+        // Vanilla asks for a GUI model with no world and no holder, and an override that depends on either would give
+        // a different model than the one the legacy path draws.
+        if (!canRender(stack, null, null) || guiWidth <= 0 || guiHeight <= 0) return false;
+        Entry entry = mesh(stack, ItemCameraTransforms.TransformType.GUI, null, null);
         guiProjection(guiWidth, guiHeight, guiProjection);
         guiModel.identity().translate(x, y, -1900.0f).scale(scale, scale, 1.0f)
                 .translate(8.0f, 8.0f, 0.0f).scale(1.0f, -1.0f, 1.0f).scale(16.0f, 16.0f, 16.0f)
                 .mul(entry.perspective()).translate(-0.5f, -0.5f, -0.5f);
         viewProjection.set(guiProjection).mul(guiModel);
         Depth depth = entry.gui3d() ? Depth.READ_WRITE : Depth.OFF;
-        draw(entry.mesh(), viewProjection, guiModel, depth, 1.0f, scissor);
+        draw(entry, viewProjection, guiModel, depth, 1.0f, scissor);
         return true;
     }
 
@@ -117,7 +142,7 @@ public final class GlItemRenderApi implements ItemRenderApi, IResourceManagerRel
         return destination.setOrtho(0.0f, guiWidth, 0.0f, guiHeight, 1000.0f, 3000.0f, true);
     }
 
-    private void draw(Mesh mesh, Matrix4fc viewProjection, Matrix4fc model, Depth depth, float unlit,
+    private void draw(Entry entry, Matrix4fc viewProjection, Matrix4fc model, Depth depth, float unlit,
                       @Nullable Rect scissor) {
         Pass pass = api.pass(PassDesc.current());
         try {
@@ -127,31 +152,53 @@ public final class GlItemRenderApi implements ItemRenderApi, IResourceManagerRel
                     .f32("uUnlit", unlit)
                     .texture("image", texture(), null);
             DrawCall call = scissor == null
-                    ? new DrawCall(program(), uniforms, mesh, Blend.ALPHA, depth, Cull.NONE, 1, false, null)
-                    : new DrawCall(program(), uniforms, mesh, Blend.ALPHA, depth, Cull.NONE, 1, true, scissor);
+                    ? new DrawCall(program(), uniforms, entry.mesh(), Blend.ALPHA, depth, Cull.NONE, 1, false, null)
+                    : new DrawCall(program(), uniforms, entry.mesh(), Blend.ALPHA, depth, Cull.NONE, 1, true, scissor);
             api.draw(pass, call);
         } finally {
             pass.close();
+            if (!entry.cached()) {
+                // A mesh built for this draw alone: the draw has happened by now, and closing defers the delete to the
+                // end of the frame, so nothing is destroyed while it could still be in flight.
+                entry.mesh().close();
+            }
         }
     }
 
     private Entry mesh(ItemStack stack, ItemCameraTransforms.TransformType transform,
                        @Nullable World world, @Nullable EntityLivingBase entity) {
         ensureRegistered();
-        ItemKey key = new ItemKey(stack.getItem(), stack.getMetadata(),
-                stack.getTagCompound() == null ? null : stack.getTagCompound().copy(), transform);
-        Entry cached = cache.get(key);
-        if (cached != null) return cached;
-
         RenderItem renderItem = Minecraft.getMinecraft().getRenderItem();
         IBakedModel baseModel = renderItem.getItemModelWithOverrides(stack, world, entity);
+        ItemKey key = isOverrideFree(baseModel)
+                ? new ItemKey(stack.getItem(), stack.getMetadata(), tagKey(stack), transform) : null;
+        Entry cached = key == null ? null : cache.get(key);
+        if (cached != null) return cached;
+
         Pair<? extends IBakedModel, javax.vecmath.Matrix4f> pair = baseModel.handlePerspective(transform);
         IBakedModel transformed = pair.getLeft();
         Matrix4f perspective = pair.getRight() == null ? new Matrix4f() : toJoml(pair.getRight());
         Mesh mesh = buildMesh(transformed, stack);
-        Entry entry = new Entry(mesh, perspective, baseModel.isGui3d());
-        cache.put(key, entry);
+        Entry entry = new Entry(mesh, perspective, baseModel.isGui3d(), key != null);
+        if (key != null) cache.put(key, entry);
         return entry;
+    }
+
+    /** Whether this model is the same for every holder and every world, which is what makes a mesh cacheable. */
+    private static boolean isOverrideFree(IBakedModel model) {
+        ItemOverrideList overrides = model.getOverrides();
+        return overrides == null || overrides.getOverrides().isEmpty();
+    }
+
+    /**
+     * The stack's NBT as a value.
+     *
+     * <p>{@code NBTTagCompound} compares by identity, so a key holding the compound would miss for every equal stack
+     * that is not the same object - which is every stack. The text form is the value, and building it costs less than
+     * the deep copy the key used to take on every draw.</p>
+     */
+    private static @Nullable String tagKey(ItemStack stack) {
+        return stack.hasTagCompound() ? stack.getTagCompound().toString() : null;
     }
 
     private Mesh buildMesh(IBakedModel model, ItemStack stack) {
@@ -279,10 +326,15 @@ public final class GlItemRenderApi implements ItemRenderApi, IResourceManagerRel
         cache.close();
     }
 
-    private record ItemKey(Item item, int metadata, @Nullable NBTTagCompound tag,
+    /** Releases the cached meshes. Called when the render API is closed, while the GL context still exists. */
+    public void close() {
+        cache.close();
+    }
+
+    private record ItemKey(Item item, int metadata, @Nullable String tag,
                            ItemCameraTransforms.TransformType transform) {}
 
-    private record Entry(Mesh mesh, Matrix4f perspective, boolean gui3d) {}
+    private record Entry(Mesh mesh, Matrix4f perspective, boolean gui3d, boolean cached) {}
 
     private static final class ItemMeshCache {
         private final LinkedHashMap<ItemKey, Entry> entries = new LinkedHashMap<>(16, 0.75f, true) {

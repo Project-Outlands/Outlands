@@ -74,15 +74,19 @@ class RenderApiTypesTest {
 
     @Test
     void aPassSaysWhatItDoesWithEveryAttachment() {
-        Texture color = RenderApi.get().texture(TextureDesc.of(8, 8, TextureFormat.RGBA8_UNORM));
-        Target target = RenderApi.get().target(TargetDesc.color(color));
+        Texture color = texture();
+        Texture depth = texture(TextureDesc.of(8, 8, TextureFormat.DEPTH32));
+        Texture other = texture();
+        Target target = target(new TargetDesc(List.of(color, other), depth));
         List<AttachmentOp> ops = new ArrayList<>();
         ops.add(AttachmentOp.clear(color, 0F, 0F, 0F, 1F));
+        ops.add(AttachmentOp.keep(other));
+        ops.add(AttachmentOp.clearTo(depth, 1F));
         PassDesc pass = new PassDesc(target, ops, null);
 
         ops.clear();
 
-        assertEquals(1, pass.ops().size(), "the ops list is the pass's, not the caller's");
+        assertEquals(3, pass.ops().size(), "the ops list is the pass's, not the caller's");
         assertThrows(IllegalArgumentException.class, () -> new PassDesc(target, List.of(), null),
                 "a pass that says nothing about its contents would inherit whatever the last pass left");
         assertThrows(IllegalArgumentException.class, () -> new PassDesc(null, pass.ops(), null),
@@ -94,13 +98,63 @@ class RenderApiTypesTest {
     }
 
     @Test
+    void aPassThatOwnsATargetSaysCLEARorKEEPForEveryAttachmentAndNothingElse() {
+        Texture color = texture();
+        Texture depth = texture(TextureDesc.of(8, 8, TextureFormat.DEPTH32));
+        Texture stranger = texture();
+        Target target = target(new TargetDesc(List.of(color), depth));
+
+        assertThrows(IllegalArgumentException.class,
+                () -> new PassDesc(target, List.of(AttachmentOp.clear(color, 0F, 0F, 0F, 1F)), null),
+                "the depth attachment has no op, so its contents would be whatever the last pass left");
+        assertThrows(IllegalArgumentException.class,
+                () -> new PassDesc(target, List.of(AttachmentOp.clearTo(depth, 1F)), null),
+                "the colour attachment has no op");
+        assertThrows(IllegalArgumentException.class,
+                () -> new PassDesc(target, List.of(AttachmentOp.clear(color, 0F, 0F, 0F, 1F),
+                        AttachmentOp.clearTo(depth, 1F), AttachmentOp.clear(stranger, 0F, 0F, 0F, 1F)), null),
+                "an op naming a texture that is not attached would clear a buffer the mod did not mean to touch");
+        assertThrows(IllegalArgumentException.class,
+                () -> new PassDesc(target, List.of(AttachmentOp.clear(color, 0F, 0F, 0F, 1F),
+                        AttachmentOp.keep(color), AttachmentOp.clearTo(depth, 1F)), null),
+                "two ops for one attachment is two answers to one question");
+    }
+
+    @Test
+    void theClearingHelperCoversEveryAttachmentOfTheTarget() {
+        Texture color = texture();
+        Texture other = texture();
+        Texture depth = texture(TextureDesc.of(8, 8, TextureFormat.DEPTH32));
+        Target target = target(new TargetDesc(List.of(color, other), depth));
+
+        PassDesc clearingDepth = PassDesc.clearing(target, color, 0F, 0F, 0F, 1F, depth);
+        assertEquals(3, clearingDepth.ops().size());
+        assertEquals(Content.CLEAR, clearingDepth.ops().get(0).content());
+        assertSame(color, clearingDepth.ops().get(0).target());
+        assertEquals(Content.KEEP, clearingDepth.ops().get(1).content(), "the other colour attachment is kept");
+        assertSame(other, clearingDepth.ops().get(1).target());
+        assertEquals(Content.CLEAR, clearingDepth.ops().get(2).content());
+        assertSame(depth, clearingDepth.ops().get(2).target());
+
+        PassDesc keepingDepth = PassDesc.clearing(target, color, 0F, 0F, 0F, 1F, null);
+        assertEquals(Content.KEEP, keepingDepth.ops().get(2).content(), "no depth named means the depth is kept");
+
+        assertThrows(IllegalArgumentException.class,
+                () -> PassDesc.clearing(target, texture(), 0F, 0F, 0F, 1F, null),
+                "clearing a texture the target does not own would be a no-op the mod cannot see");
+        assertThrows(IllegalArgumentException.class,
+                () -> PassDesc.clearing(target, color, 0F, 0F, 0F, 1F, texture(TextureDesc.of(8, 8, TextureFormat.DEPTH32))),
+                "and so would clearing a depth texture that is not the target's");
+    }
+
+    @Test
     void aDrawCanBeKeptWithDifferentValues() {
         // A pass anchored to a position in the frame runs later than the call that issued the draw, and the caller
         // is free to keep writing to the values it handed over. So a backend has to be able to keep the draw with a
         // copy - and nothing else about the draw may change, or the picture the mod asked for is not the picture
         // that runs.
-        Uniforms first = RenderApi.get().uniforms();
-        Uniforms second = RenderApi.get().uniforms();
+        Uniforms first = uniforms();
+        Uniforms second = uniforms();
         DrawCall call = new DrawCall(program(), first, mesh(), Blend.ALPHA, Depth.READ, Cull.FRONT, 3, true,
                 new Rect(1, 2, 3, 4));
 
@@ -147,9 +201,101 @@ class RenderApiTypesTest {
         };
     }
 
+    private static Texture texture() {
+        return texture(TextureDesc.of(8, 8, TextureFormat.RGBA8_UNORM));
+    }
+
+    /** A texture that is only ever compared by identity, which is what an attachment is. */
+    private static Texture texture(TextureDesc desc) {
+        return new Texture() {
+            @Override
+            public TextureDesc desc() {
+                return desc;
+            }
+
+            @Override
+            public void upload(java.nio.ByteBuffer pixels, int level) {
+            }
+
+            @Override
+            public void close() {
+            }
+        };
+    }
+
+    private static Target target(TargetDesc desc) {
+        return new Target() {
+            @Override
+            public TargetDesc desc() {
+                return desc;
+            }
+
+            @Override
+            public void close() {
+            }
+        };
+    }
+
+    private static Pass pass(PassDesc desc) {
+        return new Pass() {
+            @Override
+            public PassDesc desc() {
+                return desc;
+            }
+
+            @Override
+            public void close() {
+            }
+        };
+    }
+
+    private static Uniforms uniforms() {
+        return new Uniforms() {
+            @Override
+            public Uniforms texture(String name, Texture texture, Sampler sampler) {
+                return this;
+            }
+
+            @Override
+            public Uniforms mat4(String name, float[] value) {
+                return this;
+            }
+
+            @Override
+            public Uniforms vec4(String name, float x, float y, float z, float w) {
+                return this;
+            }
+
+            @Override
+            public Uniforms vec3(String name, float x, float y, float z) {
+                return this;
+            }
+
+            @Override
+            public Uniforms vec2(String name, float x, float y) {
+                return this;
+            }
+
+            @Override
+            public Uniforms f32(String name, float value) {
+                return this;
+            }
+
+            @Override
+            public Uniforms i32(String name, int value) {
+                return this;
+            }
+
+            @Override
+            public Uniforms clear() {
+                return this;
+            }
+        };
+    }
+
     @Test
     void keepingAnAttachmentHasNoClearValueAndClearingCopiesIts() {
-        Texture color = RenderApi.get().texture(TextureDesc.of(8, 8, TextureFormat.RGBA8_UNORM));
+        Texture color = texture();
 
         assertNull(AttachmentOp.keep(color).clearValue());
 
@@ -190,11 +336,11 @@ class RenderApiTypesTest {
     @Test
     void aDrawCallSaysEverythingItNeeds() {
         VertexLayout layout = VertexLayout.of(DefaultVertexFormats.POSITION);
-        Texture color = RenderApi.get().texture(TextureDesc.of(8, 8, TextureFormat.RGBA8_UNORM));
-        Target target = RenderApi.get().target(TargetDesc.color(color));
-        Pass pass = RenderApi.get().pass(PassDesc.clearing(target, color, 0F, 0F, 0F, 1F, null));
-        Program program = RenderApi.get().program(RenderApisTest.program(layout));
-        Mesh mesh = RenderApi.get().mesh(new MeshDesc(layout, IndexType.NONE, Topology.TRIANGLES));
+        Texture color = texture();
+        Target target = target(TargetDesc.color(color));
+        Pass pass = pass(PassDesc.clearing(target, color, 0F, 0F, 0F, 1F, null));
+        Program program = program();
+        Mesh mesh = mesh();
 
         DrawCall call = DrawCall.of(program, null, mesh);
         assertEquals(Blend.REPLACE, call.blend());
@@ -307,7 +453,7 @@ class RenderApiTypesTest {
 
     @Test
     void aTargetIsAtLeastOneAttachmentAndDoesNotShareTheCallersList() {
-        Texture color = RenderApi.get().texture(TextureDesc.of(8, 8, TextureFormat.RGBA8_UNORM));
+        Texture color = texture();
         List<Texture> colors = new ArrayList<>();
         colors.add(color);
         TargetDesc target = new TargetDesc(colors, null);

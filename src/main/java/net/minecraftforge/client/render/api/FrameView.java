@@ -40,10 +40,10 @@ import org.jspecify.annotations.Nullable;
  *                       paused, which is what a shader's clock wants
  * @param delta          seconds since the previous frame began; 0 on the first frame
  * @param partialTicks   the game's interpolation factor for this frame, as it is at the moment of the call
- * @param viewport       the frame's own target - the window's framebuffer - in pixels, origin bottom left. Not the
- *                       GL viewport in effect when the mod asks, and not a target the frame has switched into:
- *                       it is the rectangle a full-screen pass covers and the one {@link RenderApi#captureScene}
- *                       reads while the frame is drawing into the window
+ * @param viewport       the frame's own target - the window's framebuffer - in pixels, origin top left, like every
+ *                       other {@link Rect} in this API. Not the GL viewport in effect when the mod asks, and not a
+ *                       target the frame has switched into: it is the rectangle a full-screen pass covers and the one
+ *                       {@link RenderApi#captureScene} reads while the frame is drawing into the window
  * @param camera         the world camera of this frame, or null before the world pass has drawn its first terrain
  *                       layer and in frames that draw no world
  * @param previousCamera the camera of the frame immediately before this one, or null when that frame had none.

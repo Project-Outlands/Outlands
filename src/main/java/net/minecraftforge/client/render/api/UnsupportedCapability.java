@@ -62,7 +62,8 @@ public final class UnsupportedCapability extends UnsupportedOperationException {
      * Nothing is installed, so every request is refused.
      *
      * <p>The ordinary state of a launch on the vanilla backend, and of any launch where the render API was not
-     * selected. A mod that needs this API cannot run there, and saying so once is the whole service.</p>
+     * selected. A mod that needs this API cannot run there, and the exception says so at the call site instead of
+     * leaving a missing picture or an inert object behind.</p>
      */
     public static UnsupportedCapability noBackend(String what) {
         return new UnsupportedCapability(what + " needs the render API, and no render backend is offering one",

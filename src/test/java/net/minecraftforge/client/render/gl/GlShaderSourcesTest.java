@@ -1,13 +1,20 @@
 package net.minecraftforge.client.render.gl;
 
+import net.minecraftforge.client.render.api.CapabilityGroup;
 import net.minecraftforge.client.render.api.Stage;
+import net.minecraftforge.client.render.api.UnsupportedCapability;
 import org.junit.jupiter.api.Test;
 
+import java.util.Set;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class GlShaderSourcesTest {
+
+    private static final String BACKEND = "vanilla-gl";
 
     @Test
     void lowersModernVertexSpellingsToGlsl120() {
@@ -21,7 +28,7 @@ class GlShaderSourcesTest {
                 }
                 """;
 
-        String lowered = GlShaderSources.normalize(Stage.VERTEX, source);
+        String lowered = GlShaderSources.normalize(Stage.VERTEX, source, BACKEND);
 
         assertTrue(lowered.startsWith("#version 120\n"));
         assertTrue(lowered.contains("attribute vec3 position;"));
@@ -41,7 +48,7 @@ class GlShaderSourcesTest {
                 void main() { gl_Position = vec4(0.0, 0.0, 0.0, 1.0); }
                 """;
 
-        String lowered = GlShaderSources.normalize(Stage.VERTEX, source);
+        String lowered = GlShaderSources.normalize(Stage.VERTEX, source, BACKEND);
 
         assertTrue(lowered.contains("// main() here is not an entry point."));
         assertTrue(lowered.contains("void outlandsApiMain()"));
@@ -59,7 +66,7 @@ class GlShaderSourcesTest {
                 }
                 """;
 
-        String lowered = GlShaderSources.normalize(Stage.FRAGMENT, source);
+        String lowered = GlShaderSources.normalize(Stage.FRAGMENT, source, BACKEND);
 
         assertTrue(lowered.contains("varying vec2 uv;"));
         assertTrue(lowered.contains("#define fragColor gl_FragColor"));
@@ -67,7 +74,7 @@ class GlShaderSourcesTest {
     }
 
     @Test
-    void refusesMultipleFragmentOutputsWhenMrtIsAbsent() {
+    void refusesMultipleFragmentOutputsAndNamesTheCapabilityAndTheBackend() {
         String source = """
                 #version 150
                 out vec4 first;
@@ -75,19 +82,101 @@ class GlShaderSourcesTest {
                 void main() { first = second = vec4(1.0); }
                 """;
 
-        assertThrows(UnsupportedOperationException.class,
-                () -> GlShaderSources.normalize(Stage.FRAGMENT, source));
+        UnsupportedCapability refusal = assertThrows(UnsupportedCapability.class,
+                () -> GlShaderSources.normalize(Stage.FRAGMENT, source, BACKEND));
+
+        assertEquals(CapabilityGroup.MULTI_TARGET, refusal.capability());
+        assertEquals(BACKEND, refusal.backendId());
     }
 
     @Test
-    void refusesUniformBlocksInsteadOfCompilingDifferentSemantics() {
+    void refusesUniformBlocksAndNamesTheCapabilityAndTheBackend() {
         String source = """
                 #version 150
                 layout(std140) uniform Globals { mat4 transform; };
                 void main() { gl_Position = transform * vec4(0.0); }
                 """;
 
-        assertThrows(UnsupportedOperationException.class,
-                () -> GlShaderSources.normalize(Stage.VERTEX, source));
+        UnsupportedCapability refusal = assertThrows(UnsupportedCapability.class,
+                () -> GlShaderSources.normalize(Stage.VERTEX, source, BACKEND));
+
+        assertEquals(CapabilityGroup.STORAGE_BUFFERS, refusal.capability());
+        assertEquals(BACKEND, refusal.backendId());
+    }
+
+    @Test
+    void refusesInoutAndNamesTheBackend() {
+        String source = """
+                #version 150
+                void shade(inout vec4 color) { color *= 2.0; }
+                void main() { vec4 c = vec4(1.0); shade(c); gl_Position = c; }
+                """;
+
+        UnsupportedOperationException refusal = assertThrows(UnsupportedOperationException.class,
+                () -> GlShaderSources.normalize(Stage.VERTEX, source, BACKEND));
+
+        assertTrue(refusal.getMessage().contains(BACKEND), refusal.getMessage());
+        assertTrue(refusal.getMessage().contains("inout"), refusal.getMessage());
+    }
+
+    @Test
+    void refusesFixedPipelineInputByName() {
+        for (String builtin : new String[] {"gl_ModelViewProjectionMatrix", "gl_ModelViewMatrix", "gl_ProjectionMatrix",
+                "gl_NormalMatrix", "gl_Vertex", "gl_Normal", "gl_Color", "gl_MultiTexCoord0", "gl_TexCoord1",
+                "gl_FogCoord", "ftransform"}) {
+            String source = "#version 120\nvoid main() { gl_Position = " + builtin + "; }\n";
+
+            UnsupportedOperationException refusal = assertThrows(UnsupportedOperationException.class,
+                    () -> GlShaderSources.normalize(Stage.VERTEX, source, BACKEND), builtin + " must be refused");
+
+            assertTrue(refusal.getMessage().contains(builtin), refusal.getMessage());
+            assertTrue(refusal.getMessage().contains(BACKEND), refusal.getMessage());
+        }
+    }
+
+    @Test
+    void fixedPipelineNamesInCommentsAndStringsAreNotARefusal() {
+        String source = """
+                #version 120
+                // gl_ModelViewProjectionMatrix is what a fixed-pipeline shader would read.
+                void main() {
+                    gl_Position = vec4(0.0, 0.0, 0.0, 1.0); /* gl_Vertex */
+                }
+                """;
+
+        String lowered = GlShaderSources.normalize(Stage.VERTEX, source, BACKEND);
+
+        assertTrue(lowered.contains("void outlandsApiMain()"));
+    }
+
+    @Test
+    void refusesTheIdentifiersTheWrapperReserves() {
+        String uniform = "#version 120\nuniform int uOutlandsApiFlipY;\nvoid main() { gl_Position = vec4(0.0); }\n";
+        String entryPoint = "#version 120\nvoid outlandsApiMain() {}\nvoid main() { gl_Position = vec4(0.0); }\n";
+
+        assertThrows(IllegalArgumentException.class, () -> GlShaderSources.normalize(Stage.VERTEX, uniform, BACKEND));
+        assertThrows(IllegalArgumentException.class, () -> GlShaderSources.normalize(Stage.VERTEX, entryPoint, BACKEND));
+    }
+
+    @Test
+    void declaredUniformsAreReadFromTheSourcesAndNotFromComments() {
+        String vertex = """
+                #version 120
+                // uniform vec4 commented;
+                uniform mat4 uViewProj;
+                uniform vec4 uTint[4];
+                attribute vec3 position;
+                void main() { gl_Position = uViewProj * vec4(position, 1.0) * uTint[0]; }
+                """;
+        String fragment = """
+                #version 120
+                uniform sampler2D image;
+                uniform highp float uUnlit;
+                void main() { gl_FragColor = texture2D(image, vec2(0.0)) * uUnlit; }
+                """;
+
+        Set<String> declared = GlShaderSources.declaredUniforms(vertex, fragment);
+
+        assertEquals(Set.of("uViewProj", "uTint", "image", "uUnlit"), declared);
     }
 }

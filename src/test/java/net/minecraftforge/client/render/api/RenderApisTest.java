@@ -6,10 +6,7 @@ import net.minecraftforge.client.render.vertex.VertexLayout;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
-import java.nio.ByteBuffer;
-import java.util.ArrayList;
 import java.util.EnumMap;
-import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
@@ -17,24 +14,28 @@ import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * What a mod gets when no backend offers an API, which is the ordinary state of a vanilla-backend launch.
+ * What a mod gets when no backend offers an API, which is the ordinary state of a launch on a backend that has none.
  *
  * <p><b>Why this is worth a test file.</b> Everything here is a failure path, and failure paths are where a mod meets
- * this API for real: the mod is written against {@code RenderApi}, runs on the game's own renderer, and has to fail
- * once, legibly, rather than null out somewhere unrelated or write a line per frame for as long as it is loaded.</p>
+ * this API for real: the mod is written against {@code RenderApi}, runs on a renderer that offers nothing, and has to
+ * be told so by name, at the moment it decides what to register - rather than load, register and draw
+ * nothing while a single log line goes unread.</p>
  *
  * <p><b>The other thing these tests pin.</b> The first ten lines a mod writes - a texture, a target, a program, a mesh,
- * a pass, a draw - have to be writable without asking any backend, and they are spelled out here as a mod would spell
- * them. A vocabulary that only compiles inside the renderer is not a vocabulary.</p>
+ * a pass, a draw - have to compile against this vocabulary without a backend, and every one of them has to name what
+ * it needed. A vocabulary that only compiles inside the renderer is not a vocabulary; a refusal that only shows up as
+ * a missing picture is not a refusal.</p>
  */
 class RenderApisTest {
 
-    private static final String VERTEX = "#version 120\nvoid main() { gl_Position = gl_Vertex; }\n";
+    private static final String VERTEX = "#version 120\nvoid main() { gl_Position = vec4(0.0); }\n";
     private static final String FRAGMENT = "#version 120\nvoid main() { gl_FragColor = vec4(1.0); }\n";
 
     @AfterEach
@@ -53,53 +54,54 @@ class RenderApisTest {
     }
 
     @Test
-    void theOrdinaryFirstTenLinesOfAModProduceObjectsRatherThanNulls() {
+    void everyRequestForABackendIsRefusedByName() {
         RenderApi api = RenderApi.get();
+        TextureDesc desc = TextureDesc.of(64, 64, TextureFormat.RGBA8_UNORM);
+        VertexLayout layout = VertexLayout.of(DefaultVertexFormats.POSITION);
 
-        Texture texture = api.texture(TextureDesc.of(64, 64, TextureFormat.RGBA8_UNORM));
-        Target target = api.target(TargetDesc.color(texture));
-        Program program = api.program(program(VertexLayout.of(DefaultVertexFormats.POSITION)));
-        Mesh mesh = api.mesh(new MeshDesc(VertexLayout.of(DefaultVertexFormats.POSITION), IndexType.NONE,
-                Topology.TRIANGLES));
-        Pass pass = api.pass(PassDesc.clearing(target, texture, 0F, 0F, 0F, 1F, null));
-        Uniforms uniforms = api.uniforms().vec4("Tint", 1F, 0F, 0F, 1F);
-
-        assertNotNull(pass, "a pass is the handle every draw needs, and handing out null would be a trap");
-        assertNotNull(uniforms);
-        assertDoesNotThrow(() -> api.draw(pass, DrawCall.of(program, uniforms, mesh)),
-                "a draw on a machine that cannot draw is discarded, not thrown at the caller's frame loop");
-        assertNotNull(api.sampler(SamplerDesc.NEAREST));
-        assertNotNull(api.storage(new StorageDesc("Particles", 1024, Access.READ_WRITE)));
-        assertNotNull(api.compute(new ComputeDesc("#version 430\nvoid main() {}\n")));
-        assertNotNull(api.importTexture(new ResourceLocation("test", "textures/example.png")));
+        assertRefused("creating a texture", () -> api.texture(desc));
+        assertRefused("importing a vanilla texture",
+                () -> api.importTexture(new ResourceLocation("test", "textures/example.png")));
+        assertRefused("creating a sampler", () -> api.sampler(SamplerDesc.NEAREST));
+        assertRefused("creating a target", () -> api.target(null));
+        assertRefused("creating a program", () -> api.program(program(layout)));
+        assertRefused("creating a compute program", () -> api.compute(new ComputeDesc("#version 430\nvoid main() {}\n")));
+        assertRefused("creating a mesh",
+                () -> api.mesh(new MeshDesc(layout, IndexType.NONE, Topology.TRIANGLES)));
+        assertRefused("creating a storage buffer", () -> api.storage(new StorageDesc("Particles", 1024, Access.READ_WRITE)));
+        assertRefused("creating a pass", () -> api.pass(PassDesc.current()));
+        assertRefused("capturing the frame", () -> api.captureScene(SceneSource.COLOR, null));
+        assertRefused("capturing the frame", () -> api.captureScene(null, SceneSource.COLOR, null));
+        assertRefused("drawing", () -> api.draw(null, null));
+        assertRefused("drawing indirectly", () -> api.drawIndirect(null, null, null));
+        assertRefused("dispatching", () -> api.dispatch(null, null, new DispatchSize(1, 1, 1)));
+        assertRefused("drawing a full-screen pass", () -> api.fullscreenPass(null, null));
     }
 
     @Test
-    void theObjectsHandedOutAreInertRatherThanBroken() {
-        RenderApi api = RenderApi.get();
-        Texture texture = api.texture(TextureDesc.of(16, 16, TextureFormat.R8_UNORM));
-        Mesh mesh = api.mesh(new MeshDesc(VertexLayout.of(DefaultVertexFormats.POSITION), IndexType.U32,
-                Topology.TRIANGLES));
+    void theBuiltInItemEffectIsRefusedWithItsCapabilityGroup() {
+        UnsupportedCapability refusal = assertThrows(UnsupportedCapability.class, () -> RenderApi.get().itemRender());
 
-        assertDoesNotThrow(() -> texture.upload(ByteBuffer.allocate(16), 0));
-        assertDoesNotThrow(() -> texture.uploadRegion(ByteBuffer.allocate(1), 0, 0, 0, 1, 1));
-        assertDoesNotThrow(() -> mesh.upload(ByteBuffer.allocate(48), ByteBuffer.allocate(12)));
-        assertDoesNotThrow(texture::close);
-
-        // Asking one what it is throws: nothing was created, so there is no description to give. This is the one
-        // place the stand-in is not silent, and it is deliberate - a mod reading desc() is inspecting state it
-        // believes exists, and a made-up description would be worse than a refusal.
-        assertThrows(IllegalStateException.class, texture::desc);
+        assertEquals(CapabilityGroup.ITEM_EFFECT, refusal.capability(),
+                "the effect is a capability, so the refusal names it rather than answering false");
+        assertEquals(UnsupportedCapability.NO_BACKEND, refusal.backendId());
     }
 
     @Test
-    void readingTheFrameIsAnsweredRatherThanRefusedWhenNoBackendIsInstalled() {
-        FrameView view = RenderApi.get().frameView();
+    void readingTheFrameAndFillingValuesAreAnsweredRatherThanRefused() {
+        RenderApi api = RenderApi.get();
 
+        FrameView view = api.frameView();
         assertNotNull(view, "a mod that reads the frame - its number, its time, its camera - before it draws must"
                 + " not meet a null, and must not be told off for asking");
         assertNotNull(view.viewport());
-        assertDoesNotThrow(() -> RenderApi.get().frameView());
+
+        Uniforms first = api.uniforms();
+        Uniforms second = api.uniforms();
+        assertNotNull(first);
+        assertNotSame(first, second, "the contract is one uniform set per draw, so two calls are two sets");
+        assertSame(first, assertDoesNotThrow(() -> first.vec4("Tint", 1F, 0F, 0F, 1F)),
+                "filling values is not a request for a backend; the refusal names the draw instead");
     }
 
     @Test
@@ -120,25 +122,14 @@ class RenderApisTest {
         assertThrows(IllegalArgumentException.class, () -> RenderApis.install(null));
     }
 
-    /**
-     * The rule that keeps a per-frame call site to one log line.
-     *
-     * <p>Tested on {@link ReportOnce} rather than through the logger: the behaviour is "say this kind once", which is
-     * a predicate, and asserting it by counting log output would be testing Log4j's configuration instead.</p>
-     */
-    @Test
-    void aKindOfRequestIsReportedOnceHoweverOftenItIsMade() {
-        List<String> said = new ArrayList<>();
-        ReportOnce reporter = new ReportOnce(said::add);
+    private static void assertRefused(String what, Runnable request) {
+        UnsupportedCapability refusal = assertThrows(UnsupportedCapability.class, request::run,
+                what + " must be refused, not handed an inert object");
 
-        assertTrue(reporter.say("drawing", "drawing needs the render API"));
-        assertFalse(reporter.say("drawing", "drawing needs the render API"), "sixty frames is sixty identical lines");
-        assertFalse(reporter.say("drawing", "a different message, same kind"));
-
-        assertTrue(reporter.say("creating a mesh", "creating a mesh needs the render API"),
-                "a different kind is a different report");
-        assertEquals(2, said.size());
-        assertEquals(2, reporter.kinds());
+        assertEquals(UnsupportedCapability.NO_BACKEND, refusal.backendId());
+        assertNull(refusal.capability(), "nothing is installed, so there is no capability to name");
+        assertTrue(refusal.getMessage().contains(what), "the message has to say what was asked for: "
+                + refusal.getMessage());
     }
 
     static ProgramDesc program(VertexLayout layout) {
