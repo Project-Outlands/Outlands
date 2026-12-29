@@ -18,6 +18,7 @@ public final class QuadBatch {
     private byte[] vertices;
     private ByteBuffer buffer;
     private final float[] transformedPoints = new float[8];
+    private float z;
     private int quadCount;
 
     public QuadBatch(int initialCapacityQuads) {
@@ -97,6 +98,16 @@ public final class QuadBatch {
         quadCount = 0;
     }
 
+    /** Depth written into subsequent vertices. GUI drawing normally leaves this at zero. */
+    public void setZ(float z) {
+        if (!Float.isFinite(z)) throw new IllegalArgumentException("z must be finite");
+        this.z = z;
+    }
+
+    public float z() {
+        return z;
+    }
+
     public int quadCount() {
         return quadCount;
     }
@@ -125,7 +136,7 @@ public final class QuadBatch {
         int offset = vertex * STRIDE;
         buffer.putFloat(offset, x);
         buffer.putFloat(offset + 4, y);
-        buffer.putFloat(offset + 8, 0.0f);
+        buffer.putFloat(offset + 8, z);
         buffer.putFloat(offset + 12, u);
         buffer.putFloat(offset + 16, v);
         GuiColor.writeRGBA(vertices, offset + 20, color);

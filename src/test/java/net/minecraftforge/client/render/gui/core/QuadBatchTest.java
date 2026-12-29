@@ -87,4 +87,13 @@ class QuadBatchTest {
         assertThrows(IllegalArgumentException.class,
                 () -> batch.addRect(0.0f, 0.0f, Float.NaN, 1.0f, GuiColor.WHITE));
     }
+
+    @Test
+    void writesTheRequestedDepthIntoSubsequentVertices() {
+        QuadBatch batch = new QuadBatch(1);
+        batch.setZ(0.25f);
+        batch.addRect(0.0f, 0.0f, 1.0f, 1.0f, GuiColor.WHITE);
+        assertEquals(0.25f, batch.z());
+        assertEquals(0.25f, batch.data().order(ByteOrder.nativeOrder()).getFloat(8));
+    }
 }

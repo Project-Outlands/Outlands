@@ -55,4 +55,14 @@ class GuiTransformTest {
     void popWithoutPushFailsByName() {
         assertThrows(IllegalStateException.class, () -> new GuiTransform().pop());
     }
+
+    @Test
+    void writesColumnMajorMatrixForRetainedMeshDraws() {
+        GuiTransform transform = new GuiTransform();
+        transform.translate(10.0f, 20.0f);
+        transform.scale(2.0f, 3.0f);
+        float[] matrix = new float[16];
+        transform.writeMatrix(matrix, 0);
+        assertArrayEquals(new float[]{2, 0, 0, 0, 0, 3, 0, 0, 0, 0, 1, 0, 10, 20, 0, 1}, matrix);
+    }
 }

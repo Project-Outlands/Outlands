@@ -20,6 +20,11 @@ class GuiColorTest {
         byte[] bytes = new byte[4];
         GuiColor.writeRGBA(bytes, 0, 0x12345678);
         assertArrayEquals(new byte[]{0x34, 0x56, 0x78, 0x12}, bytes);
+
+        java.nio.ByteBuffer buffer = java.nio.ByteBuffer.allocate(4);
+        GuiColor.writeRGBA(buffer, 0x12345678);
+        buffer.flip();
+        assertArrayEquals(new byte[]{0x34, 0x56, 0x78, 0x12}, buffer.array());
     }
 
     @Test

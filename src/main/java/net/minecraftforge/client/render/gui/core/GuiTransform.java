@@ -79,6 +79,27 @@ public final class GuiTransform {
         out[offset + 1] = matrix[1] * x + matrix[3] * y + matrix[5];
     }
 
+    /** Writes the affine transform as a column-major 4x4 matrix. */
+    public void writeMatrix(float[] out, int offset) {
+        if (out.length - offset < 16) throw new IllegalArgumentException("Destination is too small for a 4x4 matrix");
+        out[offset] = matrix[0];
+        out[offset + 1] = matrix[1];
+        out[offset + 2] = 0.0f;
+        out[offset + 3] = 0.0f;
+        out[offset + 4] = matrix[2];
+        out[offset + 5] = matrix[3];
+        out[offset + 6] = 0.0f;
+        out[offset + 7] = 0.0f;
+        out[offset + 8] = 0.0f;
+        out[offset + 9] = 0.0f;
+        out[offset + 10] = 1.0f;
+        out[offset + 11] = 0.0f;
+        out[offset + 12] = matrix[4];
+        out[offset + 13] = matrix[5];
+        out[offset + 14] = 0.0f;
+        out[offset + 15] = 1.0f;
+    }
+
     public float a() {
         return matrix[0];
     }

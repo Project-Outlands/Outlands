@@ -47,6 +47,10 @@ public final class GuiClip {
         depth = 0;
     }
 
+    public int depth() {
+        return depth;
+    }
+
     public boolean isEmpty() {
         return depth == 0 || width() <= 0.0f || height() <= 0.0f;
     }

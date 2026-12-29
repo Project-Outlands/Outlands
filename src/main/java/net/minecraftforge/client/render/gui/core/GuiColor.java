@@ -1,5 +1,7 @@
 package net.minecraftforge.client.render.gui.core;
 
+import java.nio.ByteBuffer;
+
 /** ARGB color helpers matching the render API's RGBA byte-order vertex colors. */
 public final class GuiColor {
     public static final int WHITE = 0xFFFFFFFF;
@@ -37,6 +39,14 @@ public final class GuiColor {
         destination[offset + 1] = (byte) green(argb);
         destination[offset + 2] = (byte) blue(argb);
         destination[offset + 3] = (byte) alpha(argb);
+    }
+
+    /** Writes one normalized RGBA byte tuple at the buffer's current position. */
+    public static void writeRGBA(ByteBuffer destination, int argb) {
+        destination.put((byte) red(argb));
+        destination.put((byte) green(argb));
+        destination.put((byte) blue(argb));
+        destination.put((byte) alpha(argb));
     }
 
     /** Converts legacy packed {@code 0xBBGGRR} colors to {@code 0xRRGGBB}. */

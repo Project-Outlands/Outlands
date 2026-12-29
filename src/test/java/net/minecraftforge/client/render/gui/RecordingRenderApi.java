@@ -1,0 +1,211 @@
+package net.minecraftforge.client.render.gui;
+
+import net.minecraft.client.renderer.block.model.ItemCameraTransforms;
+import net.minecraft.entity.EntityLivingBase;
+import net.minecraft.item.ItemStack;
+import net.minecraft.util.ResourceLocation;
+import net.minecraft.world.World;
+import net.minecraftforge.client.render.api.Blend;
+import net.minecraftforge.client.render.api.Camera;
+import net.minecraftforge.client.render.api.CapabilityGroup;
+import net.minecraftforge.client.render.api.Caps;
+import net.minecraftforge.client.render.api.Compute;
+import net.minecraftforge.client.render.api.ComputeDesc;
+import net.minecraftforge.client.render.api.Depth;
+import net.minecraftforge.client.render.api.DispatchSize;
+import net.minecraftforge.client.render.api.DrawCall;
+import net.minecraftforge.client.render.api.DrawIndirect;
+import net.minecraftforge.client.render.api.FrameView;
+import net.minecraftforge.client.render.api.IndexType;
+import net.minecraftforge.client.render.api.Mesh;
+import net.minecraftforge.client.render.api.MeshDesc;
+import net.minecraftforge.client.render.api.Pass;
+import net.minecraftforge.client.render.api.PassDesc;
+import net.minecraftforge.client.render.api.Program;
+import net.minecraftforge.client.render.api.ProgramDesc;
+import net.minecraftforge.client.render.api.Rect;
+import net.minecraftforge.client.render.api.RenderApi;
+import net.minecraftforge.client.render.api.Sampler;
+import net.minecraftforge.client.render.api.SamplerDesc;
+import net.minecraftforge.client.render.api.SceneSource;
+import net.minecraftforge.client.render.api.Stage;
+import net.minecraftforge.client.render.api.Storage;
+import net.minecraftforge.client.render.api.StorageDesc;
+import net.minecraftforge.client.render.api.Target;
+import net.minecraftforge.client.render.api.TargetDesc;
+import net.minecraftforge.client.render.api.Texture;
+import net.minecraftforge.client.render.api.TextureDesc;
+import net.minecraftforge.client.render.api.TextureFormat;
+import net.minecraftforge.client.render.api.Topology;
+import net.minecraftforge.client.render.api.Uniforms;
+import net.minecraftforge.client.render.item.ItemRenderApi;
+import org.joml.Matrix4fc;
+
+import java.nio.ByteBuffer;
+import java.util.ArrayList;
+import java.util.EnumSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+/** Minimal recording backend used to test the GUI shell without a GL context. */
+final class RecordingRenderApi implements RenderApi {
+    final Caps caps;
+    final FrameView frameView;
+    final List<RecordedDraw> draws = new ArrayList<>();
+    final List<RecordingMesh> meshes = new ArrayList<>();
+    final List<RecordingPass> passes = new ArrayList<>();
+    final List<RecordingTexture> textures = new ArrayList<>();
+    final Map<ResourceLocation, RecordingTexture> imported = new LinkedHashMap<>();
+    final RecordingItemRenderApi itemRender;
+    RecordingProgram program;
+
+    RecordingRenderApi(Set<CapabilityGroup> groups) {
+        caps = Caps.of("recording", groups, 1, 4096, 0);
+        frameView = new FrameView(1, 0.0, 0.0f, 0.0f, new Rect(0, 0, 1920, 1080), (Camera) null, (Camera) null);
+        itemRender = new RecordingItemRenderApi(caps.supports(CapabilityGroup.ITEM_EFFECT));
+    }
+
+    @Override public Caps caps() { return caps; }
+    @Override public FrameView frameView() { return frameView; }
+
+    @Override
+    public Texture texture(TextureDesc desc) {
+        RecordingTexture texture = new RecordingTexture(desc);
+        textures.add(texture);
+        return texture;
+    }
+
+    @Override
+    public Texture importTexture(ResourceLocation location) {
+        return imported.computeIfAbsent(location, ignored -> {
+            RecordingTexture texture = new RecordingTexture(TextureDesc.of(256, 256, TextureFormat.RGBA8_UNORM));
+            textures.add(texture);
+            return texture;
+        });
+    }
+
+    @Override public Sampler sampler(SamplerDesc desc) { throw new UnsupportedOperationException(); }
+    @Override public Target target(TargetDesc desc) { throw new UnsupportedOperationException(); }
+
+    @Override
+    public Program program(ProgramDesc desc) {
+        if (program == null) program = new RecordingProgram(desc);
+        return program;
+    }
+
+    @Override public Compute compute(ComputeDesc desc) { throw new UnsupportedOperationException(); }
+
+    @Override
+    public Mesh mesh(MeshDesc desc) {
+        RecordingMesh mesh = new RecordingMesh(desc);
+        meshes.add(mesh);
+        return mesh;
+    }
+
+    @Override public Storage storage(StorageDesc desc) { throw new UnsupportedOperationException(); }
+
+    @Override
+    public Pass pass(PassDesc desc) {
+        RecordingPass pass = new RecordingPass(desc);
+        passes.add(pass);
+        return pass;
+    }
+
+    @Override public Uniforms uniforms() { return new RecordingUniforms(); }
+    @Override public ItemRenderApi itemRender() { return itemRender; }
+    @Override public void captureScene(SceneSource source, Texture into) { throw new UnsupportedOperationException(); }
+    @Override public void captureScene(Pass pass, SceneSource source, Texture into) { throw new UnsupportedOperationException(); }
+
+    @Override
+    public void draw(Pass pass, DrawCall call) {
+        draws.add(new RecordedDraw(pass, call, ((RecordingUniforms) call.uniforms()).snapshot()));
+    }
+
+    @Override public void drawIndirect(Pass pass, DrawCall call, DrawIndirect commands) { throw new UnsupportedOperationException(); }
+    @Override public void dispatch(Pass pass, Compute compute, DispatchSize groups) { throw new UnsupportedOperationException(); }
+    @Override public void fullscreenPass(Pass pass, DrawCall call) { throw new UnsupportedOperationException(); }
+
+    record RecordedDraw(Pass pass, DrawCall call, Map<String, Object> uniforms) {}
+
+    static final class RecordingProgram implements Program {
+        final ProgramDesc desc;
+        int closes;
+        RecordingProgram(ProgramDesc desc) { this.desc = desc; }
+        @Override public ProgramDesc desc() { return desc; }
+        @Override public void close() { closes++; }
+    }
+
+    static final class RecordingMesh implements Mesh {
+        final MeshDesc desc;
+        final List<byte[]> uploads = new ArrayList<>();
+        int closes;
+        RecordingMesh(MeshDesc desc) { this.desc = desc; }
+        @Override public MeshDesc desc() { return desc; }
+        @Override public void upload(ByteBuffer vertices, ByteBuffer indices) {
+            byte[] copy = new byte[vertices.remaining()];
+            vertices.duplicate().get(copy);
+            uploads.add(copy);
+        }
+        @Override public void close() { closes++; }
+    }
+
+    static final class RecordingTexture implements Texture {
+        final TextureDesc desc;
+        int closes;
+        RecordingTexture(TextureDesc desc) { this.desc = desc; }
+        @Override public TextureDesc desc() { return desc; }
+        @Override public void upload(ByteBuffer pixels, int level) {}
+        @Override public void close() { closes++; }
+    }
+
+    static final class RecordingPass implements Pass {
+        final PassDesc desc;
+        int closes;
+        RecordingPass(PassDesc desc) { this.desc = desc; }
+        @Override public PassDesc desc() { return desc; }
+        @Override public void close() { closes++; }
+    }
+
+    static final class RecordingUniforms implements Uniforms {
+        private final Map<String, Object> values = new LinkedHashMap<>();
+        Map<String, Object> snapshot() { return Map.copyOf(values); }
+        @Override public Uniforms texture(String name, Texture texture, Sampler sampler) { values.put(name, texture); return this; }
+        @Override public Uniforms mat4(String name, float[] value) { values.put(name, value.clone()); return this; }
+        @Override public Uniforms mat4(String name, Matrix4fc value) { return mat4(name, value.get(new float[16])); }
+        @Override public Uniforms vec4(String name, float x, float y, float z, float w) { values.put(name, new float[]{x, y, z, w}); return this; }
+        @Override public Uniforms vec3(String name, float x, float y, float z) { values.put(name, new float[]{x, y, z}); return this; }
+        @Override public Uniforms vec2(String name, float x, float y) { values.put(name, new float[]{x, y}); return this; }
+        @Override public Uniforms f32(String name, float value) { values.put(name, value); return this; }
+        @Override public Uniforms i32(String name, int value) { values.put(name, value); return this; }
+        @Override public Uniforms clear() { values.clear(); return this; }
+    }
+
+    static final class RecordingItemRenderApi implements ItemRenderApi {
+        final boolean available;
+        boolean result = true;
+        int draws;
+        ItemStack lastStack;
+        float lastX;
+        float lastY;
+        float lastScale;
+        Rect lastScissor;
+        RecordingItemRenderApi(boolean available) { this.available = available; }
+        @Override public boolean isAvailable() { return available; }
+        @Override public boolean canRender(ItemStack stack, World world, EntityLivingBase entity) { return available; }
+        @Override public boolean drawWorld(ItemStack stack, Matrix4fc viewProjection, Matrix4fc model,
+                                           ItemCameraTransforms.TransformType transform, World world, EntityLivingBase entity) {
+            return false;
+        }
+        @Override public boolean drawGui(ItemStack stack, int guiWidth, int guiHeight, float x, float y, float scale, Rect scissor) {
+            draws++;
+            lastStack = stack;
+            lastX = x;
+            lastY = y;
+            lastScale = scale;
+            lastScissor = scissor;
+            return result;
+        }
+    }
+}

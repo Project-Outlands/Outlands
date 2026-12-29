@@ -1,0 +1,184 @@
+package net.minecraftforge.client.render.gui;
+
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.renderer.vertex.DefaultVertexFormats;
+import net.minecraft.client.resources.IResourceManager;
+import net.minecraft.client.resources.IResourceManagerReloadListener;
+import net.minecraft.client.resources.IReloadableResourceManager;
+import net.minecraft.util.ResourceLocation;
+import net.minecraftforge.client.render.api.CapabilityGroup;
+import net.minecraftforge.client.render.api.IndexType;
+import net.minecraftforge.client.render.api.MeshDesc;
+import net.minecraftforge.client.render.api.Program;
+import net.minecraftforge.client.render.api.ProgramDesc;
+import net.minecraftforge.client.render.api.RenderApi;
+import net.minecraftforge.client.render.api.RenderApis;
+import net.minecraftforge.client.render.api.Stage;
+import net.minecraftforge.client.render.api.Texture;
+import net.minecraftforge.client.render.api.TextureDesc;
+import net.minecraftforge.client.render.api.TextureFormat;
+import net.minecraftforge.client.render.api.Topology;
+import net.minecraftforge.client.render.api.UnsupportedCapability;
+import net.minecraftforge.client.render.vertex.VertexLayout;
+
+import java.nio.ByteBuffer;
+import java.util.EnumMap;
+import java.util.HashMap;
+import java.util.Map;
+
+/**
+ * Entry point for the portable GUI second layer.
+ *
+ * <p>The layer owns the shared program and image caches. Each {@link #begin(int, int)} call creates an independent
+ * draw scope, so one screen, tooltip or world label does not interfere with another.</p>
+ */
+public final class GuiLayer implements IResourceManagerReloadListener {
+    private final RenderApi api;
+    private final VertexLayout layout = VertexLayout.of(DefaultVertexFormats.POSITION_TEX_COLOR);
+    private final Program program;
+    private final Map<ResourceLocation, GuiImage> vanillaImages = new HashMap<>();
+    private GuiImage white;
+    private boolean closed;
+
+    GuiLayer(RenderApi api) {
+        this.api = api;
+        this.program = api.program(programDesc(layout));
+    }
+
+    /** Creates a layer on the installed backend. Only {@code CORE} is required. */
+    public static GuiLayer create() {
+        if (!RenderApis.isInstalled()) throw UnsupportedCapability.noBackend("the GUI layer");
+        RenderApi api = RenderApi.get();
+        api.caps().require(CapabilityGroup.CORE, "the GUI layer");
+        GuiLayer layer = new GuiLayer(api);
+        layer.registerReloadListener();
+        return layer;
+    }
+
+    /** Safe to query during mod preInit. */
+    public static boolean isAvailable() {
+        if (!RenderApis.isInstalled()) return false;
+        return RenderApi.get().caps().supports(CapabilityGroup.CORE);
+    }
+
+    /** Starts one logical GUI draw scope. */
+    public GuiFrame begin(int guiWidth, int guiHeight) {
+        ensureOpen();
+        if (guiWidth <= 0 || guiHeight <= 0) throw new IllegalArgumentException("GUI dimensions must be positive");
+        return new GuiFrame(this, guiWidth, guiHeight);
+    }
+
+    /** Borrows a vanilla texture. Requires {@code VANILLA_TEXTURES}. */
+    public GuiImage vanilla(ResourceLocation location) {
+        ensureOpen();
+        api.caps().require(CapabilityGroup.VANILLA_TEXTURES, "GUI vanilla image " + location);
+        synchronized (vanillaImages) {
+            return vanillaImages.computeIfAbsent(location, ignored -> GuiImage.borrowed(api.importTexture(location)));
+        }
+    }
+
+    /** Creates an API-owned image. The caller uploads pixels and closes the image when finished. */
+    public GuiImage owned(int width, int height) {
+        ensureOpen();
+        return GuiImage.owned(api.texture(TextureDesc.of(width, height, TextureFormat.RGBA8_UNORM)));
+    }
+
+    /** The shared 1x1 white image used for solid and gradient rectangles. */
+    public GuiImage white() {
+        ensureOpen();
+        synchronized (this) {
+            if (white == null) {
+                Texture texture = api.texture(TextureDesc.of(1, 1, TextureFormat.RGBA8_UNORM));
+                ByteBuffer pixels = ByteBuffer.allocateDirect(4);
+                pixels.put((byte) 0xFF).put((byte) 0xFF).put((byte) 0xFF).put((byte) 0xFF).flip();
+                texture.upload(pixels, 0);
+                white = GuiImage.shared(texture);
+            }
+            return white;
+        }
+    }
+
+    Program program() {
+        return program;
+    }
+
+    public VertexLayout layout() {
+        return layout;
+    }
+
+    public MeshDesc meshDesc() {
+        return new MeshDesc(layout, IndexType.NONE, Topology.TRIANGLES);
+    }
+
+    public RenderApi api() {
+        return api;
+    }
+
+    @Override
+    public void onResourceManagerReload(IResourceManager manager) {
+        synchronized (vanillaImages) {
+            for (GuiImage image : vanillaImages.values()) image.texture().close();
+            vanillaImages.clear();
+        }
+    }
+
+    /** Releases layer-owned caches. API-owned images created through {@link #owned(int, int)} remain caller-owned. */
+    public void close() {
+        if (closed) return;
+        closed = true;
+        synchronized (vanillaImages) {
+            for (GuiImage image : vanillaImages.values()) image.texture().close();
+            vanillaImages.clear();
+        }
+        synchronized (this) {
+            if (white != null) {
+                white.texture().close();
+                white = null;
+            }
+        }
+    }
+
+    private void ensureOpen() {
+        if (closed) throw new IllegalStateException("GuiLayer is closed");
+    }
+
+    private void registerReloadListener() {
+        Minecraft mc = Minecraft.getMinecraft();
+        if (mc != null && mc.getResourceManager() instanceof IReloadableResourceManager manager) {
+            manager.registerReloadListener(this);
+        }
+    }
+
+    private static ProgramDesc programDesc(VertexLayout layout) {
+        EnumMap<Stage, String> sources = new EnumMap<>(Stage.class);
+        sources.put(Stage.VERTEX, """
+                #version 150
+                in vec3 position;
+                in vec2 uv0;
+                in vec4 color;
+                uniform mat4 uViewProj;
+                uniform mat4 uModel;
+                out vec2 vUv;
+                out vec4 vColor;
+                void main() {
+                  gl_Position = uViewProj * uModel * vec4(position, 1.0);
+                  vUv = uv0;
+                  vColor = color;
+                }
+                """);
+        sources.put(Stage.FRAGMENT, """
+                #version 150
+                in vec2 vUv;
+                in vec4 vColor;
+                uniform sampler2D image;
+                uniform vec3 uTint;
+                uniform float uAlpha;
+                out vec4 fragColor;
+                void main() {
+                  vec4 texel = texture(image, vUv);
+                  fragColor = vec4(texel.rgb * vColor.rgb * uTint, texel.a * vColor.a * uAlpha);
+                }
+                """);
+        return new ProgramDesc(sources, layout);
+    }
+}
