@@ -73,6 +73,18 @@ class FrameViewTrackerTest {
     }
 
     @Test
+    void aCameraRecordedBeforeAnyFrameBeganBelongsToNoFrame() {
+        tracker.camera(1.0, 2.0, 3.0, view(), projection());
+
+        assertNull(tracker.snapshot(0.0f).camera());
+
+        tracker.beginFrame(SECOND, 1920, 1080);
+        FrameView first = tracker.snapshot(0.0f);
+        assertNull(first.camera(), "the camera recorded before the frame began is not this frame's");
+        assertNull(first.previousCamera(), "and it is not the previous frame's either: there was no previous frame");
+    }
+
+    @Test
     void theFirstFrameIsFrameOneAtTimeZeroAndTheNextOnesAreSecondsApart() {
         tracker.beginFrame(10 * SECOND, 1920, 1080);
         FrameView first = tracker.snapshot(0.0f);

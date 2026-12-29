@@ -77,9 +77,12 @@ final class FrameViewTracker {
      * Records the world camera the world pass has just established. The first one in a frame is the frame's; a
      * later one - the entity-outline pass, which may move the camera for a spectator, or a second view a mod renders
      * into a texture - is not, because the frame's own world view is what a mod drawing into the frame needs.
+     *
+     * <p>A camera recorded before any frame has begun belongs to no frame and is ignored: it would otherwise become
+     * the first frame's "previous" camera, a viewpoint from a frame that never existed.</p>
      */
     void camera(double originX, double originY, double originZ, Matrix4fc view, Matrix4fc projection) {
-        if (camera != null) {
+        if (frame == 0 || camera != null) {
             return;
         }
         // Copies, because the state these come from reuses its matrices: the camera outlives the call that made it

@@ -4,11 +4,13 @@ import net.minecraft.entity.Entity;
 import net.minecraft.init.Bootstrap;
 import net.minecraft.nbt.NBTTagCompound;
 import net.minecraftforge.client.render.api.Camera;
+import net.minecraftforge.client.render.api.CapabilityGroup;
 import net.minecraftforge.client.render.api.Caps;
 import net.minecraftforge.client.render.api.FrameView;
 import net.minecraftforge.client.render.api.Rect;
 import net.minecraftforge.client.render.api.RenderApi;
 import net.minecraftforge.client.render.api.RenderApis;
+import net.minecraftforge.client.render.api.UnsupportedCapability;
 import org.joml.Matrix4f;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
@@ -16,6 +18,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.lang.reflect.Proxy;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -62,13 +65,40 @@ class EntityRenderRegistryTest {
     }
 
     @Test
-    void theRegistryIsInvisibleWithoutAnApiSoTheLegacyPathCanTakeOver() {
-        EntityRenderRegistry.register(BaseEntity.class, (context, entity) -> {
-            throw new AssertionError("an API renderer must not run when no API is installed");
-        });
+    void registrationIsRefusedByNameWhenNoApiIsInstalled() {
+        UnsupportedCapability refusal = assertThrows(UnsupportedCapability.class,
+                () -> EntityRenderRegistry.register(BaseEntity.class, (context, entity) -> {
+                    throw new AssertionError("an API renderer must not run when no API is installed");
+                }));
 
+        assertEquals(UnsupportedCapability.NO_BACKEND, refusal.backendId());
         assertFalse(EntityRenderRegistry.hasRenderer(BaseEntity.class));
         assertFalse(EntityRenderRegistry.render(new BaseEntity(), 0, 0, 0, 0, 0));
+    }
+
+    @Test
+    void registrationIsRefusedWhenTheInstalledApiCannotDraw() {
+        installApi(frameWithCamera(), Caps.none());
+
+        UnsupportedCapability refusal = assertThrows(UnsupportedCapability.class,
+                () -> EntityRenderRegistry.register(BaseEntity.class, (context, entity) -> {}));
+
+        assertEquals(CapabilityGroup.CORE, refusal.capability());
+        assertEquals(UnsupportedCapability.NO_BACKEND, refusal.backendId(),
+                "an empty declaration is the no-backend answer, whatever installed it");
+    }
+
+    @Test
+    void unregisterRemovesOnlyTheExactClass() {
+        installApi(frameWithCamera());
+        EntityRenderRegistry.register(BaseEntity.class, (context, entity) -> {});
+        EntityRenderRegistry.register(SubEntity.class, (context, entity) -> {});
+
+        assertTrue(EntityRenderRegistry.unregister(SubEntity.class));
+        assertFalse(EntityRenderRegistry.unregister(SubEntity.class), "there is nothing left to remove the second time");
+        assertTrue(EntityRenderRegistry.hasRenderer(SubEntity.class), "the base class still handles the subclass");
+        assertTrue(EntityRenderRegistry.unregister(BaseEntity.class));
+        assertFalse(EntityRenderRegistry.hasRenderer(BaseEntity.class));
     }
 
     @Test
@@ -122,12 +152,14 @@ class EntityRenderRegistryTest {
         Matrix4f modelView = context.modelView();
         Matrix4f modelViewProjection = context.modelViewProjection();
 
-        assertEquals(2.0F, modelView.m30(), 0.0F);
-        assertEquals(3.0F, modelView.m31(), 0.0F);
-        assertEquals(4.0F, modelView.m32(), 0.0F);
-        assertEquals(2.0F, modelViewProjection.m30(), 0.0F);
-        assertEquals(3.0F, modelViewProjection.m31(), 0.0F);
-        assertEquals(4.0F, modelViewProjection.m32(), 0.0F);
+        // The view translates by (10, 20, 30); the view-projection also scales by two and translates by (1, 2, 3).
+        // Two different answers, so a context that used the wrong one could not pass.
+        assertEquals(12.0F, modelView.m30(), 0.0F);
+        assertEquals(23.0F, modelView.m31(), 0.0F);
+        assertEquals(34.0F, modelView.m32(), 0.0F);
+        assertEquals(5.0F, modelViewProjection.m30(), 0.0F);
+        assertEquals(8.0F, modelViewProjection.m31(), 0.0F);
+        assertEquals(11.0F, modelViewProjection.m32(), 0.0F);
     }
 
     @Test
@@ -140,12 +172,12 @@ class EntityRenderRegistryTest {
 
         assertSame(modelView, context.modelView(modelView));
         assertSame(modelViewProjection, context.modelViewProjection(modelViewProjection));
-        assertEquals(2.0F, modelView.m30(), 0.0F);
-        assertEquals(3.0F, modelView.m31(), 0.0F);
-        assertEquals(4.0F, modelView.m32(), 0.0F);
-        assertEquals(2.0F, modelViewProjection.m30(), 0.0F);
-        assertEquals(3.0F, modelViewProjection.m31(), 0.0F);
-        assertEquals(4.0F, modelViewProjection.m32(), 0.0F);
+        assertEquals(12.0F, modelView.m30(), 0.0F);
+        assertEquals(23.0F, modelView.m31(), 0.0F);
+        assertEquals(34.0F, modelView.m32(), 0.0F);
+        assertEquals(5.0F, modelViewProjection.m30(), 0.0F);
+        assertEquals(8.0F, modelViewProjection.m31(), 0.0F);
+        assertEquals(11.0F, modelViewProjection.m32(), 0.0F);
         assertThrows(NullPointerException.class, () -> context.modelView(null));
         assertThrows(NullPointerException.class, () -> context.modelViewProjection(null));
     }
@@ -172,11 +204,15 @@ class EntityRenderRegistryTest {
     }
 
     private static RenderApi installApi(FrameView frame) {
+        return installApi(frame, Caps.of("test", Set.of(CapabilityGroup.CORE), 1, 16384, 0));
+    }
+
+    private static RenderApi installApi(FrameView frame, Caps caps) {
         RenderApi api = (RenderApi) Proxy.newProxyInstance(RenderApi.class.getClassLoader(),
                 new Class<?>[] {RenderApi.class}, (proxy, method, args) -> {
                     switch (method.getName()) {
                         case "caps":
-                            return Caps.none();
+                            return caps;
                         case "frameView":
                             return frame;
                         case "toString":
@@ -194,12 +230,12 @@ class EntityRenderRegistryTest {
     }
 
     private static FrameView frameWithCamera() {
-        float[] identity = new float[16];
-        identity[0] = 1;
-        identity[5] = 1;
-        identity[10] = 1;
-        identity[15] = 1;
-        Camera camera = new Camera(identity, identity, identity, identity, 0, 0, 0, 0, 0, 0);
+        // A view that translates by (10, 20, 30) and a view-projection that also scales by two, so a test can tell
+        // which of the two a context used.
+        float[] view = new Matrix4f().identity().setTranslation(10.0F, 20.0F, 30.0F).get(new float[16]);
+        float[] viewProjection = new Matrix4f().identity().scale(2.0F).setTranslation(1.0F, 2.0F, 3.0F)
+                .get(new float[16]);
+        Camera camera = new Camera(view, viewProjection, viewProjection, new float[16], 0, 0, 0, 0, 0, 0);
         return new FrameView(1, 0, 0, 0.5F, new Rect(0, 0, 800, 600), camera, null);
     }
 

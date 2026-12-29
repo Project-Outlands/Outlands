@@ -54,29 +54,50 @@
              this.render(
                  tileentityIn,
                  blockpos.getX() - staticPlayerX,
-@@ -152,12 +183,22 @@
+@@ -152,21 +183,31 @@
          TileEntity tileEntityIn, double x, double y, double z, float partialTicks, int destroyStage, float p_192854_10_
      )
      {
-+        if (net.minecraftforge.client.render.registry.TileEntityRenderRegistry.render(
-+            tileEntityIn, x, y, z, partialTicks, destroyStage, p_192854_10_,
-+            net.minecraftforge.client.MinecraftForgeClient.getRenderPass()))
-+        {
-+            return;
-+        }
-+
-         TileEntitySpecialRenderer<TileEntity> tileentityspecialrenderer = this.getRenderer(tileEntityIn);
- 
-         if (tileentityspecialrenderer != null)
+-        TileEntitySpecialRenderer<TileEntity> tileentityspecialrenderer = this.getRenderer(tileEntityIn);
+-
+-        if (tileentityspecialrenderer != null)
++        try
          {
-             try
-             {
+-            try
+-            {
++            if (net.minecraftforge.client.render.registry.TileEntityRenderRegistry.render(
++                tileEntityIn, x, y, z, partialTicks, destroyStage, p_192854_10_,
++                net.minecraftforge.client.MinecraftForgeClient.getRenderPass()))
++            {
++                return;
++            }
++
++            TileEntitySpecialRenderer<TileEntity> tileentityspecialrenderer = this.getRenderer(tileEntityIn);
++
++            if (tileentityspecialrenderer != null)
++            {
 +                if(drawingBatch && tileEntityIn.hasFastRenderer())
 +                    tileentityspecialrenderer.renderTileEntityFast(tileEntityIn, x, y, z, partialTicks, destroyStage, p_192854_10_, batchBuffer.getBuffer());
 +                else
                  tileentityspecialrenderer.render(tileEntityIn, x, y, z, partialTicks, destroyStage, p_192854_10_);
              }
-             catch (Throwable throwable)
+-            catch (Throwable throwable)
+-            {
+-                CrashReport crashreport = CrashReport.makeCrashReport(throwable, "Rendering Block Entity");
+-                CrashReportCategory crashreportcategory = crashreport.makeCategory("Block Entity Details");
+-                tileEntityIn.addInfoToCrashReport(crashreportcategory);
+-                throw new ReportedException(crashreport);
+-            }
++        }
++        catch (Throwable throwable)
++        {
++            CrashReport crashreport = CrashReport.makeCrashReport(throwable, "Rendering Block Entity");
++            CrashReportCategory crashreportcategory = crashreport.makeCategory("Block Entity Details");
++            tileEntityIn.addInfoToCrashReport(crashreportcategory);
++            throw new ReportedException(crashreport);
+         }
+     }
+ 
 @@ -183,5 +224,54 @@
      public FontRenderer getFontRenderer()
      {

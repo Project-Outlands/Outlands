@@ -24,16 +24,74 @@
                  this.playerViewY = i * 90 + 180;
                  this.playerViewX = 0.0F;
              }
-@@ -377,7 +382,11 @@
+@@ -372,39 +377,49 @@
+         {
+             render = this.getEntityRenderObject(entityIn);
+ 
+-            if (render != null && this.renderEngine != null)
++            if (this.renderEngine != null)
+             {
                  try
                  {
-                     render.setRenderOutlines(this.renderOutlines);
+-                    render.setRenderOutlines(this.renderOutlines);
 -                    render.doRender(entityIn, x, y, z, yaw, partialTicks);
++                    if (render != null)
++                    {
++                        render.setRenderOutlines(this.renderOutlines);
++                    }
 +                    if (!net.minecraftforge.client.render.registry.EntityRenderRegistry.render(
-+                        entityIn, x, y, z, yaw, partialTicks))
++                        entityIn, x, y, z, yaw, partialTicks) && render != null)
 +                    {
 +                        render.doRender(entityIn, x, y, z, yaw, partialTicks);
 +                    }
                  }
                  catch (Throwable throwable1)
                  {
+                     throw new ReportedException(CrashReport.makeCrashReport(throwable1, "Rendering entity in world"));
+                 }
+ 
+-                try
+-                {
+-                    if (!this.renderOutlines)
+-                    {
+-                        render.doRenderShadowAndFire(entityIn, x, y, z, yaw, partialTicks);
+-                    }
+-                }
+-                catch (Throwable throwable2)
+-                {
+-                    throw new ReportedException(CrashReport.makeCrashReport(throwable2, "Post-rendering entity in world"));
+-                }
+-
+-                if (this.debugBoundingBox && !entityIn.isInvisible() && !p_188391_10_ && !Minecraft.getMinecraft().isReducedDebug())
++                if (render != null)
+                 {
+                     try
+                     {
+-                        this.renderDebugBoundingBox(entityIn, x, y, z, yaw, partialTicks);
+-                    }
+-                    catch (Throwable throwable)
+-                    {
+-                        throw new ReportedException(CrashReport.makeCrashReport(throwable, "Rendering entity hitbox in world"));
++                        if (!this.renderOutlines)
++                        {
++                            render.doRenderShadowAndFire(entityIn, x, y, z, yaw, partialTicks);
++                        }
++                    }
++                    catch (Throwable throwable2)
++                    {
++                        throw new ReportedException(CrashReport.makeCrashReport(throwable2, "Post-rendering entity in world"));
++                    }
++
++                    if (this.debugBoundingBox && !entityIn.isInvisible() && !p_188391_10_ && !Minecraft.getMinecraft().isReducedDebug())
++                    {
++                        try
++                        {
++                            this.renderDebugBoundingBox(entityIn, x, y, z, yaw, partialTicks);
++                        }
++                        catch (Throwable throwable)
++                        {
++                            throw new ReportedException(CrashReport.makeCrashReport(throwable, "Rendering entity hitbox in world"));
++                        }
+                     }
+                 }
+             }

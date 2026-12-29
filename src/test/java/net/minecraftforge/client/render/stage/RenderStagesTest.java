@@ -17,6 +17,16 @@ class RenderStagesTest {
     }
 
     @Test
+    void stageIdsStayStableWhileDrawOrderIsSeparate() {
+        assertEquals(8, RenderStages.WEATHER);
+        assertEquals(9, RenderStages.TERRAIN_TRANSLUCENT);
+        assertEquals(10, RenderStages.PARTICLES);
+        assertEquals(11, RenderStages.HAND);
+        assertEquals(12, RenderStages.BLOCK_HIGHLIGHT);
+        assertEquals(13, RenderStages.GUI);
+    }
+
+    @Test
     void listenerSeesNestedTransitionsAndTheRestoredStage() {
         List<Integer> seen = new ArrayList<>();
         RenderStages.listener(seen::add);

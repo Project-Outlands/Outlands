@@ -22,6 +22,11 @@ import org.jspecify.annotations.Nullable;
  * issues these in today, and it is what "before" and "after" mean when something does get inserted later. The frame is
  * still replayed in the order it was recorded - a stage is a label on an operation, not a bucket that reorders them.</p>
  *
+ * <p><b>The order is pinned against the patched call sites.</b> {@code FrameBoundariesTest} walks the sequence
+ * {@code EntityRenderer.renderWorldPass} and {@code RenderGlobal} actually issue and asserts both this order and where
+ * every anchor lands in it. A stage that moves in vanilla has to move here too: an order that disagrees with the call
+ * sites does not fail loudly, it makes {@code after:<stage>} fire before the stage is drawn.</p>
+ *
  * <p><b>No completeness check.</b> The deleted graph froze with an assertion that every required phase had a provider,
  * because inside a Vulkan window no phase could fall back to the vanilla renderer. That reasoning does not survive the
  * move to visual classes: a stage with no producer is a missing picture, visible in the frame dump as zero operations,
@@ -43,23 +48,30 @@ public final class RenderStages {
     public static final int TERRAIN_CUTOUT_MIPPED = 4;
     /** {@code BlockRenderLayer.CUTOUT}. */
     public static final int TERRAIN_CUTOUT = 5;
-    /** {@code RenderGlobal.renderEntities}, including tile entity special renderers. */
+    /**
+     * {@code RenderGlobal.renderEntities} up to its block-entity batch: the ordinary entities.
+     *
+     * <p>{@code after:entities} is the gap between this stage and {@link #BLOCK_ENTITIES}, so it fires when the
+     * block-entity batch begins - after the ordinary entities, before the tile entities. {@code after:block_entities}
+     * is the gap after them, and is the one to use for "everything in the entities pass has been drawn".</p>
+     */
     public static final int ENTITIES = 6;
-    /** Tile entities drawn as their own batch ({@code TileEntityRendererDispatcher.drawBatch}). */
+    /** Tile entities drawn as their own batch, at the end of {@code RenderGlobal.renderEntities}. */
     public static final int BLOCK_ENTITIES = 7;
-    /** {@code renderRainSnow}. */
+    /** {@code renderRainSnow}, after the particles and before the translucent layer. */
     public static final int WEATHER = 8;
-    /** {@code BlockRenderLayer.TRANSLUCENT}. */
+    /** {@code BlockRenderLayer.TRANSLUCENT}, the last terrain layer. */
     public static final int TERRAIN_TRANSLUCENT = 9;
-    /** Particles, which vanilla draws between the terrain layers and the entities. */
+    /** Particles ({@code renderLitParticles} and {@code renderParticles}), after the selection box. */
     public static final int PARTICLES = 10;
     /** The first-person hand. */
     public static final int HAND = 11;
-    /** The selection box ({@code RenderGlobal.drawSelectionBox}). */
+    /** The selection box ({@code RenderGlobal.drawSelectionBox}), which vanilla draws right after the entities. */
     public static final int BLOCK_HIGHLIGHT = 12;
-    /** Everything the GUI pass draws, including overlays and screens. */
+    /** Everything the GUI pass draws, including overlays, toasts and screens. */
     public static final int GUI = 13;
 
+    /** Names by stable id. Draw order is {@link #ORDER}, not this array's order. */
     private static final String[] NAMES = {
             "unknown",
             "sky",
@@ -77,7 +89,7 @@ public final class RenderStages {
             "gui",
     };
 
-    /** Every stage, in the order the game draws them. */
+    /** Every stage, in the order the game draws them. Positions come from here, not from the numeric ids. */
     private static final int[] ORDER = {
             SKY,
             CLOUDS,
@@ -86,11 +98,11 @@ public final class RenderStages {
             TERRAIN_CUTOUT,
             ENTITIES,
             BLOCK_ENTITIES,
+            BLOCK_HIGHLIGHT,
+            PARTICLES,
             WEATHER,
             TERRAIN_TRANSLUCENT,
-            PARTICLES,
             HAND,
-            BLOCK_HIGHLIGHT,
             GUI,
     };
 

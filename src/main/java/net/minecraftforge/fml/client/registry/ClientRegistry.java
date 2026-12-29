@@ -64,11 +64,17 @@ public class ClientRegistry
     /**
      * Registers a tile entity renderer that draws through the portable render API.
      *
-     * <p>The API renderer takes precedence over a legacy special renderer while a render API is installed. With no
-     * API installed, the dispatcher keeps using the legacy renderer.</p>
+     * <p>The API renderer takes precedence over a legacy special renderer while a render API is installed. Registering
+     * while no API is installed is refused by name rather than accepted and quietly ignored; a mod that wants the
+     * legacy renderer to keep running there asks {@code RenderApi.get().caps()} first.</p>
+     *
+     * <p>Which list a tile entity is drawn from is decided when its chunk is compiled, so a registration made after
+     * that reaches the tile entities of chunks compiled later. Register during client setup.</p>
      *
      * @param tileEntityClass the exact tile entity class to register
      * @param renderer        the API renderer
+     * @throws net.minecraftforge.client.render.api.UnsupportedCapability if no render API is installed
+     * @throws IllegalArgumentException if the class already has an API renderer
      */
     public static <T extends TileEntity> void bindTileEntityRenderer(Class<T> tileEntityClass, ApiTileEntityRenderer<? super T> renderer)
     {
@@ -78,11 +84,15 @@ public class ClientRegistry
     /**
      * Registers an entity renderer that draws through the portable render API.
      *
-     * <p>The API renderer takes precedence over the legacy entity renderer while a render API is installed. With no
-     * API installed, the dispatcher keeps using the legacy renderer.</p>
+     * <p>The API renderer takes precedence over the legacy entity renderer while a render API is installed; the legacy
+     * shadow, fire and debug passes still run. Registering while no API is installed is refused by name rather than
+     * accepted and quietly ignored. An entity class with no legacy renderer is dispatched here too, so an API
+     * renderer can be the only renderer an entity has.</p>
      *
      * @param entityClass the exact entity class to register
      * @param renderer    the API renderer
+     * @throws net.minecraftforge.client.render.api.UnsupportedCapability if no render API is installed
+     * @throws IllegalArgumentException if the class already has an API renderer
      */
     public static <T extends Entity> void bindEntityRenderer(Class<T> entityClass, ApiEntityRenderer<? super T> renderer)
     {
@@ -95,10 +105,32 @@ public class ClientRegistry
      * @param tileEntityClass the exact tile entity class to register
      * @param global          true for the global list, false for the compiled chunk list
      * @param renderer        the API renderer
+     * @throws net.minecraftforge.client.render.api.UnsupportedCapability if no render API is installed
+     * @throws IllegalArgumentException if the class already has an API renderer
      */
     public static <T extends TileEntity> void bindTileEntityRenderer(Class<T> tileEntityClass, boolean global, ApiTileEntityRenderer<? super T> renderer)
     {
         TileEntityRenderRegistry.register(tileEntityClass, global, renderer);
+    }
+
+    /**
+     * Removes the API entity renderer registered for exactly this class.
+     *
+     * @return whether there was one
+     */
+    public static boolean unbindEntityRenderer(Class<? extends Entity> entityClass)
+    {
+        return EntityRenderRegistry.unregister(entityClass);
+    }
+
+    /**
+     * Removes the API tile entity renderer registered for exactly this class.
+     *
+     * @return whether there was one
+     */
+    public static boolean unbindTileEntityRenderer(Class<? extends TileEntity> tileEntityClass)
+    {
+        return TileEntityRenderRegistry.unregister(tileEntityClass);
     }
 
     public static void registerKeyBinding(KeyBinding key)

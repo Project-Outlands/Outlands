@@ -16,7 +16,13 @@ import java.util.List;
  * between two of them: gap 0 is before the first stage, gap {@code i} is after {@code order()[i - 1]} and before
  * {@code order()[i]}, and the last gap is after the last stage - which is where {@code before:present} lives. An
  * anchor names a gap: {@code before:X} is the gap before {@code X}, {@code after:X} the gap after it, so
- * {@code after:block_highlight} and {@code before:gui} are the same gap under two names.</p>
+ * {@code after:block_highlight} and {@code before:particles} are the same gap under two names.</p>
+ *
+ * <p><b>A gap fires when the cursor first crosses it</b>, which is the moment the next stage in
+ * {@link RenderStages#order()} is entered - not when the stage before it is left. That is the same instant for every
+ * stage pair except the ones that nest: {@code block_entities} is drawn inside the entities pass, so
+ * {@code after:entities} (the gap before it) fires when the block-entity batch begins, after the ordinary entities and
+ * before the tile entities, and {@code after:block_entities} is the position after the whole entities pass.</p>
  *
  * <p><b>Three rules that are easy to get wrong, and are the reason this is a class rather than a comparison.</b></p>
  *
@@ -62,7 +68,8 @@ public final class FrameBoundaries {
      * The gap an anchor names.
      *
      * <p>Refuses a name it does not know, and says what it does know: an anchor that silently never fires is the one
-     * failure a mod cannot diagnose from a picture.</p>
+     * failure a mod cannot diagnose from a picture. Both {@code before:present} and {@code after:present} name the
+     * end of the frame; {@code after:<last stage>} is the same gap as well.</p>
      */
     public static int gapOf(String anchor) {
         if (anchor == null) {
