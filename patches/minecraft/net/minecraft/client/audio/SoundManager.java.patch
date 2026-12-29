@@ -11,8 +11,7 @@
 @@ -76,6 +77,16 @@
          }
      }
--
-+
+ 
 +    public top.outlands.harmonia.api.AudioEngine getAudioEngine()
 +    {
 +        return this.sndSystem == null ? null : this.sndSystem.getAudioEngine();
@@ -34,20 +33,33 @@
      }
  
      private synchronized void loadSoundSystem()
-@@ -134,11 +146,12 @@
+@@ -134,10 +146,21 @@
                                  }
                              }
                          });
-+                        top.outlands.harmonia.minecraft.bridge.MinecraftAudioInstaller.install();
-                         SoundManager.this.sndSystem = SoundManager.this.new SoundSystemStarterThread();
-                         SoundManager.this.loaded = true;
-                         SoundManager.this.sndSystem.setMasterVolume(SoundManager.this.options.getSoundLevel(SoundCategory.MASTER));
-                         SoundManager.LOGGER.info(SoundManager.LOG_MARKER, "Sound engine started");
+-                        SoundManager.this.sndSystem = SoundManager.this.new SoundSystemStarterThread();
+-                        SoundManager.this.loaded = true;
+-                        SoundManager.this.sndSystem.setMasterVolume(SoundManager.this.options.getSoundLevel(SoundCategory.MASTER));
+-                        SoundManager.LOGGER.info(SoundManager.LOG_MARKER, "Sound engine started");
++                        try
++                        {
++                            top.outlands.harmonia.minecraft.bridge.MinecraftAudioInstaller.install();
++                            SoundManager.this.sndSystem = SoundManager.this.new SoundSystemStarterThread();
++                            SoundManager.this.loaded = true;
++                            SoundManager.this.sndSystem.setMasterVolume(SoundManager.this.options.getSoundLevel(SoundCategory.MASTER));
++                            SoundManager.LOGGER.info(SoundManager.LOG_MARKER, "Sound engine started");
++                        }
++                        catch (Throwable throwable)
++                        {
++                            // Nothing watches this thread, so without the catch a failed start would only leave
++                            // 'loaded' false and the game silent. Throwable rather than RuntimeException: a
++                            // missing Harmonia jar or LWJGL native reaches here as a LinkageError.
++                            SoundManager.LOGGER.error(SoundManager.LOG_MARKER, "Error starting SoundSystem; the sound engine may be unavailable", throwable);
++                        }
                      }
                  }, "Sound Library Loader").start();
              }
-             catch (RuntimeException runtimeexception)
-@@ -202,6 +215,7 @@
+@@ -202,6 +225,7 @@
                  this.sndSystem.stop(s);
              }
  
@@ -55,7 +67,7 @@
              this.playingSounds.clear();
              this.delayedSounds.clear();
              this.tickableSounds.clear();
-@@ -334,6 +348,9 @@
+@@ -334,6 +358,9 @@
      {
          if (this.loaded)
          {
@@ -65,7 +77,7 @@
              SoundEventAccessor soundeventaccessor = p_sound.createAccessor(this.sndHandler);
              ResourceLocation resourcelocation = p_sound.getSoundLocation();
  
-@@ -408,6 +425,7 @@
+@@ -408,6 +435,7 @@
                                      p_sound.getAttenuationType().getTypeInt(),
                                      f
                                  );
@@ -73,7 +85,7 @@
                              }
                              else
                              {
-@@ -424,6 +442,7 @@
+@@ -424,6 +452,7 @@
                                      p_sound.getAttenuationType().getTypeInt(),
                                      f
                                  );
@@ -81,15 +93,15 @@
                              }
  
                              LOGGER.debug(LOG_MARKER, "Playing sound {} for event {} as channel {}", sound.getSoundLocation(), resourcelocation, s);
-@@ -521,6 +540,11 @@
-     }
+@@ -522,6 +551,11 @@
  
      public void setListener(EntityPlayer player, float p_148615_2_)
-+    {
+     {
 +        setListener((net.minecraft.entity.Entity) player, p_148615_2_);
 +    }
 +
 +    public void setListener(net.minecraft.entity.Entity player, float p_148615_2_)
-     {
++    {
          if (this.loaded && player != null)
          {
+             float f = player.prevRotationPitch + (player.rotationPitch - player.prevRotationPitch) * p_148615_2_;
