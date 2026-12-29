@@ -18,7 +18,7 @@ public final class GuiProjection {
 
     /**
      * Writes an orthographic projection with explicit bounds. {@code top} is the smaller y coordinate and
-     * {@code bottom} the larger one for a y-down GUI.
+     * {@code bottom} the larger one for a y-down GUI; the top edge maps to NDC {@code -1}.
      */
     public static void set(float left, float top, float right, float bottom, float zNear, float zFar,
                            float[] destination, int offset) {
@@ -31,10 +31,10 @@ public final class GuiProjection {
 
         Arrays.fill(destination, offset, offset + MATRIX_SIZE, 0.0f);
         destination[offset] = 2.0f / (right - left);
-        destination[offset + 5] = -2.0f / (bottom - top);
+        destination[offset + 5] = 2.0f / (bottom - top);
         destination[offset + 10] = 1.0f / (zFar - zNear);
         destination[offset + 12] = -(right + left) / (right - left);
-        destination[offset + 13] = (top + bottom) / (bottom - top);
+        destination[offset + 13] = -(top + bottom) / (bottom - top);
         destination[offset + 14] = -zNear / (zFar - zNear);
         destination[offset + 15] = 1.0f;
     }

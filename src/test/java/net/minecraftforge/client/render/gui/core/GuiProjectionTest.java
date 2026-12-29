@@ -14,10 +14,10 @@ class GuiProjectionTest {
         float[] out = new float[3];
 
         GuiProjection.transform(matrix, 0, 0.0f, 0.0f, 0.0f, out, 0);
-        assertArrayEquals(new float[]{-1.0f, 1.0f, 0.0f}, out);
+        assertArrayEquals(new float[]{-1.0f, -1.0f, 0.0f}, out);
 
         GuiProjection.transform(matrix, 0, 800.0f, 600.0f, 0.0f, out, 0);
-        assertArrayEquals(new float[]{1.0f, -1.0f, 0.0f}, out);
+        assertArrayEquals(new float[]{1.0f, 1.0f, 0.0f}, out);
 
         GuiProjection.transform(matrix, 0, 400.0f, 300.0f, 0.0f, out, 0);
         assertArrayEquals(new float[]{0.0f, 0.0f, 0.0f}, out);
