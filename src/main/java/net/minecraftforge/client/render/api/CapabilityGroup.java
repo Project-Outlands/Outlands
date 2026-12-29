@@ -63,6 +63,16 @@ public enum CapabilityGroup {
     /** Borrowing textures owned by Minecraft's texture manager, including resource-pack and animated textures. */
     VANILLA_TEXTURES,
 
+    /**
+     * The built-in item effect: a mod hands over a stack, a transform and matrices, and the backend owns the shader,
+     * the vertex layout, the atlas binding, the tint handling and the mesh cache.
+     *
+     * <p>Standard item rendering must not require every porting mod to author a shader, so this is a higher-level
+     * entry point than {@code program} - and a capability of its own, because a backend may implement the drawing
+     * primitives without offering a replacement for {@code RenderItem}.</p>
+     */
+    ITEM_EFFECT,
+
     /** Geometry shaders. Rare, and two of the three backends cannot do it at all. */
     GEOMETRY_SHADERS,
 
@@ -79,15 +89,5 @@ public enum CapabilityGroup {
      * A mod that asks for this is opting out of portability, and the API's job is to say so rather than to pretend
      * the effect is portable.</p>
      */
-    NATIVE_COMMANDS,
-
-    /**
-     * The built-in item effect: a mod hands over a stack, a transform and matrices, and the backend owns the shader,
-     * the vertex layout, the atlas binding, the tint handling and the mesh cache.
-     *
-     * <p>Standard item rendering must not require every porting mod to author a shader, so this is a higher-level
-     * entry point than {@code program} - and a capability of its own, because a backend may implement the drawing
-     * primitives without offering a replacement for {@code RenderItem}.</p>
-     */
-    ITEM_EFFECT
+    NATIVE_COMMANDS
 }

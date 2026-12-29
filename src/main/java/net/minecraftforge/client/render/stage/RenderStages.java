@@ -58,20 +58,19 @@ public final class RenderStages {
     public static final int ENTITIES = 6;
     /** Tile entities drawn as their own batch, at the end of {@code RenderGlobal.renderEntities}. */
     public static final int BLOCK_ENTITIES = 7;
-    /** {@code renderRainSnow}, after the particles and before the translucent layer. */
-    public static final int WEATHER = 8;
-    /** {@code BlockRenderLayer.TRANSLUCENT}, the last terrain layer. */
-    public static final int TERRAIN_TRANSLUCENT = 9;
-    /** Particles ({@code renderLitParticles} and {@code renderParticles}), after the selection box. */
-    public static final int PARTICLES = 10;
-    /** The first-person hand. */
-    public static final int HAND = 11;
     /** The selection box ({@code RenderGlobal.drawSelectionBox}), which vanilla draws right after the entities. */
-    public static final int BLOCK_HIGHLIGHT = 12;
+    public static final int BLOCK_HIGHLIGHT = 8;
+    /** Particles ({@code renderLitParticles} and {@code renderParticles}), after the selection box. */
+    public static final int PARTICLES = 9;
+    /** {@code renderRainSnow}, after the particles and before the translucent layer. */
+    public static final int WEATHER = 10;
+    /** {@code BlockRenderLayer.TRANSLUCENT}, the last terrain layer. */
+    public static final int TERRAIN_TRANSLUCENT = 11;
+    /** The first-person hand. */
+    public static final int HAND = 12;
     /** Everything the GUI pass draws, including overlays, toasts and screens. */
     public static final int GUI = 13;
 
-    /** Names by stable id. Draw order is {@link #ORDER}, not this array's order. */
     private static final String[] NAMES = {
             "unknown",
             "sky",
@@ -81,15 +80,15 @@ public final class RenderStages {
             "terrain_cutout",
             "entities",
             "block_entities",
+            "block_highlight",
+            "particles",
             "weather",
             "terrain_translucent",
-            "particles",
             "hand",
-            "block_highlight",
             "gui",
     };
 
-    /** Every stage, in the order the game draws them. Positions come from here, not from the numeric ids. */
+    /** Every stage, in the order the game draws them. */
     private static final int[] ORDER = {
             SKY,
             CLOUDS,
