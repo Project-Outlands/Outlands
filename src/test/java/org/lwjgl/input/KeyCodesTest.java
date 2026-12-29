@@ -12,6 +12,8 @@ import static org.lwjgl.sdl.SDLKeycode.SDLK_KP_9;
 import static org.lwjgl.sdl.SDLKeycode.SDLK_KP_DECIMAL;
 import static org.lwjgl.sdl.SDLKeycode.SDLK_KP_DIVIDE;
 import static org.lwjgl.sdl.SDLKeycode.SDLK_KP_ENTER;
+import static org.lwjgl.sdl.SDLKeycode.SDLK_KP_EQUALS;
+import static org.lwjgl.sdl.SDLKeycode.SDLK_KP_COMMA;
 import static org.lwjgl.sdl.SDLKeycode.SDLK_KP_MINUS;
 import static org.lwjgl.sdl.SDLKeycode.SDLK_KP_MULTIPLY;
 import static org.lwjgl.sdl.SDLKeycode.SDLK_KP_PLUS;
@@ -41,6 +43,15 @@ class KeyCodesTest {
         assertEquals('+', KeyCodes.characterFromSdlKeycode(SDLK_KP_PLUS, SDL_KMOD_NONE));
         assertEquals('\r', KeyCodes.characterFromSdlKeycode(SDLK_KP_ENTER, SDL_KMOD_NONE));
         assertEquals('\r', KeyCodes.characterFromSdlKeycode(SDLK_RETURN, SDL_KMOD_NONE));
+    }
+
+    @Test
+    void keypadPunctuationIsIndependentOfNumLockToo() {
+        // '=' is an operator and ',' has no navigation meaning on any layout, so Num Lock does not change them.
+        assertEquals('=', KeyCodes.characterFromSdlKeycode(SDLK_KP_EQUALS, SDL_KMOD_NONE));
+        assertEquals('=', KeyCodes.characterFromSdlKeycode(SDLK_KP_EQUALS, SDL_KMOD_NUM));
+        assertEquals(',', KeyCodes.characterFromSdlKeycode(SDLK_KP_COMMA, SDL_KMOD_NONE));
+        assertEquals(',', KeyCodes.characterFromSdlKeycode(SDLK_KP_COMMA, SDL_KMOD_NUM));
     }
 
     @Test

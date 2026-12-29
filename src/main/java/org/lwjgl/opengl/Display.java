@@ -963,9 +963,23 @@ public class Display {
 
     private static void queueKeyEvent(int key, char character, KeyState state, boolean isDown, int scancode, short mods) {
         Keyboard.addSdlKeyEvent(key, character, state, scancode, mods);
-        if (isDown && character >= ' ' && pumpedKeyCharacters.length() < 32) {
+        if (isDown && character >= ' ' && pumpedKeyCharacters.length() < 32 && textInputActive()) {
             pumpedKeyCharacters.append(character);
         }
+    }
+
+    /**
+     * Whether SDL's text input session is open, and can therefore send a text event for a key that carries a
+     * character.
+     *
+     * <p>The buffer exists to drop the text event SDL sends for a key that already delivered the same character as a
+     * key event. With the session closed no text event follows, so a character parked in the buffer would sit there
+     * until the pump ends - and strip the first character of a text event that arrives later in the same pump for
+     * another reason, such as an input-method commit. Keys pressed with the session closed therefore do not enter it.</p>
+     */
+    private static boolean textInputActive() {
+        long window = getWindow();
+        return window != 0L && SDLKeyboard.SDL_TextInputActive(window);
     }
 
     private static void handleTextEvent() {
