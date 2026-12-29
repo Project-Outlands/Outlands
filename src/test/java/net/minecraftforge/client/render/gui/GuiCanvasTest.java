@@ -169,6 +169,33 @@ class GuiCanvasTest {
     }
 
     @Test
+    void retainedMeshUsesNestedCanvasTransforms() {
+        RecordingRenderApi api = new RecordingRenderApi(EnumSet.of(CapabilityGroup.CORE));
+        GuiLayer layer = new GuiLayer(api);
+        GuiImage white = layer.white();
+        QuadBatch quads = new QuadBatch(1);
+        quads.addRect(0, 0, 1, 1, 0xFFFFFFFF);
+        var retained = api.mesh(new MeshDesc(layer.layout(), IndexType.NONE, Topology.TRIANGLES));
+        retained.upload(quads.data(), null);
+
+        try (GuiFrame frame = layer.begin(320, 240)) {
+            GuiCanvas canvas = frame.canvas();
+            canvas.translate(30, 40);
+            canvas.scale(2, 3);
+            canvas.save();
+            canvas.translate(5, 6);
+            canvas.scale(4, 5);
+            canvas.drawMesh(retained, white);
+            canvas.restore();
+            canvas.drawMesh(retained, white);
+        }
+        float[] nested = (float[]) api.draws.get(0).uniforms().get("uModel");
+        float[] restored = (float[]) api.draws.get(1).uniforms().get("uModel");
+        assertArrayEquals(new float[]{8, 0, 0, 0, 0, 15, 0, 0, 0, 0, 1, 0, 40, 58, 0, 1}, nested);
+        assertArrayEquals(new float[]{2, 0, 0, 0, 0, 3, 0, 0, 0, 0, 1, 0, 30, 40, 0, 1}, restored);
+    }
+
+    @Test
     void tintAndAlphaChangesFlushAndReachTheShader() {
         RecordingRenderApi api = new RecordingRenderApi(EnumSet.of(CapabilityGroup.CORE));
         GuiLayer layer = new GuiLayer(api);
