@@ -29,7 +29,9 @@ import net.minecraft.client.renderer.tileentity.TileEntityRendererDispatcher;
 import net.minecraft.client.renderer.tileentity.TileEntitySpecialRenderer;
 import net.minecraft.client.settings.KeyBinding;
 import net.minecraft.tileentity.TileEntity;
+import net.minecraftforge.client.render.registry.ApiEntityRenderer;
 import net.minecraftforge.client.render.registry.ApiTileEntityRenderer;
+import net.minecraftforge.client.render.registry.EntityRenderRegistry;
 import net.minecraftforge.client.render.registry.TileEntityRenderRegistry;
 import net.minecraftforge.fml.common.registry.GameRegistry;
 
@@ -71,6 +73,20 @@ public class ClientRegistry
     public static <T extends TileEntity> void bindTileEntityRenderer(Class<T> tileEntityClass, ApiTileEntityRenderer<? super T> renderer)
     {
         TileEntityRenderRegistry.register(tileEntityClass, renderer);
+    }
+
+    /**
+     * Registers an entity renderer that draws through the portable render API.
+     *
+     * <p>The API renderer takes precedence over the legacy entity renderer while a render API is installed. With no
+     * API installed, the dispatcher keeps using the legacy renderer.</p>
+     *
+     * @param entityClass the exact entity class to register
+     * @param renderer    the API renderer
+     */
+    public static <T extends Entity> void bindEntityRenderer(Class<T> entityClass, ApiEntityRenderer<? super T> renderer)
+    {
+        EntityRenderRegistry.register(entityClass, renderer);
     }
 
     /**

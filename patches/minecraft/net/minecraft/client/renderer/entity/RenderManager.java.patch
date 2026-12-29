@@ -24,3 +24,16 @@
                  this.playerViewY = i * 90 + 180;
                  this.playerViewX = 0.0F;
              }
+@@ -377,7 +382,11 @@
+                 try
+                 {
+                     render.setRenderOutlines(this.renderOutlines);
+-                    render.doRender(entityIn, x, y, z, yaw, partialTicks);
++                    if (!net.minecraftforge.client.render.registry.EntityRenderRegistry.render(
++                        entityIn, x, y, z, yaw, partialTicks))
++                    {
++                        render.doRender(entityIn, x, y, z, yaw, partialTicks);
++                    }
+                 }
+                 catch (Throwable throwable1)
+                 {

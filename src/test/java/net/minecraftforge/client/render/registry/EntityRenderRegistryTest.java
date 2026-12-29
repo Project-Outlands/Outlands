@@ -1,0 +1,222 @@
+package net.minecraftforge.client.render.registry;
+
+import net.minecraft.entity.Entity;
+import net.minecraft.init.Bootstrap;
+import net.minecraft.nbt.NBTTagCompound;
+import net.minecraftforge.client.render.api.Camera;
+import net.minecraftforge.client.render.api.Caps;
+import net.minecraftforge.client.render.api.FrameView;
+import net.minecraftforge.client.render.api.Rect;
+import net.minecraftforge.client.render.api.RenderApi;
+import net.minecraftforge.client.render.api.RenderApis;
+import org.joml.Matrix4f;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+import java.lang.reflect.Proxy;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class EntityRenderRegistryTest {
+
+    @BeforeAll
+    static void bootstrap() {
+        Bootstrap.register();
+    }
+
+    @BeforeEach
+    void setUp() {
+        RenderApis.uninstall();
+        EntityRenderRegistry.clearForTests();
+    }
+
+    @AfterEach
+    void tearDown() {
+        RenderApis.uninstall();
+        EntityRenderRegistry.clearForTests();
+    }
+
+    @Test
+    void lookupFollowsSuperclassesAndAMoreSpecificRegistrationOverridesThem() {
+        installApi(frameWithCamera());
+        AtomicInteger baseCalls = new AtomicInteger();
+        AtomicInteger subclassCalls = new AtomicInteger();
+        EntityRenderRegistry.register(BaseEntity.class, (context, entity) -> baseCalls.incrementAndGet());
+
+        assertTrue(EntityRenderRegistry.hasRenderer(SubEntity.class));
+
+        EntityRenderRegistry.register(SubEntity.class, (context, entity) -> subclassCalls.incrementAndGet());
+
+        assertTrue(EntityRenderRegistry.hasRenderer(SubEntity.class));
+        assertThrows(IllegalArgumentException.class,
+                () -> EntityRenderRegistry.register(SubEntity.class, (context, entity) -> {}));
+    }
+
+    @Test
+    void theRegistryIsInvisibleWithoutAnApiSoTheLegacyPathCanTakeOver() {
+        EntityRenderRegistry.register(BaseEntity.class, (context, entity) -> {
+            throw new AssertionError("an API renderer must not run when no API is installed");
+        });
+
+        assertFalse(EntityRenderRegistry.hasRenderer(BaseEntity.class));
+        assertFalse(EntityRenderRegistry.render(new BaseEntity(), 0, 0, 0, 0, 0));
+    }
+
+    @Test
+    void dispatchSuppliesTheExplicitContextAndEntity() {
+        FrameView frame = frameWithCamera();
+        RenderApi api = installApi(frame);
+        AtomicReference<EntityRenderContext> seen = new AtomicReference<>();
+        AtomicReference<BaseEntity> seenEntity = new AtomicReference<>();
+        EntityRenderRegistry.register(BaseEntity.class, (context, entity) -> {
+            seen.set(context);
+            seenEntity.set(entity);
+        });
+        BaseEntity entity = new BaseEntity();
+        entity.onAddedToWorld();
+
+        assertTrue(EntityRenderRegistry.render(entity, 1.25, 2.5, 3.75, 45.0F, 0.5F));
+
+        EntityRenderContext context = seen.get();
+        assertSame(api, context.api());
+        assertSame(frame, context.frame());
+        assertSame(entity, context.entity());
+        assertSame(entity, seenEntity.get());
+        assertEquals(1.25, context.x());
+        assertEquals(2.5, context.y());
+        assertEquals(3.75, context.z());
+        assertEquals(45.0F, context.yaw());
+        assertEquals(0.5F, context.partialTicks());
+    }
+
+    @Test
+    void temporaryPreviewEntitiesUseTheLegacyPath() {
+        installApi(frameWithCamera());
+        AtomicInteger calls = new AtomicInteger();
+        EntityRenderRegistry.register(BaseEntity.class, (context, entity) -> calls.incrementAndGet());
+        BaseEntity preview = new BaseEntity();
+
+        assertFalse(EntityRenderRegistry.render(preview, 0, 0, 0, 0, 1));
+        assertEquals(0, calls.get());
+
+        preview.onAddedToWorld();
+        assertTrue(EntityRenderRegistry.render(preview, 0, 0, 0, 0, 1));
+        assertEquals(1, calls.get());
+    }
+
+    @Test
+    void contextBuildsCameraRelativeModelMatricesWithoutTouchingGlState() {
+        FrameView frame = frameWithCamera();
+        EntityRenderContext context = new EntityRenderContext(installApi(frame), frame,
+                new BaseEntity(), 2, 3, 4, 0, 0);
+
+        Matrix4f modelView = context.modelView();
+        Matrix4f modelViewProjection = context.modelViewProjection();
+
+        assertEquals(2.0F, modelView.m30(), 0.0F);
+        assertEquals(3.0F, modelView.m31(), 0.0F);
+        assertEquals(4.0F, modelView.m32(), 0.0F);
+        assertEquals(2.0F, modelViewProjection.m30(), 0.0F);
+        assertEquals(3.0F, modelViewProjection.m31(), 0.0F);
+        assertEquals(4.0F, modelViewProjection.m32(), 0.0F);
+    }
+
+    @Test
+    void contextWritesIntoCallerSuppliedMatrices() {
+        FrameView frame = frameWithCamera();
+        EntityRenderContext context = new EntityRenderContext(installApi(frame), frame,
+                new BaseEntity(), 2, 3, 4, 0, 0);
+        Matrix4f modelView = new Matrix4f();
+        Matrix4f modelViewProjection = new Matrix4f();
+
+        assertSame(modelView, context.modelView(modelView));
+        assertSame(modelViewProjection, context.modelViewProjection(modelViewProjection));
+        assertEquals(2.0F, modelView.m30(), 0.0F);
+        assertEquals(3.0F, modelView.m31(), 0.0F);
+        assertEquals(4.0F, modelView.m32(), 0.0F);
+        assertEquals(2.0F, modelViewProjection.m30(), 0.0F);
+        assertEquals(3.0F, modelViewProjection.m31(), 0.0F);
+        assertEquals(4.0F, modelViewProjection.m32(), 0.0F);
+        assertThrows(NullPointerException.class, () -> context.modelView(null));
+        assertThrows(NullPointerException.class, () -> context.modelViewProjection(null));
+    }
+
+    @Test
+    void contextExplainsWhyWorldMatricesAreUnavailableBeforeTheCameraExists() {
+        FrameView frame = new FrameView(1, 0, 0, 0, new Rect(0, 0, 800, 600), null, null);
+        EntityRenderContext context = new EntityRenderContext(installApi(frame), frame,
+                new BaseEntity(), 0, 0, 0, 0, 0);
+
+        assertNull(context.camera());
+        IllegalStateException failure = assertThrows(IllegalStateException.class, context::modelViewProjection);
+        assertTrue(failure.getMessage().contains("no world camera"));
+    }
+
+    @Test
+    void registrationRejectsNullsAndNonEntityClasses() {
+        assertThrows(NullPointerException.class,
+                () -> EntityRenderRegistry.register(null, (context, entity) -> {}));
+        assertThrows(NullPointerException.class,
+                () -> EntityRenderRegistry.register(BaseEntity.class, null));
+        assertThrows(IllegalArgumentException.class,
+                () -> EntityRenderRegistry.register((Class) String.class, (context, entity) -> {}));
+    }
+
+    private static RenderApi installApi(FrameView frame) {
+        RenderApi api = (RenderApi) Proxy.newProxyInstance(RenderApi.class.getClassLoader(),
+                new Class<?>[] {RenderApi.class}, (proxy, method, args) -> {
+                    switch (method.getName()) {
+                        case "caps":
+                            return Caps.none();
+                        case "frameView":
+                            return frame;
+                        case "toString":
+                            return "test-render-api";
+                        case "hashCode":
+                            return System.identityHashCode(proxy);
+                        case "equals":
+                            return proxy == args[0];
+                        default:
+                            throw new AssertionError("unexpected RenderApi call: " + method.getName());
+                    }
+                });
+        RenderApis.install(api);
+        return api;
+    }
+
+    private static FrameView frameWithCamera() {
+        float[] identity = new float[16];
+        identity[0] = 1;
+        identity[5] = 1;
+        identity[10] = 1;
+        identity[15] = 1;
+        Camera camera = new Camera(identity, identity, identity, identity, 0, 0, 0, 0, 0, 0);
+        return new FrameView(1, 0, 0, 0.5F, new Rect(0, 0, 800, 600), camera, null);
+    }
+
+    private static class BaseEntity extends Entity {
+        private BaseEntity() {
+            super(null);
+        }
+
+        @Override
+        protected void entityInit() {}
+
+        @Override
+        protected void readEntityFromNBT(NBTTagCompound tag) {}
+
+        @Override
+        protected void writeEntityToNBT(NBTTagCompound tag) {}
+    }
+
+    private static final class SubEntity extends BaseEntity {}
+}
