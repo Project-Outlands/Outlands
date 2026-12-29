@@ -48,6 +48,8 @@ import net.minecraftforge.client.render.api.Topology;
 import net.minecraftforge.client.render.api.Uniforms;
 import net.minecraftforge.client.render.api.UnsupportedCapability;
 import net.minecraftforge.client.render.gl.GlTextureUploads.Region;
+import net.minecraftforge.client.render.item.GlItemRenderApi;
+import net.minecraftforge.client.render.item.ItemRenderApi;
 import net.minecraftforge.client.render.stage.FrameBoundaries;
 import net.minecraftforge.client.render.stage.RenderStages;
 import net.minecraftforge.client.render.vertex.FrameViews;
@@ -107,6 +109,7 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
     private long enabledVertexAttributes;
     private final IntBuffer viewportQuery = BufferUtils.createIntBuffer(4);
     private final Map<ProgramKey, GlProgram> programs = new ConcurrentHashMap<>();
+    private final ItemRenderApi itemRender = new GlItemRenderApi(this);
     private final ConcurrentLinkedQueue<Runnable> deletions = new ConcurrentLinkedQueue<>();
     private final Map<Integer, List<GlPass>> anchored = new HashMap<>();
     private final Set<GlPass> openPasses = Collections.newSetFromMap(new ConcurrentHashMap<>());
@@ -217,6 +220,11 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
             throw new IllegalArgumentException("imported vanilla textures cannot be render targets");
         }
         return new GlTarget(this, desc, color, depth);
+    }
+
+    @Override
+    public ItemRenderApi itemRender() {
+        return itemRender;
     }
 
     @Override

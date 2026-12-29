@@ -1,0 +1,311 @@
+package net.minecraftforge.client.render.item;
+
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.renderer.RenderItem;
+import net.minecraft.client.renderer.block.model.BakedQuad;
+import net.minecraft.client.renderer.block.model.IBakedModel;
+import net.minecraft.client.renderer.block.model.ItemCameraTransforms;
+import net.minecraft.client.renderer.texture.TextureMap;
+import net.minecraft.client.renderer.vertex.DefaultVertexFormats;
+import net.minecraft.client.renderer.vertex.VertexFormat;
+import net.minecraft.client.resources.IResourceManager;
+import net.minecraft.client.resources.IResourceManagerReloadListener;
+import net.minecraft.client.resources.IReloadableResourceManager;
+import net.minecraft.entity.EntityLivingBase;
+import net.minecraft.item.Item;
+import net.minecraft.item.ItemStack;
+import net.minecraft.nbt.NBTTagCompound;
+import net.minecraft.util.EnumFacing;
+import net.minecraft.world.World;
+import net.minecraftforge.client.render.api.Blend;
+import net.minecraftforge.client.render.api.CapabilityGroup;
+import net.minecraftforge.client.render.api.Cull;
+import net.minecraftforge.client.render.api.Depth;
+import net.minecraftforge.client.render.api.DrawCall;
+import net.minecraftforge.client.render.api.IndexType;
+import net.minecraftforge.client.render.api.Mesh;
+import net.minecraftforge.client.render.api.MeshDesc;
+import net.minecraftforge.client.render.api.Pass;
+import net.minecraftforge.client.render.api.PassDesc;
+import net.minecraftforge.client.render.api.Program;
+import net.minecraftforge.client.render.api.ProgramDesc;
+import net.minecraftforge.client.render.api.Rect;
+import net.minecraftforge.client.render.api.RenderApi;
+import net.minecraftforge.client.render.api.Stage;
+import net.minecraftforge.client.render.api.Texture;
+import net.minecraftforge.client.render.api.Topology;
+import net.minecraftforge.client.render.api.Uniforms;
+import net.minecraftforge.client.render.vertex.VertexLayout;
+import org.apache.commons.lang3.tuple.Pair;
+import org.joml.Matrix4f;
+import org.joml.Matrix4fc;
+import org.lwjgl.BufferUtils;
+import org.jspecify.annotations.Nullable;
+
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.util.ArrayList;
+import java.util.EnumMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/** GL implementation of the built-in item effect. The shader is an implementation detail of this backend. */
+public final class GlItemRenderApi implements ItemRenderApi, IResourceManagerReloadListener {
+    private final RenderApi api;
+    private final VertexLayout layout = VertexLayout.of(DefaultVertexFormats.POSITION_TEX_COLOR_NORMAL);
+    private final Matrix4f viewProjection = new Matrix4f();
+    private final Matrix4f modelView = new Matrix4f();
+    private final Matrix4f guiProjection = new Matrix4f();
+    private final Matrix4f guiModel = new Matrix4f();
+    private final ItemMeshCache cache = new ItemMeshCache();
+    private Program program;
+    private Texture texture;
+    private boolean registered;
+
+    public GlItemRenderApi(RenderApi api) {
+        this.api = api;
+    }
+
+    @Override
+    public boolean isAvailable() {
+        return api.caps().supports(CapabilityGroup.CORE) && api.caps().supports(CapabilityGroup.VANILLA_TEXTURES);
+    }
+
+    @Override
+    public boolean canRender(ItemStack stack, @Nullable World world, @Nullable EntityLivingBase entity) {
+        if (!isAvailable() || stack == null || stack.isEmpty() || stack.hasEffect()) return false;
+        try {
+            IBakedModel model = Minecraft.getMinecraft().getRenderItem().getItemModelWithOverrides(stack, world, entity);
+            return model != null && !model.isBuiltInRenderer();
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    @Override
+    public boolean drawWorld(ItemStack stack, Matrix4fc viewProjection, Matrix4fc model,
+                             ItemCameraTransforms.TransformType transform, @Nullable World world,
+                             @Nullable EntityLivingBase entity) {
+        if (!canRender(stack, world, entity)) return false;
+        Entry entry = mesh(stack, transform, world, entity);
+        modelView.set(model).mul(entry.perspective()).translate(-0.5f, -0.5f, -0.5f);
+        this.viewProjection.set(viewProjection).mul(modelView);
+        draw(entry.mesh(), this.viewProjection, modelView, Depth.READ_WRITE, 0.0f, null);
+        return true;
+    }
+
+    @Override
+    public boolean drawGui(ItemStack stack, int guiWidth, int guiHeight, float x, float y, float scale,
+                           @Nullable Rect scissor) {
+        if (!canRender(stack, null, Minecraft.getMinecraft().player) || guiWidth <= 0 || guiHeight <= 0) return false;
+        Entry entry = mesh(stack, ItemCameraTransforms.TransformType.GUI, null, Minecraft.getMinecraft().player);
+        guiProjection(guiWidth, guiHeight, guiProjection);
+        guiModel.identity().translate(x, y, -1900.0f).scale(scale, scale, 1.0f)
+                .translate(8.0f, 8.0f, 0.0f).scale(1.0f, -1.0f, 1.0f).scale(16.0f, 16.0f, 16.0f)
+                .mul(entry.perspective()).translate(-0.5f, -0.5f, -0.5f);
+        viewProjection.set(guiProjection).mul(guiModel);
+        Depth depth = entry.gui3d() ? Depth.READ_WRITE : Depth.OFF;
+        draw(entry.mesh(), viewProjection, guiModel, depth, 1.0f, scissor);
+        return true;
+    }
+
+    /** GUI pixels to Vulkan clip space: origin at the top left, y growing downwards. */
+    static Matrix4f guiProjection(int guiWidth, int guiHeight, Matrix4f destination) {
+        // Vanilla's GUI camera looks down -Z with a -2000 model-view offset and a +100 item offset.
+        // Keeping that view convention makes smaller depth the nearer face, as in the world pass.
+        return destination.setOrtho(0.0f, guiWidth, 0.0f, guiHeight, 1000.0f, 3000.0f, true);
+    }
+
+    private void draw(Mesh mesh, Matrix4fc viewProjection, Matrix4fc model, Depth depth, float unlit,
+                      @Nullable Rect scissor) {
+        Pass pass = api.pass(PassDesc.current());
+        try {
+            Uniforms uniforms = api.uniforms()
+                    .mat4("uViewProj", viewProjection)
+                    .mat4("uModel", model)
+                    .f32("uUnlit", unlit)
+                    .texture("image", texture(), null);
+            DrawCall call = scissor == null
+                    ? new DrawCall(program(), uniforms, mesh, Blend.ALPHA, depth, Cull.NONE, 1, false, null)
+                    : new DrawCall(program(), uniforms, mesh, Blend.ALPHA, depth, Cull.NONE, 1, true, scissor);
+            api.draw(pass, call);
+        } finally {
+            pass.close();
+        }
+    }
+
+    private Entry mesh(ItemStack stack, ItemCameraTransforms.TransformType transform,
+                       @Nullable World world, @Nullable EntityLivingBase entity) {
+        ensureRegistered();
+        ItemKey key = new ItemKey(stack.getItem(), stack.getMetadata(),
+                stack.getTagCompound() == null ? null : stack.getTagCompound().copy(), transform);
+        Entry cached = cache.get(key);
+        if (cached != null) return cached;
+
+        RenderItem renderItem = Minecraft.getMinecraft().getRenderItem();
+        IBakedModel baseModel = renderItem.getItemModelWithOverrides(stack, world, entity);
+        Pair<? extends IBakedModel, javax.vecmath.Matrix4f> pair = baseModel.handlePerspective(transform);
+        IBakedModel transformed = pair.getLeft();
+        Matrix4f perspective = pair.getRight() == null ? new Matrix4f() : toJoml(pair.getRight());
+        Mesh mesh = buildMesh(transformed, stack);
+        Entry entry = new Entry(mesh, perspective, baseModel.isGui3d());
+        cache.put(key, entry);
+        return entry;
+    }
+
+    private Mesh buildMesh(IBakedModel model, ItemStack stack) {
+        List<BakedQuad> quads = new ArrayList<>();
+        for (EnumFacing facing : EnumFacing.values()) {
+            quads.addAll(model.getQuads(null, facing, 0L));
+        }
+        quads.addAll(model.getQuads(null, null, 0L));
+        ByteBuffer vertices = BufferUtils.createByteBuffer(quads.size() * 6 * layout.stride())
+                .order(ByteOrder.nativeOrder());
+        var itemColors = Minecraft.getMinecraft().getItemColors();
+        int[] order = {0, 1, 2, 0, 2, 3};
+        for (BakedQuad quad : quads) {
+            int[] data = quad.getVertexData();
+            ByteBuffer bytes = ByteBuffer.allocate(data.length * 4).order(ByteOrder.nativeOrder());
+            bytes.asIntBuffer().put(data);
+            VertexFormat format = quad.getFormat();
+            int stride = format.getSize();
+            int colorOffset = format.hasColor() ? format.getColorOffset() : -1;
+            int uvOffset = format.hasUvOffset(0) ? format.getUvOffsetById(0) : -1;
+            var normal = quad.getFace().getDirectionVec();
+            int tint = quad.hasTintIndex() ? itemColors.colorMultiplier(stack, quad.getTintIndex()) : 0xFFFFFF;
+            int tr = (tint >>> 16) & 0xFF;
+            int tg = (tint >>> 8) & 0xFF;
+            int tb = tint & 0xFF;
+            for (int vertex : order) {
+                int base = vertex * stride;
+                float x = bytes.getFloat(base);
+                float y = bytes.getFloat(base + 4);
+                float z = bytes.getFloat(base + 8);
+                float u = uvOffset >= 0 ? bytes.getFloat(base + uvOffset) : 0.0f;
+                float v = uvOffset >= 0 ? bytes.getFloat(base + uvOffset + 4) : 0.0f;
+                int packed = colorOffset >= 0 ? bytes.getInt(base + colorOffset) : -1;
+                int qr = packed & 0xFF;
+                int qg = (packed >>> 8) & 0xFF;
+                int qb = (packed >>> 16) & 0xFF;
+                int qa = (packed >>> 24) & 0xFF;
+                int r = qr * tr / 255;
+                int g = qg * tg / 255;
+                int b = qb * tb / 255;
+                int a = qa * 0xFF / 255;
+                vertices.putFloat(x).putFloat(y).putFloat(z).putFloat(u).putFloat(v)
+                        .put((byte) r).put((byte) g).put((byte) b).put((byte) a)
+                        .put((byte) normal.getX()).put((byte) normal.getY()).put((byte) normal.getZ()).put((byte) 0);
+            }
+        }
+        vertices.flip();
+        Mesh mesh = api.mesh(new MeshDesc(layout, IndexType.NONE, Topology.TRIANGLES));
+        mesh.upload(vertices, null);
+        return mesh;
+    }
+
+    static Matrix4f toJoml(javax.vecmath.Matrix4f matrix) {
+        float[] values = new float[16];
+        float[] column = new float[4];
+        for (int index = 0; index < 4; index++) {
+            matrix.getColumn(index, column);
+            System.arraycopy(column, 0, values, index * 4, 4);
+        }
+        return new Matrix4f().set(values);
+    }
+
+    private Program program() {
+        if (program == null) program = createProgram();
+        return program;
+    }
+
+    private Texture texture() {
+        if (texture == null) texture = api.importTexture(TextureMap.LOCATION_BLOCKS_TEXTURE);
+        return texture;
+    }
+
+    private Program createProgram() {
+        EnumMap<Stage, String> sources = new EnumMap<>(Stage.class);
+        sources.put(Stage.VERTEX, """
+                #version 150
+                in vec3 position;
+                in vec2 uv0;
+                in vec4 color;
+                in vec3 normal;
+                uniform mat4 uViewProj;
+                uniform mat4 uModel;
+                out vec2 vUv;
+                out vec4 vColor;
+                out vec3 vNormal;
+                void main() {
+                  gl_Position = uViewProj * vec4(position, 1.0);
+                  vUv = uv0;
+                  vColor = color;
+                  vNormal = (uModel * vec4(normal, 0.0)).xyz;
+                }
+                """);
+        sources.put(Stage.FRAGMENT, """
+                #version 150
+                in vec2 vUv;
+                in vec4 vColor;
+                in vec3 vNormal;
+                uniform sampler2D image;
+                uniform float uUnlit;
+                out vec4 fragColor;
+                void main() {
+                  vec4 texel = texture(image, vUv);
+                  if (texel.a < 0.1) discard;
+                  float diffuse = 0.65 + 0.35 * max(dot(normalize(vNormal), normalize(vec3(0.3, 0.8, 0.4))), 0.0);
+                  float lighting = mix(diffuse, 1.0, uUnlit);
+                  fragColor = vec4(texel.rgb * vColor.rgb * lighting, texel.a * vColor.a);
+                }
+                """);
+        return api.program(new ProgramDesc(sources, layout));
+    }
+
+    private void ensureRegistered() {
+        if (registered) return;
+        synchronized (this) {
+            if (registered) return;
+            if (Minecraft.getMinecraft().getResourceManager() instanceof IReloadableResourceManager manager) {
+                manager.registerReloadListener(this);
+            }
+            registered = true;
+        }
+    }
+
+    @Override
+    public void onResourceManagerReload(IResourceManager manager) {
+        cache.close();
+    }
+
+    private record ItemKey(Item item, int metadata, @Nullable NBTTagCompound tag,
+                           ItemCameraTransforms.TransformType transform) {}
+
+    private record Entry(Mesh mesh, Matrix4f perspective, boolean gui3d) {}
+
+    private static final class ItemMeshCache {
+        private final LinkedHashMap<ItemKey, Entry> entries = new LinkedHashMap<>(16, 0.75f, true) {
+            @Override
+            protected boolean removeEldestEntry(Map.Entry<ItemKey, Entry> eldest) {
+                if (size() <= 256) return false;
+                eldest.getValue().mesh().close();
+                return true;
+            }
+        };
+
+        private Entry get(ItemKey key) {
+            return entries.get(key);
+        }
+
+        private void put(ItemKey key, Entry entry) {
+            Entry previous = entries.put(key, entry);
+            if (previous != null) previous.mesh().close();
+        }
+
+        private void close() {
+            for (Entry entry : entries.values()) entry.mesh().close();
+            entries.clear();
+        }
+    }
+}

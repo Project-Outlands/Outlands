@@ -1,6 +1,7 @@
 package net.minecraftforge.client.render.api;
 
 import net.minecraft.util.ResourceLocation;
+import net.minecraftforge.client.render.item.ItemRenderApi;
 
 /**
  * The render surface a mod talks to, whichever backend is drawing.
@@ -73,6 +74,16 @@ public interface RenderApi {
 
     /** A graphics program, compiled and cached by source hash. */
     Program program(ProgramDesc desc);
+
+    /**
+     * The built-in item effect, if this backend offers one.
+     *
+     * <p>This is the standard path for porting vanilla {@code RenderItem} callers: the backend owns the shader and mesh
+     * implementation, so the mod only supplies the stack, transform and matrices.</p>
+     */
+    default ItemRenderApi itemRender() {
+        return ItemRenderApi.NONE;
+    }
 
     /** A compute program. Refused unless {@link CapabilityGroup#COMPUTE} is present. */
     Compute compute(ComputeDesc desc);
