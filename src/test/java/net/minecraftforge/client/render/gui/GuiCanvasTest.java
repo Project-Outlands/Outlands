@@ -138,6 +138,31 @@ class GuiCanvasTest {
     }
 
     @Test
+    void retainedMeshAppliesTheCanvasTransformOnce() {
+        RecordingRenderApi api = new RecordingRenderApi(EnumSet.of(CapabilityGroup.CORE));
+        GuiLayer layer = new GuiLayer(api);
+        GuiImage white = layer.white();
+        QuadBatch quads = new QuadBatch(1);
+        quads.addRect(0, 0, 1, 1, 0xFFFFFFFF);
+        var retained = api.mesh(new MeshDesc(layer.layout(), IndexType.NONE, Topology.TRIANGLES));
+        retained.upload(quads.data(), null);
+
+        try (GuiFrame frame = layer.begin(320, 240)) {
+            GuiCanvas canvas = frame.canvas();
+            canvas.fillRect(0, 0, 10, 10);
+            canvas.translate(30, 40);
+            canvas.scale(2, 3);
+            canvas.drawMesh(retained, white);
+        }
+        assertEquals(2, api.draws.size());
+        // The program multiplies uViewProj * uModel, so uViewProj must stay the bare projection.
+        assertArrayEquals((float[]) api.draws.get(0).uniforms().get("uViewProj"),
+                (float[]) api.draws.get(1).uniforms().get("uViewProj"));
+        assertArrayEquals(new float[]{2, 0, 0, 0, 0, 3, 0, 0, 0, 0, 1, 0, 30, 40, 0, 1},
+                (float[]) api.draws.get(1).uniforms().get("uModel"));
+    }
+
+    @Test
     void itemFlushesFirstAndUsesTransformedGuiCoordinates() {
         RecordingRenderApi api = new RecordingRenderApi(EnumSet.of(CapabilityGroup.CORE,
                 CapabilityGroup.ITEM_EFFECT));

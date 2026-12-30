@@ -198,9 +198,11 @@ public final class GuiCanvas {
         flush();
         if (isClipEmpty()) return;
 
+        // The GUI program computes uViewProj * uModel * position, so the canvas transform must live in uModel
+        // only. Folding it into uViewProj as well would apply it twice.
         transform.writeMatrix(modelMatrix, 0);
         model.set(modelMatrix);
-        viewProjection.set(projection).mul(model);
+        viewProjection.set(projection);
         Uniforms uniforms = api.uniforms()
                 .mat4("uViewProj", viewProjection)
                 .mat4("uModel", model)
