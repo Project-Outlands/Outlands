@@ -72,6 +72,7 @@ public final class GuiText {
         protected boolean removeEldestEntry(Map.Entry<Key, List<Run>> eldest) {
             if (size() <= CACHE_SIZE) return false;
             closeRuns(eldest.getValue());
+            layer.counters().textEvictions++;
             return true;
         }
     };
@@ -119,9 +120,15 @@ public final class GuiText {
         long seed = obfuscated(text) ? layer.api().frameView().frame() : 0L;
         Key key = new Key(text, argb, shadow, version, seed);
         List<Run> cached = cache.get(key);
-        if (cached != null) return cached;
+        if (cached != null) {
+            layer.counters().textHits++;
+            return cached;
+        }
         List<Run> built = build(text, argb, shadow, seed);
         cache.put(key, built);
+        GuiCounters counters = layer.counters();
+        counters.textMisses++;
+        counters.textEntries = cache.size();
         return built;
     }
 
@@ -141,6 +148,7 @@ public final class GuiText {
     void onResourceManagerReload() {
         clearCache();
         missing.clear();
+        layer.counters().missingGlyphs = 0;
         source.invalidate();
     }
 
@@ -167,6 +175,7 @@ public final class GuiText {
             @Override
             public void missing(char ch) {
                 if (missing.add(ch)) {
+                    layer.counters().missingGlyphs = missing.size();
                     LOGGER.warn("GUI text: glyph U+{} is on neither the ascii page nor a unicode page; it is skipped",
                             Integer.toHexString(ch));
                 }
@@ -192,6 +201,7 @@ public final class GuiText {
     private void clearCache() {
         for (List<Run> runs : cache.values()) closeRuns(runs);
         cache.clear();
+        layer.counters().textEntries = 0;
     }
 
     private static void closeRuns(List<Run> runs) {

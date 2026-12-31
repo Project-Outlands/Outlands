@@ -40,6 +40,7 @@ public final class GuiLayer implements IResourceManagerReloadListener {
     private final VertexLayout layout = VertexLayout.of(DefaultVertexFormats.POSITION_TEX_COLOR);
     private final Program program;
     private final Map<ResourceLocation, GuiImage> vanillaImages = new HashMap<>();
+    private final GuiCounters counters = new GuiCounters();
     private GuiImage white;
     private GuiText text;
     private GuiSpatial spatial;
@@ -134,6 +135,18 @@ public final class GuiLayer implements IResourceManagerReloadListener {
     public GuiOffscreen offscreen(int width, int height) {
         ensureOpen();
         return new GuiOffscreen(this, width, height);
+    }
+
+    /** What the layer has done so far: cache behaviour, block rebuilds and what is still open. */
+    public GuiDiagnostics diagnostics() {
+        ensureOpen();
+        return new GuiDiagnostics(counters.textHits, counters.textMisses, counters.textEvictions,
+                counters.textEntries, counters.missingGlyphs, counters.blockBuilds, counters.blockQuads,
+                counters.openBlocks, counters.openOffscreens);
+    }
+
+    GuiCounters counters() {
+        return counters;
     }
 
     /** Borrows a vanilla texture. Requires {@code VANILLA_TEXTURES}. */

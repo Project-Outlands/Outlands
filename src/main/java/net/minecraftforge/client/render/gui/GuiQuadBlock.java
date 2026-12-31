@@ -25,6 +25,7 @@ public final class GuiQuadBlock implements AutoCloseable {
 
     GuiQuadBlock(GuiLayer layer) {
         this.layer = layer;
+        layer.counters().openBlocks++;
     }
 
     /** Drops every quad. The meshes are rebuilt on the next draw. */
@@ -81,6 +82,7 @@ public final class GuiQuadBlock implements AutoCloseable {
         for (Mesh mesh : meshes) mesh.close();
         meshes.clear();
         buffer.clear();
+        layer.counters().openBlocks--;
     }
 
     int groupCount() {
@@ -116,6 +118,9 @@ public final class GuiQuadBlock implements AutoCloseable {
             meshes.remove(meshes.size() - 1).close();
         }
         builtRevision = revision;
+        GuiCounters counters = layer.counters();
+        counters.blockBuilds++;
+        counters.blockQuads += buffer.quadCount();
     }
 
     private void ensureOpen() {

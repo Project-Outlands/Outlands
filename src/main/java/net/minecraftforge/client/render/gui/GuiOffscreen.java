@@ -31,6 +31,7 @@ public final class GuiOffscreen implements AutoCloseable {
         this.texture = layer.api().texture(TextureDesc.of(width, height, TextureFormat.RGBA8_UNORM));
         this.target = layer.api().target(TargetDesc.color(texture));
         this.image = GuiImage.of(texture);
+        layer.counters().openOffscreens++;
     }
 
     /** The rendered content, as an image any canvas can draw. */
@@ -60,6 +61,7 @@ public final class GuiOffscreen implements AutoCloseable {
     public void close() {
         if (closed) return;
         closed = true;
+        layer.counters().openOffscreens--;
         try {
             target.close();
         } finally {
