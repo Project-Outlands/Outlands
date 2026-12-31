@@ -117,17 +117,24 @@ public final class GuiLayer implements IResourceManagerReloadListener {
     @Override
     public void onResourceManagerReload(IResourceManager manager) {
         synchronized (vanillaImages) {
-            for (GuiImage image : vanillaImages.values()) image.texture().close();
+            // Drop the wrappers so the next borrow starts from the backend's current view of the texture. The
+            // textures themselves are not closed: the backend caches one wrapper per location for every layer and
+            // re-resolves the id on bind, so closing them here would hand the next borrower - this layer or another
+            // one - a closed texture.
             vanillaImages.clear();
         }
     }
 
-    /** Releases layer-owned caches. API-owned images created through {@link #owned(int, int)} remain caller-owned. */
+    /**
+     * Releases what the layer owns: the shared white image, and its references to borrowed vanilla textures.
+     *
+     * <p>Borrowed vanilla textures are backend-owned and stay alive, because the backend hands the same wrapper to
+     * every layer. API-owned images created through {@link #owned(int, int)} remain caller-owned.</p>
+     */
     public void close() {
         if (closed) return;
         closed = true;
         synchronized (vanillaImages) {
-            for (GuiImage image : vanillaImages.values()) image.texture().close();
             vanillaImages.clear();
         }
         synchronized (this) {

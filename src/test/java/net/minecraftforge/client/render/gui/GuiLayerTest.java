@@ -1,0 +1,89 @@
+package net.minecraftforge.client.render.gui;
+
+import net.minecraft.util.ResourceLocation;
+import net.minecraftforge.client.render.api.CapabilityGroup;
+import org.junit.jupiter.api.Test;
+
+import java.util.EnumSet;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertSame;
+
+/** Ownership rules of the layer: what it closes, and what it must leave to the backend. */
+class GuiLayerTest {
+    private static final ResourceLocation PANEL = new ResourceLocation("test", "panel");
+
+    private static RecordingRenderApi api() {
+        return new RecordingRenderApi(EnumSet.of(CapabilityGroup.CORE, CapabilityGroup.VANILLA_TEXTURES));
+    }
+
+    private static RecordingRenderApi.RecordingTexture textureOf(GuiImage image) {
+        return (RecordingRenderApi.RecordingTexture) image.texture();
+    }
+
+    @Test
+    void closingALayerLeavesBorrowedTexturesToTheBackend() {
+        RecordingRenderApi api = api();
+        GuiLayer layer = new GuiLayer(api);
+        GuiImage borrowed = layer.vanilla(PANEL);
+        GuiImage white = layer.white();
+        RecordingRenderApi.RecordingTexture borrowedTexture = textureOf(borrowed);
+        RecordingRenderApi.RecordingTexture whiteTexture = textureOf(white);
+
+        layer.close();
+
+        // The backend caches one wrapper per location for every layer, so closing it here would break every other
+        // borrower; only the layer's own white image is layer-owned.
+        assertEquals(0, borrowedTexture.closes);
+        assertEquals(1, whiteTexture.closes);
+
+        GuiLayer other = new GuiLayer(api);
+        assertSame(borrowedTexture, other.vanilla(PANEL).texture());
+        assertEquals(0, borrowedTexture.closes);
+    }
+
+    @Test
+    void reloadingDropsBorrowedWrappersWithoutClosingThem() {
+        RecordingRenderApi api = api();
+        GuiLayer layer = new GuiLayer(api);
+        GuiImage first = layer.vanilla(PANEL);
+        RecordingRenderApi.RecordingTexture borrowedTexture = textureOf(first);
+
+        layer.onResourceManagerReload(null);
+
+        assertEquals(0, borrowedTexture.closes);
+        GuiImage second = layer.vanilla(PANEL);
+        assertNotSame(first, second);
+        assertSame(borrowedTexture, second.texture());
+        assertEquals(256, second.width());
+        assertEquals(256, second.height());
+    }
+
+    @Test
+    void ownedImagesStayWithTheCaller() {
+        RecordingRenderApi api = api();
+        GuiLayer layer = new GuiLayer(api);
+        GuiImage owned = layer.owned(4, 4);
+        RecordingRenderApi.RecordingTexture ownedTexture = textureOf(owned);
+
+        layer.close();
+        assertEquals(0, ownedTexture.closes);
+
+        owned.close();
+        assertEquals(1, ownedTexture.closes);
+    }
+
+    @Test
+    void closingTwiceIsHarmless() {
+        RecordingRenderApi api = api();
+        GuiLayer layer = new GuiLayer(api);
+        GuiImage white = layer.white();
+        RecordingRenderApi.RecordingTexture whiteTexture = textureOf(white);
+
+        layer.close();
+        layer.close();
+
+        assertEquals(1, whiteTexture.closes);
+    }
+}

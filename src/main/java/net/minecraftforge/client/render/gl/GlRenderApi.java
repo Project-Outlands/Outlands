@@ -206,7 +206,11 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
         if (location == null) {
             throw new IllegalArgumentException("the imported texture location is null");
         }
-        return importedTextures.computeIfAbsent(location, ignored -> new GlTexture(this, location));
+        // One wrapper per location, shared by every mod that asks for it. A closed one is replaced in place, so a
+        // consumer that closed a borrowed texture can never leave the next borrower holding a wrapper that refuses
+        // to bind - the same rule the program cache follows.
+        return importedTextures.compute(location, (ignored, existing) -> existing == null || existing.closed
+                ? new GlTexture(this, location) : existing);
     }
 
     @Override

@@ -79,7 +79,9 @@ final class RecordingRenderApi implements RenderApi {
 
     @Override
     public Texture importTexture(ResourceLocation location) {
-        return imported.computeIfAbsent(location, ignored -> {
+        // Mirrors the GL backend: one wrapper per location, and a closed one is replaced rather than handed out.
+        return imported.compute(location, (ignored, existing) -> {
+            if (existing != null && !existing.closed) return existing;
             RecordingTexture texture = new RecordingTexture(TextureDesc.of(256, 256, TextureFormat.RGBA8_UNORM));
             textures.add(texture);
             return texture;
@@ -154,10 +156,11 @@ final class RecordingRenderApi implements RenderApi {
     static final class RecordingTexture implements Texture {
         final TextureDesc desc;
         int closes;
+        boolean closed;
         RecordingTexture(TextureDesc desc) { this.desc = desc; }
         @Override public TextureDesc desc() { return desc; }
         @Override public void upload(ByteBuffer pixels, int level) {}
-        @Override public void close() { closes++; }
+        @Override public void close() { closes++; closed = true; }
     }
 
     static final class RecordingPass implements Pass {

@@ -5,40 +5,41 @@ import net.minecraftforge.client.render.api.Texture;
 /** A texture usable by {@link GuiCanvas}, together with its pixel dimensions. */
 public final class GuiImage implements AutoCloseable {
     private final Texture texture;
-    private final int width;
-    private final int height;
     private final boolean owned;
     private boolean closed;
 
-    private GuiImage(Texture texture, int width, int height, boolean owned) {
+    private GuiImage(Texture texture, boolean owned) {
         this.texture = texture;
-        this.width = width;
-        this.height = height;
         this.owned = owned;
     }
 
     static GuiImage borrowed(Texture texture) {
-        return new GuiImage(texture, texture.desc().width(), texture.desc().height(), false);
+        return new GuiImage(texture, false);
     }
 
     static GuiImage owned(Texture texture) {
-        return new GuiImage(texture, texture.desc().width(), texture.desc().height(), true);
+        return new GuiImage(texture, true);
     }
 
     static GuiImage shared(Texture texture) {
-        return new GuiImage(texture, texture.desc().width(), texture.desc().height(), false);
+        return new GuiImage(texture, false);
     }
 
     public Texture texture() {
         return texture;
     }
 
+    /**
+     * The current width in pixels. Read from the texture on every call, because a borrowed vanilla texture can be
+     * re-stitched or reloaded behind this wrapper's back and the backend re-derives its description on bind.
+     */
     public int width() {
-        return width;
+        return texture.desc().width();
     }
 
+    /** The current height in pixels; see {@link #width()}. */
     public int height() {
-        return height;
+        return texture.desc().height();
     }
 
     /** Closes an owned image. Borrowed vanilla textures and the layer's shared white image are not closed here. */
