@@ -67,7 +67,7 @@
                  new Thread(new Runnable()
                  {
                      @Override
-@@ -134,10 +162,75 @@
+@@ -134,10 +162,83 @@
                                  }
                              }
                          });
@@ -80,6 +80,15 @@
 +                        Throwable failure = null;
 +                        synchronized (SoundManager.this.audioStartLock)
 +                        {
++                            // Lock acquisition need not follow reload order. install() replaces the global bridge,
++                            // so a late loader must not even start if a newer attempt has already won.
++                            synchronized (SoundManager.this)
++                            {
++                                if (generation != SoundManager.this.audioStartGeneration || SoundManager.this.loaded)
++                                {
++                                    return;
++                                }
++                            }
 +                            try
 +                            {
 +                                bridge = top.outlands.harmonia.minecraft.bridge.MinecraftAudioInstaller.install();
@@ -88,8 +97,7 @@
 +                                boolean wanted;
 +                                synchronized (SoundManager.this)
 +                                {
-+                                    // A newer attempt may already have published, and an unload may have happened
-+                                    // while this one was starting. Both make this engine unwanted.
++                                    // Unload does not wait for the device to open. Recheck before publishing.
 +                                    wanted = generation == SoundManager.this.audioStartGeneration && !SoundManager.this.loaded;
 +                                    if (wanted)
 +                                    {
@@ -147,7 +155,7 @@
                      }
                  }, "Sound Library Loader").start();
              }
-@@ -185,11 +278,24 @@
+@@ -185,11 +286,24 @@
  
      public void unloadSoundSystem()
      {
@@ -177,7 +185,7 @@
          }
      }
  
-@@ -202,6 +308,7 @@
+@@ -202,6 +316,7 @@
                  this.sndSystem.stop(s);
              }
  
@@ -185,7 +193,7 @@
              this.playingSounds.clear();
              this.delayedSounds.clear();
              this.tickableSounds.clear();
-@@ -334,6 +441,9 @@
+@@ -334,6 +449,9 @@
      {
          if (this.loaded)
          {
@@ -195,7 +203,7 @@
              SoundEventAccessor soundeventaccessor = p_sound.createAccessor(this.sndHandler);
              ResourceLocation resourcelocation = p_sound.getSoundLocation();
  
-@@ -408,6 +518,7 @@
+@@ -408,6 +526,7 @@
                                      p_sound.getAttenuationType().getTypeInt(),
                                      f
                                  );
@@ -203,7 +211,7 @@
                              }
                              else
                              {
-@@ -424,6 +535,7 @@
+@@ -424,6 +543,7 @@
                                      p_sound.getAttenuationType().getTypeInt(),
                                      f
                                  );
@@ -211,7 +219,7 @@
                              }
  
                              LOGGER.debug(LOG_MARKER, "Playing sound {} for event {} as channel {}", sound.getSoundLocation(), resourcelocation, s);
-@@ -521,6 +633,11 @@
+@@ -521,6 +641,11 @@
      }
  
      public void setListener(EntityPlayer player, float p_148615_2_)
