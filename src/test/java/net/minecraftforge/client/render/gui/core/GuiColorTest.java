@@ -32,4 +32,14 @@ class GuiColorTest {
         assertEquals(0xAB345678, GuiColor.withAlpha(0x12345678, 0xAB));
         assertEquals(0x332211, GuiColor.fromBgr(0x00112233));
     }
+
+    @Test
+    void rgbOnlyValuesAreTransparentUntilMadeOpaque() {
+        // The failure this guards against: an 0xRRGGBB literal is a fully transparent color, not an opaque one.
+        assertEquals(0, GuiColor.alpha(0xFFFFFF));
+        assertEquals(0xFFFFFFFF, GuiColor.opaque(0xFFFFFF));
+        assertEquals(0xFF123456, GuiColor.opaque(0x123456));
+        assertEquals(0xFF123456, GuiColor.opaque(0x00123456));
+        assertEquals(0xFF, GuiColor.alpha(GuiColor.opaque(0x123456)));
+    }
 }

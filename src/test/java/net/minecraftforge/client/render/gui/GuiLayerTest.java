@@ -3,6 +3,7 @@ package net.minecraftforge.client.render.gui;
 import net.minecraft.util.ResourceLocation;
 import net.minecraftforge.client.render.api.CapabilityGroup;
 import net.minecraftforge.client.render.api.RenderApis;
+import net.minecraftforge.client.render.api.Stage;
 import org.junit.jupiter.api.Test;
 
 import java.util.EnumSet;
@@ -10,6 +11,7 @@ import java.util.EnumSet;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** Ownership rules of the layer: what it closes, and what it must leave to the backend. */
 class GuiLayerTest {
@@ -73,6 +75,17 @@ class GuiLayerTest {
 
         owned.close();
         assertEquals(1, ownedTexture.closes);
+    }
+
+    @Test
+    void programMultipliesViewProjectionByModel() {
+        RecordingRenderApi api = api();
+        GuiLayer layer = new GuiLayer(api);
+        // The canvas relies on this order: the batch path bakes the transform into its vertices and passes an
+        // identity uModel, the retained path passes the transform as uModel, and both pass the bare projection as
+        // uViewProj. Folding the transform into uViewProj as well would apply it twice.
+        String vertex = layer.program().desc().sources().get(Stage.VERTEX);
+        assertTrue(vertex.contains("uViewProj * uModel * vec4(position, 1.0)"), vertex);
     }
 
     @Test

@@ -10,6 +10,7 @@ import net.minecraftforge.client.render.api.MeshDesc;
 import net.minecraftforge.client.render.api.Rect;
 import net.minecraftforge.client.render.api.Topology;
 import net.minecraftforge.client.render.api.UnsupportedCapability;
+import net.minecraftforge.client.render.gui.core.GuiTransform;
 import net.minecraftforge.client.render.gui.core.QuadBatch;
 import org.junit.jupiter.api.Test;
 
@@ -160,6 +161,9 @@ class GuiCanvasTest {
                 (float[]) api.draws.get(1).uniforms().get("uViewProj"));
         assertArrayEquals(new float[]{2, 0, 0, 0, 0, 3, 0, 0, 0, 0, 1, 0, 30, 40, 0, 1},
                 (float[]) api.draws.get(1).uniforms().get("uModel"));
+        // The batch path bakes the transform into its vertices, so its uModel is the identity.
+        assertArrayEquals(new float[]{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1},
+                (float[]) api.draws.get(0).uniforms().get("uModel"));
     }
 
     @Test
@@ -191,6 +195,32 @@ class GuiCanvasTest {
             assertThrows(UnsupportedCapability.class, () -> canvas.item(null, 0, 0, 1));
         }
         assertEquals(1, api.draws.size());
+    }
+
+    @Test
+    void transformSnapshotMirrorsNestedCanvasTransforms() {
+        RecordingRenderApi api = new RecordingRenderApi(EnumSet.of(CapabilityGroup.CORE));
+        GuiLayer layer = new GuiLayer(api);
+
+        try (GuiFrame frame = layer.begin(320, 240)) {
+            GuiCanvas canvas = frame.canvas();
+            canvas.translate(30, 40);
+            canvas.save();
+            canvas.scale(2, 3);
+            GuiTransform.Snapshot inner = canvas.transform();
+            canvas.restore();
+            GuiTransform.Snapshot outer = canvas.transform();
+
+            float[] out = new float[2];
+            inner.transform(1.0f, 1.0f, out, 0);
+            assertArrayEquals(new float[]{32.0f, 43.0f}, out);
+            outer.transform(1.0f, 1.0f, out, 0);
+            assertArrayEquals(new float[]{31.0f, 41.0f}, out);
+
+            float[] matrix = new float[16];
+            inner.writeMatrix(matrix, 0);
+            assertArrayEquals(new float[]{2, 0, 0, 0, 0, 3, 0, 0, 0, 0, 1, 0, 30, 40, 0, 1}, matrix);
+        }
     }
 
     @Test

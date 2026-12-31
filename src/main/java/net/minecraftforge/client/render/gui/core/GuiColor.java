@@ -2,7 +2,14 @@ package net.minecraftforge.client.render.gui.core;
 
 import java.nio.ByteBuffer;
 
-/** ARGB color helpers matching the render API's RGBA byte-order vertex colors. */
+/**
+ * ARGB color helpers matching the render API's RGBA byte-order vertex colors.
+ *
+ * <p>Every {@code int} color in the GUI layer is ARGB: alpha in the high byte, then red, green and blue. A value
+ * that carries only {@code 0xRRGGBB} has an alpha of zero, so it draws nothing at all - silently, because nothing
+ * about the call looks wrong. Sources that have no alpha - palettes, {@code 0xRRGGBB} literals - go through
+ * {@link #opaque(int)}.</p>
+ */
 public final class GuiColor {
     public static final int WHITE = 0xFFFFFFFF;
     public static final int TRANSPARENT = 0;
@@ -33,7 +40,16 @@ public final class GuiColor {
         return (alpha & 0xFF) << 24 | argb & 0x00FFFFFF;
     }
 
-    /** Writes one normalized RGBA byte tuple, in the order expected by {@code COLOR_4UB}. */
+    /** An opaque color from an {@code 0xRRGGBB} value, for sources that carry no alpha of their own. */
+    public static int opaque(int rgb) {
+        return 0xFF000000 | rgb & 0x00FFFFFF;
+    }
+
+    /**
+     * Writes one normalized RGBA byte tuple, in the order expected by {@code COLOR_4UB}.
+     *
+     * @param argb an ARGB color; an {@code 0xRRGGBB} value writes an alpha of zero
+     */
     public static void writeRGBA(byte[] destination, int offset, int argb) {
         destination[offset] = (byte) red(argb);
         destination[offset + 1] = (byte) green(argb);
@@ -41,7 +57,11 @@ public final class GuiColor {
         destination[offset + 3] = (byte) alpha(argb);
     }
 
-    /** Writes one normalized RGBA byte tuple at the buffer's current position. */
+    /**
+     * Writes one normalized RGBA byte tuple at the buffer's current position.
+     *
+     * @param argb an ARGB color; an {@code 0xRRGGBB} value writes an alpha of zero
+     */
     public static void writeRGBA(ByteBuffer destination, int argb) {
         destination.put((byte) red(argb));
         destination.put((byte) green(argb));

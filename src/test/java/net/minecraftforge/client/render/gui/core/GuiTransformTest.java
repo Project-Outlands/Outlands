@@ -65,4 +65,26 @@ class GuiTransformTest {
         transform.writeMatrix(matrix, 0);
         assertArrayEquals(new float[]{2, 0, 0, 0, 0, 3, 0, 0, 0, 0, 1, 0, 10, 20, 0, 1}, matrix);
     }
+
+    @Test
+    void snapshotCopiesTheMatrixAndOutlivesLaterChanges() {
+        GuiTransform transform = new GuiTransform();
+        transform.translate(10.0f, 20.0f);
+        transform.scale(2.0f, 3.0f);
+        GuiTransform.Snapshot snapshot = transform.snapshot();
+
+        transform.translate(100.0f, 100.0f);
+        transform.scale(2.0f, 2.0f);
+
+        float[] out = new float[2];
+        snapshot.transform(1.0f, 1.0f, out, 0);
+        assertArrayEquals(new float[]{12.0f, 23.0f}, out);
+
+        float[] matrix = new float[16];
+        snapshot.writeMatrix(matrix, 0);
+        assertArrayEquals(new float[]{2, 0, 0, 0, 0, 3, 0, 0, 0, 0, 1, 0, 10, 20, 0, 1}, matrix);
+
+        transform.transform(1.0f, 1.0f, out, 0);
+        assertArrayEquals(new float[]{214.0f, 326.0f}, out);
+    }
 }

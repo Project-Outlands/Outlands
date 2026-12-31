@@ -100,6 +100,48 @@ public final class GuiTransform {
         out[offset + 15] = 1.0f;
     }
 
+    /** An immutable copy of the current matrix, for callers that have to mirror it into another drawing API. */
+    public Snapshot snapshot() {
+        return new Snapshot(matrix[0], matrix[1], matrix[2], matrix[3], matrix[4], matrix[5]);
+    }
+
+    /**
+     * An immutable 2D affine transform: {@code x' = a*x + c*y + e}, {@code y' = b*x + d*y + f}.
+     *
+     * <p>Handed out by {@link #snapshot()} and by the canvas. It never changes after it was taken, so a caller that
+     * mirrors it into a legacy drawing path cannot be moved underneath by later canvas calls.</p>
+     */
+    public record Snapshot(float a, float b, float c, float d, float e, float f) {
+        /** Writes the transformed point into {@code out[offset]} and {@code out[offset + 1]}. */
+        public void transform(float x, float y, float[] out, int offset) {
+            out[offset] = a * x + c * y + e;
+            out[offset + 1] = b * x + d * y + f;
+        }
+
+        /** Writes the transform as a column-major 4x4 matrix. */
+        public void writeMatrix(float[] out, int offset) {
+            if (out.length - offset < 16) {
+                throw new IllegalArgumentException("Destination is too small for a 4x4 matrix");
+            }
+            out[offset] = a;
+            out[offset + 1] = b;
+            out[offset + 2] = 0.0f;
+            out[offset + 3] = 0.0f;
+            out[offset + 4] = c;
+            out[offset + 5] = d;
+            out[offset + 6] = 0.0f;
+            out[offset + 7] = 0.0f;
+            out[offset + 8] = 0.0f;
+            out[offset + 9] = 0.0f;
+            out[offset + 10] = 1.0f;
+            out[offset + 11] = 0.0f;
+            out[offset + 12] = e;
+            out[offset + 13] = f;
+            out[offset + 14] = 0.0f;
+            out[offset + 15] = 1.0f;
+        }
+    }
+
     public float a() {
         return matrix[0];
     }

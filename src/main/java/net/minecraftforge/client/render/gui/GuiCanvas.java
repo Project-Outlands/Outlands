@@ -76,6 +76,15 @@ public final class GuiCanvas {
         transform.scale(x, y);
     }
 
+    /**
+     * A read-only snapshot of the current canvas transform, for callers that have to mirror it into another drawing
+     * API - a compatibility path that still draws through GL, for example. It does not change with later canvas
+     * calls, and the canvas keeps owning the transform.
+     */
+    public GuiTransform.Snapshot transform() {
+        return transform.snapshot();
+    }
+
     public void pushClip(float x, float y, float width, float height) {
         ensureOpen();
         flush();
@@ -88,11 +97,17 @@ public final class GuiCanvas {
         clip.pop();
     }
 
+    /** The vertex color of every following primitive, as ARGB; see {@link GuiColor} for the byte layout. */
     public void setColor(int argb) {
         ensureOpen();
         color = argb;
     }
 
+    /**
+     * The tint multiplied into every following primitive. Only the RGB bytes are used: the alpha byte is ignored,
+     * because whole-canvas transparency is {@link #setAlpha(float)} and per-primitive transparency is
+     * {@link #setColor(int)}.
+     */
     public void setTint(int argb) {
         ensureOpen();
         if (tint == argb) return;
