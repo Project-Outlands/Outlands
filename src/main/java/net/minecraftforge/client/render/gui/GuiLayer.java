@@ -130,6 +130,12 @@ public final class GuiLayer implements IResourceManagerReloadListener {
         }
     }
 
+    /** A picture-in-picture target the caller owns and has to close; see {@link GuiOffscreen}. */
+    public GuiOffscreen offscreen(int width, int height) {
+        ensureOpen();
+        return new GuiOffscreen(this, width, height);
+    }
+
     /** Borrows a vanilla texture. Requires {@code VANILLA_TEXTURES}. */
     public GuiImage vanilla(ResourceLocation location) {
         ensureOpen();

@@ -57,6 +57,7 @@ final class RecordingRenderApi implements RenderApi {
     final List<RecordingMesh> meshes = new ArrayList<>();
     final List<RecordingPass> passes = new ArrayList<>();
     final List<RecordingTexture> textures = new ArrayList<>();
+    final List<RecordingTarget> targets = new ArrayList<>();
     final Map<ResourceLocation, RecordingTexture> imported = new LinkedHashMap<>();
     final RecordingItemRenderApi itemRender;
     RecordingProgram program;
@@ -89,7 +90,13 @@ final class RecordingRenderApi implements RenderApi {
     }
 
     @Override public Sampler sampler(SamplerDesc desc) { throw new UnsupportedOperationException(); }
-    @Override public Target target(TargetDesc desc) { throw new UnsupportedOperationException(); }
+
+    @Override
+    public Target target(TargetDesc desc) {
+        RecordingTarget target = new RecordingTarget(desc);
+        targets.add(target);
+        return target;
+    }
 
     @Override
     public Program program(ProgramDesc desc) {
@@ -161,6 +168,14 @@ final class RecordingRenderApi implements RenderApi {
         @Override public TextureDesc desc() { return desc; }
         @Override public void upload(ByteBuffer pixels, int level) {}
         @Override public void close() { closes++; closed = true; }
+    }
+
+    static final class RecordingTarget implements Target {
+        final TargetDesc desc;
+        int closes;
+        RecordingTarget(TargetDesc desc) { this.desc = desc; }
+        @Override public TargetDesc desc() { return desc; }
+        @Override public void close() { closes++; }
     }
 
     static final class RecordingPass implements Pass {
