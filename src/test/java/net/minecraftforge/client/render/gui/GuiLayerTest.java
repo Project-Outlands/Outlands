@@ -4,6 +4,7 @@ import net.minecraft.util.ResourceLocation;
 import net.minecraftforge.client.render.api.CapabilityGroup;
 import net.minecraftforge.client.render.api.RenderApis;
 import net.minecraftforge.client.render.api.Stage;
+import net.minecraftforge.client.render.testing.RecordingRenderApi;
 import org.junit.jupiter.api.Test;
 
 import java.util.EnumSet;

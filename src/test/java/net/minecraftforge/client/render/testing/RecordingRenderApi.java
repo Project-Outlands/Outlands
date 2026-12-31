@@ -1,4 +1,4 @@
-package net.minecraftforge.client.render.gui;
+package net.minecraftforge.client.render.testing;
 
 import net.minecraft.client.renderer.block.model.ItemCameraTransforms;
 import net.minecraft.entity.EntityLivingBase;
@@ -49,23 +49,27 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-/** Minimal recording backend used to test the GUI shell without a GL context. */
-final class RecordingRenderApi implements RenderApi {
-    final Caps caps;
-    FrameView frameView;
-    final List<RecordedDraw> draws = new ArrayList<>();
-    final List<RecordingMesh> meshes = new ArrayList<>();
-    final List<RecordingPass> passes = new ArrayList<>();
-    final List<RecordingTexture> textures = new ArrayList<>();
-    final List<RecordingTarget> targets = new ArrayList<>();
-    final Map<ResourceLocation, RecordingTexture> imported = new LinkedHashMap<>();
-    final RecordingItemRenderApi itemRender;
-    RecordingProgram program;
+/** Minimal recording backend used to test API-level code without a GL context. */
+public final class RecordingRenderApi implements RenderApi {
+    public final Caps caps;
+    public FrameView frameView;
+    public final List<RecordedDraw> draws = new ArrayList<>();
+    public final List<RecordingMesh> meshes = new ArrayList<>();
+    public final List<RecordingPass> passes = new ArrayList<>();
+    public final List<RecordingTexture> textures = new ArrayList<>();
+    public final List<RecordingTarget> targets = new ArrayList<>();
+    public final List<RecordingProgram> programs = new ArrayList<>();
+    public final Map<ResourceLocation, RecordingTexture> imported = new LinkedHashMap<>();
+    public final RecordingItemRenderApi itemRender;
 
-    RecordingRenderApi(Set<CapabilityGroup> groups) {
+    public RecordingRenderApi(Set<CapabilityGroup> groups) {
         caps = Caps.of("recording", groups, 1, 4096, 0);
         frameView = new FrameView(1, 0.0, 0.0f, 0.0f, new Rect(0, 0, 1920, 1080), (Camera) null, (Camera) null);
         itemRender = new RecordingItemRenderApi(caps.supports(CapabilityGroup.ITEM_EFFECT));
+    }
+
+    public RecordingRenderApi(CapabilityGroup... groups) {
+        this(groups.length == 0 ? EnumSet.noneOf(CapabilityGroup.class) : EnumSet.of(groups[0], groups));
     }
 
     @Override public Caps caps() { return caps; }
@@ -100,7 +104,8 @@ final class RecordingRenderApi implements RenderApi {
 
     @Override
     public Program program(ProgramDesc desc) {
-        if (program == null) program = new RecordingProgram(desc);
+        RecordingProgram program = new RecordingProgram(desc);
+        programs.add(program);
         return program;
     }
 
@@ -136,21 +141,23 @@ final class RecordingRenderApi implements RenderApi {
     @Override public void dispatch(Pass pass, Compute compute, DispatchSize groups) { throw new UnsupportedOperationException(); }
     @Override public void fullscreenPass(Pass pass, DrawCall call) { throw new UnsupportedOperationException(); }
 
-    record RecordedDraw(Pass pass, DrawCall call, Map<String, Object> uniforms) {}
+    public record RecordedDraw(Pass pass, DrawCall call, Map<String, Object> uniforms) {}
 
-    static final class RecordingProgram implements Program {
-        final ProgramDesc desc;
-        int closes;
-        RecordingProgram(ProgramDesc desc) { this.desc = desc; }
+    public record Upload(int level, byte[] bytes) {}
+
+    public static final class RecordingProgram implements Program {
+        public final ProgramDesc desc;
+        public int closes;
+        public RecordingProgram(ProgramDesc desc) { this.desc = desc; }
         @Override public ProgramDesc desc() { return desc; }
         @Override public void close() { closes++; }
     }
 
-    static final class RecordingMesh implements Mesh {
-        final MeshDesc desc;
-        final List<byte[]> uploads = new ArrayList<>();
-        int closes;
-        RecordingMesh(MeshDesc desc) { this.desc = desc; }
+    public static final class RecordingMesh implements Mesh {
+        public final MeshDesc desc;
+        public final List<byte[]> uploads = new ArrayList<>();
+        public int closes;
+        public RecordingMesh(MeshDesc desc) { this.desc = desc; }
         @Override public MeshDesc desc() { return desc; }
         @Override public void upload(ByteBuffer vertices, ByteBuffer indices) {
             byte[] copy = new byte[vertices.remaining()];
@@ -160,35 +167,40 @@ final class RecordingRenderApi implements RenderApi {
         @Override public void close() { closes++; }
     }
 
-    static final class RecordingTexture implements Texture {
-        final TextureDesc desc;
-        int closes;
-        boolean closed;
-        RecordingTexture(TextureDesc desc) { this.desc = desc; }
+    public static final class RecordingTexture implements Texture {
+        public final TextureDesc desc;
+        public final List<Upload> uploads = new ArrayList<>();
+        public int closes;
+        public boolean closed;
+        public RecordingTexture(TextureDesc desc) { this.desc = desc; }
         @Override public TextureDesc desc() { return desc; }
-        @Override public void upload(ByteBuffer pixels, int level) {}
+        @Override public void upload(ByteBuffer pixels, int level) {
+            byte[] copy = new byte[pixels.remaining()];
+            pixels.duplicate().get(copy);
+            uploads.add(new Upload(level, copy));
+        }
         @Override public void close() { closes++; closed = true; }
     }
 
-    static final class RecordingTarget implements Target {
-        final TargetDesc desc;
-        int closes;
-        RecordingTarget(TargetDesc desc) { this.desc = desc; }
+    public static final class RecordingTarget implements Target {
+        public final TargetDesc desc;
+        public int closes;
+        public RecordingTarget(TargetDesc desc) { this.desc = desc; }
         @Override public TargetDesc desc() { return desc; }
         @Override public void close() { closes++; }
     }
 
-    static final class RecordingPass implements Pass {
-        final PassDesc desc;
-        int closes;
-        RecordingPass(PassDesc desc) { this.desc = desc; }
+    public static final class RecordingPass implements Pass {
+        public final PassDesc desc;
+        public int closes;
+        public RecordingPass(PassDesc desc) { this.desc = desc; }
         @Override public PassDesc desc() { return desc; }
         @Override public void close() { closes++; }
     }
 
-    static final class RecordingUniforms implements Uniforms {
+    public static final class RecordingUniforms implements Uniforms {
         private final Map<String, Object> values = new LinkedHashMap<>();
-        Map<String, Object> snapshot() { return Map.copyOf(values); }
+        public Map<String, Object> snapshot() { return Map.copyOf(values); }
         @Override public Uniforms texture(String name, Texture texture, Sampler sampler) { values.put(name, texture); return this; }
         @Override public Uniforms mat4(String name, float[] value) { values.put(name, value.clone()); return this; }
         @Override public Uniforms mat4(String name, Matrix4fc value) { return mat4(name, value.get(new float[16])); }
@@ -200,16 +212,16 @@ final class RecordingRenderApi implements RenderApi {
         @Override public Uniforms clear() { values.clear(); return this; }
     }
 
-    static final class RecordingItemRenderApi implements ItemRenderApi {
-        final boolean available;
-        boolean result = true;
-        int draws;
-        ItemStack lastStack;
-        float lastX;
-        float lastY;
-        float lastScale;
-        Rect lastScissor;
-        RecordingItemRenderApi(boolean available) { this.available = available; }
+    public static final class RecordingItemRenderApi implements ItemRenderApi {
+        public final boolean available;
+        public boolean result = true;
+        public int draws;
+        public ItemStack lastStack;
+        public float lastX;
+        public float lastY;
+        public float lastScale;
+        public Rect lastScissor;
+        public RecordingItemRenderApi(boolean available) { this.available = available; }
         @Override public boolean isAvailable() { return available; }
         @Override public boolean canRender(ItemStack stack, World world, EntityLivingBase entity) { return available; }
         @Override public boolean drawWorld(ItemStack stack, Matrix4fc viewProjection, Matrix4fc model,

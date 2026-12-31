@@ -4,6 +4,7 @@ import net.minecraftforge.client.render.api.CapabilityGroup;
 import net.minecraftforge.client.render.api.Depth;
 import net.minecraftforge.client.render.api.DepthBias;
 import net.minecraftforge.client.render.api.DrawCall;
+import net.minecraftforge.client.render.testing.RecordingRenderApi;
 import org.joml.Matrix4f;
 import org.junit.jupiter.api.Test;
 

@@ -5,6 +5,7 @@ import net.minecraftforge.client.render.api.CapabilityGroup;
 import net.minecraftforge.client.render.api.FrameView;
 import net.minecraftforge.client.render.api.Rect;
 import net.minecraftforge.client.render.gui.core.TextLayout;
+import net.minecraftforge.client.render.testing.RecordingRenderApi;
 import org.junit.jupiter.api.Test;
 
 import java.util.EnumSet;

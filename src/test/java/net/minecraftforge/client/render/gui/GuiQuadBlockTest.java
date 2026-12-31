@@ -5,6 +5,7 @@ import net.minecraftforge.client.render.api.CapabilityGroup;
 import net.minecraftforge.client.render.api.Texture;
 import net.minecraftforge.client.render.api.TextureDesc;
 import net.minecraftforge.client.render.api.TextureFormat;
+import net.minecraftforge.client.render.testing.RecordingRenderApi;
 import org.junit.jupiter.api.Test;
 
 import java.util.EnumSet;

@@ -3,6 +3,7 @@ package net.minecraftforge.client.render.gui;
 import net.minecraftforge.client.render.api.Content;
 import net.minecraftforge.client.render.api.CapabilityGroup;
 import net.minecraftforge.client.render.api.PassDesc;
+import net.minecraftforge.client.render.testing.RecordingRenderApi;
 import org.junit.jupiter.api.Test;
 
 import java.util.EnumSet;

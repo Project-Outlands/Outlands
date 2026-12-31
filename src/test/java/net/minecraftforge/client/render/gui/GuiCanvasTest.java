@@ -12,6 +12,7 @@ import net.minecraftforge.client.render.api.Topology;
 import net.minecraftforge.client.render.api.UnsupportedCapability;
 import net.minecraftforge.client.render.gui.core.GuiTransform;
 import net.minecraftforge.client.render.gui.core.QuadBatch;
+import net.minecraftforge.client.render.testing.RecordingRenderApi;
 import org.junit.jupiter.api.Test;
 
 import java.nio.ByteBuffer;
