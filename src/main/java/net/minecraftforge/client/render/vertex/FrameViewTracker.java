@@ -22,13 +22,6 @@ final class FrameViewTracker {
 
     private static final double NANOS_PER_SECOND = 1.0e9;
 
-    /** GL clip (y up, z in [-w, w]) to Vulkan clip (y down, z in [0, w]). */
-    private static final Matrix4f GL_TO_VULKAN_CLIP = new Matrix4f(
-            1.0f, 0.0f, 0.0f, 0.0f,
-            0.0f, -1.0f, 0.0f, 0.0f,
-            0.0f, 0.0f, 0.5f, 0.0f,
-            0.0f, 0.0f, 0.5f, 1.0f);
-
     /** How many frames have begun. Zero means none has, and a snapshot then says so rather than inventing one. */
     private long frame;
     private long firstNanos;
@@ -88,7 +81,7 @@ final class FrameViewTracker {
         // Copies, because the state these come from reuses its matrices: the camera outlives the call that made it
         // and is still the previous frame's camera in the next frame.
         Matrix4f viewCopy = new Matrix4f(view);
-        Matrix4f projectionCopy = new Matrix4f(GL_TO_VULKAN_CLIP).mul(projection);
+        Matrix4f projectionCopy = new Matrix4f(ClipSpaces.GL_TO_API).mul(projection);
         Matrix4f viewProjection = new Matrix4f(projectionCopy).mul(viewCopy);
 
         // An all-zero inverse rather than a refusal: the camera that cannot be inverted is the game's own (a window

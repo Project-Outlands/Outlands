@@ -49,7 +49,17 @@
      }
  
      public float prepareScale(T entitylivingbaseIn, float partialTicks)
-@@ -459,10 +466,11 @@
+@@ -441,6 +448,9 @@
+                 this.unsetBrightness();
+             }
+         }
++
++        net.minecraftforge.client.render.registry.EntityLayerRegistry.renderAppended(
++            entitylivingbaseIn, limbSwing, limbSwingAmount, partialTicks, ageInTicks, netHeadYaw, headPitch, scaleIn);
+     }
+ 
+     protected float getDeathMaxRotation(T entityLivingBaseIn)
+@@ -459,10 +469,11 @@
  
      public void renderName(T entity, double x, double y, double z)
      {
@@ -62,7 +72,7 @@
  
              if (!(d0 >= f * f))
              {
-@@ -471,6 +479,7 @@
+@@ -471,6 +482,7 @@
                  this.renderEntityName(entity, x, y, z, s, d0);
              }
          }

@@ -2,7 +2,10 @@ package net.minecraftforge.client.render;
 
 import net.minecraft.client.Minecraft;
 import net.minecraftforge.client.render.api.RenderApis;
+import net.minecraftforge.client.render.gl.GlLegacyTransformView;
 import net.minecraftforge.client.render.gl.GlRenderApi;
+import net.minecraftforge.client.render.state.LegacyTransformView;
+import net.minecraftforge.client.render.state.RenderState;
 import net.minecraftforge.client.render.vertex.FrameViews;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -13,6 +16,8 @@ import org.lwjgl.sdl.SDLVideo;
 public final class GlRenderBackend implements RenderBackend {
 
     private static final Logger LOGGER = LogManager.getLogger("RenderApi/GL");
+    /** One instance: the view reads the matrix stack and holds nothing else, and installing another would be refused. */
+    private static final LegacyTransformView LEGACY_TRANSFORM = new GlLegacyTransformView();
     private GlRenderApi api;
 
     @Override
@@ -42,6 +47,9 @@ public final class GlRenderBackend implements RenderBackend {
         api = new GlRenderApi();
         FrameViews.partialTicksFrom(() -> Minecraft.getMinecraft().getRenderPartialTicks());
         RenderApis.install(api);
+        // Hooks that run inside a legacy renderer - entity layers, held items, the first-person arm - read the
+        // transform they are in from here.
+        RenderState.installLegacyTransform(LEGACY_TRANSFORM);
     }
 
     @Override
@@ -64,6 +72,7 @@ public final class GlRenderBackend implements RenderBackend {
             return;
         }
         RenderApis.uninstall();
+        RenderState.clearLegacyTransform();
         api.close();
         api = null;
     }

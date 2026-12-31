@@ -17,11 +17,16 @@ public final class RenderState {
     private static volatile GlStateView glState = GlStateView.UNAVAILABLE;
     private static volatile MatrixView matrices = MatrixView.UNAVAILABLE;
     private static volatile ChunkView chunks = ChunkView.UNAVAILABLE;
+    private static volatile LegacyTransformView legacyTransform = LegacyTransformView.UNAVAILABLE;
 
     private RenderState() {}
 
     public static GlStateView glState() {
         return glState;
+    }
+
+    public static LegacyTransformView legacyTransform() {
+        return legacyTransform;
     }
 
     public static MatrixView matrices() {
@@ -50,6 +55,19 @@ public final class RenderState {
         chunks = install(chunks, view, "ChunkView");
     }
 
+    public static void installLegacyTransform(LegacyTransformView view) {
+        legacyTransform = install(legacyTransform, view, "LegacyTransformView");
+    }
+
+    /**
+     * Removes the legacy transform view. Called when the backend that installed it is closing; the next install is
+     * then accepted again, and until then a hook inside a legacy renderer finds no transform and leaves the legacy
+     * renderer to draw.
+     */
+    public static void clearLegacyTransform() {
+        legacyTransform = LegacyTransformView.UNAVAILABLE;
+    }
+
     private static <T> T install(T current, @Nullable T incoming, String what) {
         if (incoming == null) {
             throw new IllegalArgumentException(what + " must not be null");
@@ -61,6 +79,7 @@ public final class RenderState {
     }
 
     private static boolean isUnavailable(Object view) {
-        return view == GlStateView.UNAVAILABLE || view == MatrixView.UNAVAILABLE || view == ChunkView.UNAVAILABLE;
+        return view == GlStateView.UNAVAILABLE || view == MatrixView.UNAVAILABLE || view == ChunkView.UNAVAILABLE
+                || view == LegacyTransformView.UNAVAILABLE;
     }
 }

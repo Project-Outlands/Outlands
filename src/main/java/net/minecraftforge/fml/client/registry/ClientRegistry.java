@@ -21,6 +21,8 @@ package net.minecraftforge.fml.client.registry;
 
 import com.google.common.collect.Maps;
 import net.minecraft.entity.Entity;
+import net.minecraft.entity.EntityLivingBase;
+import net.minecraft.item.Item;
 import net.minecraft.util.ResourceLocation;
 import org.apache.commons.lang3.ArrayUtils;
 
@@ -29,8 +31,10 @@ import net.minecraft.client.renderer.tileentity.TileEntityRendererDispatcher;
 import net.minecraft.client.renderer.tileentity.TileEntitySpecialRenderer;
 import net.minecraft.client.settings.KeyBinding;
 import net.minecraft.tileentity.TileEntity;
+import net.minecraftforge.client.render.registry.ApiEntityLayer;
 import net.minecraftforge.client.render.registry.ApiEntityRenderer;
 import net.minecraftforge.client.render.registry.ApiTileEntityRenderer;
+import net.minecraftforge.client.render.registry.EntityLayerRegistry;
 import net.minecraftforge.client.render.registry.EntityRenderRegistry;
 import net.minecraftforge.client.render.registry.TileEntityRenderRegistry;
 import net.minecraftforge.fml.common.registry.GameRegistry;
@@ -131,6 +135,56 @@ public class ClientRegistry
     public static boolean unbindTileEntityRenderer(Class<? extends TileEntity> tileEntityClass)
     {
         return TileEntityRenderRegistry.unregister(tileEntityClass);
+    }
+
+    /**
+     * Registers a layer that draws this item, through the portable render API, while it is worn in an armor slot.
+     *
+     * <p>While a render API is installed the layer draws the slot and the item's legacy armor model is not asked
+     * for. Registering while no API is installed is refused by name rather than accepted and quietly ignored.</p>
+     *
+     * @param item  the item whose legacy armor model and texture this layer replaces
+     * @param layer the layer to call
+     * @throws net.minecraftforge.client.render.api.UnsupportedCapability if no render API is installed
+     * @throws IllegalArgumentException if the item already has an armor layer
+     */
+    public static void bindArmorLayer(Item item, ApiEntityLayer layer)
+    {
+        EntityLayerRegistry.registerArmor(item, layer);
+    }
+
+    /**
+     * Removes the API armor layer registered for this item.
+     *
+     * @return whether there was one
+     */
+    public static boolean unbindArmorLayer(Item item)
+    {
+        return EntityLayerRegistry.unregisterArmor(item);
+    }
+
+    /**
+     * Registers a layer drawn through the portable render API after every layer the renderer has, on entities of
+     * this class and its subclasses.
+     *
+     * @param entityClass the entity class to register for
+     * @param layer       the layer to call
+     * @throws net.minecraftforge.client.render.api.UnsupportedCapability if no render API is installed
+     * @throws IllegalArgumentException if this layer is already registered for the class
+     */
+    public static void bindEntityLayer(Class<? extends EntityLivingBase> entityClass, ApiEntityLayer layer)
+    {
+        EntityLayerRegistry.registerAppended(entityClass, layer);
+    }
+
+    /**
+     * Removes one API layer appended to exactly this class.
+     *
+     * @return whether there was one
+     */
+    public static boolean unbindEntityLayer(Class<? extends EntityLivingBase> entityClass, ApiEntityLayer layer)
+    {
+        return EntityLayerRegistry.unregisterAppended(entityClass, layer);
     }
 
     public static void registerKeyBinding(KeyBinding key)
