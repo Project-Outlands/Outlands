@@ -5,6 +5,7 @@ import net.minecraftforge.client.render.api.Blend;
 import net.minecraftforge.client.render.api.CapabilityGroup;
 import net.minecraftforge.client.render.api.Cull;
 import net.minecraftforge.client.render.api.Depth;
+import net.minecraftforge.client.render.api.DepthBias;
 import net.minecraftforge.client.render.api.DrawCall;
 import net.minecraftforge.client.render.api.Mesh;
 import net.minecraftforge.client.render.api.Rect;
@@ -25,7 +26,7 @@ public final class GuiCanvas {
     private static final float[] IDENTITY = identityMatrix();
 
     private final GuiLayer layer;
-    private final GuiFrame frame;
+    private final GuiScope scope;
     private final RenderApi api;
     private final QuadBatch batch;
     private final GuiTransform transform = new GuiTransform();
@@ -42,13 +43,14 @@ public final class GuiCanvas {
     private float alpha = 1.0f;
     private Blend blend = Blend.ALPHA;
     private Depth depth = Depth.OFF;
+    private DepthBias bias;
     private int totalQuads;
     private int flushes;
     private boolean closed;
 
-    GuiCanvas(GuiLayer layer, GuiFrame frame, QuadBatch batch, float[] projection) {
+    GuiCanvas(GuiLayer layer, GuiScope scope, QuadBatch batch, float[] projection) {
         this.layer = layer;
-        this.frame = frame;
+        this.scope = scope;
         this.api = layer.api();
         this.batch = batch;
         this.projection = new Matrix4f().set(projection);
@@ -87,12 +89,14 @@ public final class GuiCanvas {
 
     public void pushClip(float x, float y, float width, float height) {
         ensureOpen();
+        requireGuiScope("a clip stack");
         flush();
         clip.push(x, y, width, height);
     }
 
     public void popClip() {
         ensureOpen();
+        requireGuiScope("a clip stack");
         flush();
         clip.pop();
     }
@@ -134,9 +138,20 @@ public final class GuiCanvas {
     public void setDepth(Depth mode) {
         ensureOpen();
         if (mode == null) throw new NullPointerException("mode");
-        if (depth == mode) return;
+        if (depth.equals(mode)) return;
         flushBeforeStateChange(stateKey(blend, mode, image));
         depth = mode;
+    }
+
+    /**
+     * The depth bias every following draw applies, or {@code null} for none. A world-space canvas uses it to keep a
+     * label or a screen from z-fighting with the surface it lies on.
+     */
+    public void setDepthBias(DepthBias value) {
+        ensureOpen();
+        if (bias == value) return;
+        flush();
+        bias = value;
     }
 
     public void setZ(float value) {
@@ -225,8 +240,8 @@ public final class GuiCanvas {
                 .f32("uAlpha", alpha)
                 .texture("image", texture.texture(), null);
         Rect scissor = currentScissor();
-        api.draw(frame.pass(), new DrawCall(layer.program(), uniforms, mesh, blend, depth, Cull.NONE, 1,
-                scissor != null, scissor));
+        api.draw(scope.pass(), withBias(new DrawCall(layer.program(), uniforms, mesh, blend, depth, Cull.NONE, 1,
+                scissor != null, scissor)));
         flushes++;
     }
 
@@ -271,6 +286,7 @@ public final class GuiCanvas {
     /** Draws a GUI item through the backend's built-in item effect. */
     public boolean item(ItemStack stack, float x, float y, float scale) {
         ensureOpen();
+        requireGuiScope("item icons");
         flush();
         if (isClipEmpty()) return false;
         api.caps().require(CapabilityGroup.ITEM_EFFECT, "GUI item icon");
@@ -287,7 +303,7 @@ public final class GuiCanvas {
         if (!(transformedScale > 0.0f) || !Float.isFinite(transformedScale)) {
             throw new IllegalArgumentException("GUI item icon scale must be finite and positive");
         }
-        return api.itemRender().drawGui(stack, frame.guiWidth(), frame.guiHeight(),
+        return api.itemRender().drawGui(stack, scope.guiWidth(), scope.guiHeight(),
                 transformedX, transformedY, transformedScale, currentScissor());
     }
 
@@ -299,7 +315,7 @@ public final class GuiCanvas {
             return;
         }
 
-        frame.mesh().upload(batch.data(), null);
+        scope.mesh().upload(batch.data(), null);
         viewProjection.set(projection);
         Uniforms uniforms = api.uniforms()
                 .mat4("uViewProj", viewProjection)
@@ -308,8 +324,8 @@ public final class GuiCanvas {
                 .f32("uAlpha", alpha)
                 .texture("image", image.texture(), null);
         Rect scissor = currentScissor();
-        api.draw(frame.pass(), new DrawCall(layer.program(), uniforms, frame.mesh(), blend, depth, Cull.NONE, 1,
-                scissor != null, scissor));
+        api.draw(scope.pass(), withBias(new DrawCall(layer.program(), uniforms, scope.mesh(), blend, depth, Cull.NONE, 1,
+                scissor != null, scissor)));
         batch.clear();
         flushPolicy.accept(stateKey(blend, depth, image));
         flushes++;
@@ -385,10 +401,21 @@ public final class GuiCanvas {
         return new FlushPolicy.Key(image, blend.ordinal(), depth.hashCode(), currentPixelScissor());
     }
 
+    private DrawCall withBias(DrawCall call) {
+        return bias == null ? call : call.withBias(bias);
+    }
+
+    private void requireGuiScope(String what) {
+        if (scope.world()) {
+            throw new UnsupportedOperationException("a world-space canvas has no " + what
+                    + ": both need the GUI projection, which a world scope replaces with the caller's MVP");
+        }
+    }
+
     private GuiScale.PixelRect currentPixelScissor() {
         if (clip.depth() == 0) return null;
         Rect viewport = api.frameView().viewport();
-        return clip.toPixels(viewport.width(), viewport.height(), frame.guiWidth(), frame.guiHeight());
+        return clip.toPixels(viewport.width(), viewport.height(), scope.guiWidth(), scope.guiHeight());
     }
 
     private boolean isClipEmpty() {

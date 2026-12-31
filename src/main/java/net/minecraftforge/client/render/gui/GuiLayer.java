@@ -42,6 +42,7 @@ public final class GuiLayer implements IResourceManagerReloadListener {
     private final Map<ResourceLocation, GuiImage> vanillaImages = new HashMap<>();
     private GuiImage white;
     private GuiText text;
+    private GuiSpatial spatial;
     private boolean closed;
 
     private static GuiLayer shared;
@@ -118,6 +119,15 @@ public final class GuiLayer implements IResourceManagerReloadListener {
     public GuiQuadBlock quadBlock() {
         ensureOpen();
         return new GuiQuadBlock(this);
+    }
+
+    /** World-space drawing with the same canvas; see {@link GuiSpatial}. */
+    public GuiSpatial spatial() {
+        ensureOpen();
+        synchronized (this) {
+            if (spatial == null) spatial = new GuiSpatial(this);
+            return spatial;
+        }
     }
 
     /** Borrows a vanilla texture. Requires {@code VANILLA_TEXTURES}. */
