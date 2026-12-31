@@ -31,6 +31,9 @@ import java.util.Map;
  *
  * <p>The layer owns the shared program and image caches. Each {@link #begin(int, int)} call creates an independent
  * draw scope, so one screen, tooltip or world label does not interfere with another.</p>
+ *
+ * <p>Screens normally share one layer through {@link #shared()}; {@link #create()} is for the rare caller that needs
+ * one of its own and is willing to close it.</p>
  */
 public final class GuiLayer implements IResourceManagerReloadListener {
     private final RenderApi api;
@@ -40,12 +43,20 @@ public final class GuiLayer implements IResourceManagerReloadListener {
     private GuiImage white;
     private boolean closed;
 
+    private static GuiLayer shared;
+
     GuiLayer(RenderApi api) {
         this.api = api;
         this.program = api.program(programDesc(layout));
     }
 
-    /** Creates a layer on the installed backend. Only {@code CORE} is required. */
+    /**
+     * Creates an isolated layer on the installed backend. Only {@code CORE} is required.
+     *
+     * <p>The caller owns it and must {@link #close()} it. Almost every mod wants {@link #shared()} instead: a layer
+     * holds no per-screen state, so one layer per screen buys nothing and costs a white image plus a reload-listener
+     * registration for every screen that is opened.</p>
+     */
     public static GuiLayer create() {
         if (!RenderApis.isInstalled()) throw UnsupportedCapability.noBackend("the GUI layer");
         RenderApi api = RenderApi.get();
@@ -53,6 +64,28 @@ public final class GuiLayer implements IResourceManagerReloadListener {
         GuiLayer layer = new GuiLayer(api);
         layer.registerReloadListener();
         return layer;
+    }
+
+    /**
+     * The layer every screen should use: one per installed backend, shared by every mod.
+     *
+     * <p>{@link #begin(int, int)} scopes are independent, so sharing costs no isolation. The layer is created on
+     * first use, replaced when the installed backend changes or when the previous one was closed, and a screen never
+     * has to close it.</p>
+     */
+    public static GuiLayer shared() {
+        if (!RenderApis.isInstalled()) throw UnsupportedCapability.noBackend("the GUI layer");
+        RenderApi api = RenderApi.get();
+        api.caps().require(CapabilityGroup.CORE, "the GUI layer");
+        synchronized (GuiLayer.class) {
+            GuiLayer layer = shared;
+            if (layer == null || layer.closed || layer.api != api) {
+                layer = new GuiLayer(api);
+                layer.registerReloadListener();
+                shared = layer;
+            }
+            return layer;
+        }
     }
 
     /** Safe to query during mod preInit. */

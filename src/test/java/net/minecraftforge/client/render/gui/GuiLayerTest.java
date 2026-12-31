@@ -2,6 +2,7 @@ package net.minecraftforge.client.render.gui;
 
 import net.minecraft.util.ResourceLocation;
 import net.minecraftforge.client.render.api.CapabilityGroup;
+import net.minecraftforge.client.render.api.RenderApis;
 import org.junit.jupiter.api.Test;
 
 import java.util.EnumSet;
@@ -85,5 +86,39 @@ class GuiLayerTest {
         layer.close();
 
         assertEquals(1, whiteTexture.closes);
+    }
+
+    @Test
+    void sharedLayerIsReusedUntilItIsClosed() {
+        RecordingRenderApi api = api();
+        RenderApis.install(api);
+        try {
+            GuiLayer first = GuiLayer.shared();
+            assertSame(first, GuiLayer.shared());
+
+            first.close();
+            GuiLayer second = GuiLayer.shared();
+            assertNotSame(first, second);
+            second.close();
+        } finally {
+            RenderApis.uninstall();
+        }
+    }
+
+    @Test
+    void sharedLayerFollowsTheInstalledBackend() {
+        RecordingRenderApi first = api();
+        RecordingRenderApi second = api();
+        RenderApis.install(first);
+        try {
+            GuiLayer layer = GuiLayer.shared();
+            RenderApis.install(second);
+            GuiLayer replaced = GuiLayer.shared();
+            assertNotSame(layer, replaced);
+            assertSame(second, replaced.api());
+            replaced.close();
+        } finally {
+            RenderApis.uninstall();
+        }
     }
 }
