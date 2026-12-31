@@ -2,6 +2,7 @@ package net.minecraftforge.client.render.api;
 
 import net.minecraft.util.ResourceLocation;
 import net.minecraftforge.client.render.item.ItemRenderApi;
+import net.minecraftforge.client.render.model.ModelRenderApi;
 
 /**
  * The render surface a mod talks to, whichever backend is drawing.
@@ -87,6 +88,20 @@ public interface RenderApi {
      */
     default ItemRenderApi itemRender() {
         throw UnsupportedCapability.of(CapabilityGroup.ITEM_EFFECT, caps().backendId(), "the built-in item effect");
+    }
+
+    /**
+     * The built-in model effect, for backends that offer one.
+     *
+     * <p>The standard path for porting vanilla {@code ModelBase} callers: the backend bakes the boxes and owns the
+     * vertex layout and the shader, so the mod only supplies the model, the transform and the matrices.</p>
+     *
+     * <p><b>Refused unless {@link CapabilityGroup#MODEL_EFFECT} is present.</b> A backend that offers the effect
+     * overrides this; every other implementation - including the one answering when no backend is installed -
+     * refuses by name.</p>
+     */
+    default ModelRenderApi modelRender() {
+        throw UnsupportedCapability.of(CapabilityGroup.MODEL_EFFECT, caps().backendId(), "the built-in model effect");
     }
 
     /** A compute program. Refused unless {@link CapabilityGroup#COMPUTE} is present. */

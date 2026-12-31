@@ -50,6 +50,8 @@ import net.minecraftforge.client.render.api.UnsupportedCapability;
 import net.minecraftforge.client.render.gl.GlTextureUploads.Region;
 import net.minecraftforge.client.render.item.GlItemRenderApi;
 import net.minecraftforge.client.render.item.ItemRenderApi;
+import net.minecraftforge.client.render.model.GlModelRenderApi;
+import net.minecraftforge.client.render.model.ModelRenderApi;
 import net.minecraftforge.client.render.stage.FrameBoundaries;
 import net.minecraftforge.client.render.stage.RenderStages;
 import net.minecraftforge.client.render.vertex.FrameViews;
@@ -114,6 +116,7 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
     private final IntBuffer viewportQuery = BufferUtils.createIntBuffer(4);
     private final Map<ProgramKey, GlProgram> programs = new ConcurrentHashMap<>();
     private final GlItemRenderApi itemRender = new GlItemRenderApi(this);
+    private final GlModelRenderApi modelRender = new GlModelRenderApi(this);
     private final ConcurrentLinkedQueue<Runnable> deletions = new ConcurrentLinkedQueue<>();
     private final Map<Integer, List<GlPass>> anchored = new HashMap<>();
     private final Set<GlPass> openPasses = Collections.newSetFromMap(new ConcurrentHashMap<>());
@@ -138,7 +141,7 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
         GL11.glGetFloatv(GL12.GL_ALIASED_LINE_WIDTH_RANGE, lineWidthRange);
         float maxLineWidth = Math.max(1.0F, lineWidthRange.get(1));
         EnumSet<CapabilityGroup> groups = EnumSet.of(CapabilityGroup.CORE, CapabilityGroup.VANILLA_TEXTURES,
-                CapabilityGroup.ITEM_EFFECT);
+                CapabilityGroup.ITEM_EFFECT, CapabilityGroup.MODEL_EFFECT);
         if (maxLineWidth > 1.0F) {
             groups.add(CapabilityGroup.LINE_WIDTH);
         }
@@ -255,6 +258,11 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
     @Override
     public ItemRenderApi itemRender() {
         return itemRender;
+    }
+
+    @Override
+    public ModelRenderApi modelRender() {
+        return modelRender;
     }
 
     @Override

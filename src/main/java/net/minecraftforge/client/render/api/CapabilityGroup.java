@@ -73,6 +73,17 @@ public enum CapabilityGroup {
      */
     ITEM_EFFECT,
 
+    /**
+     * The built-in model effect: a mod hands over a vanilla {@code ModelRenderer} hierarchy, a scale and matrices,
+     * and the backend bakes the boxes and owns the vertex layout and the shader.
+     *
+     * <p>Every mod that ports a vanilla {@code ModelBase} would otherwise write the same baker and the same shader,
+     * and would get the transform semantics subtly wrong in a place no test looks. This is the item effect's
+     * counterpart for entity and armor models, and a capability of its own for the same reason: a backend may
+     * implement the drawing primitives without offering a replacement for {@code ModelRenderer.render}.</p>
+     */
+    MODEL_EFFECT,
+
     /** Geometry shaders. Rare, and two of the three backends cannot do it at all. */
     GEOMETRY_SHADERS,
 
