@@ -1,6 +1,13 @@
 package net.minecraftforge.client.render.gui;
 
+import net.minecraftforge.client.render.api.RenderApi;
+import net.minecraftforge.client.render.api.SamplerDesc;
 import net.minecraftforge.client.render.api.Texture;
+import net.minecraftforge.client.render.api.TextureDesc;
+import net.minecraftforge.client.render.api.TextureFormat;
+
+import java.awt.image.BufferedImage;
+import java.nio.ByteBuffer;
 
 /** A texture usable by {@link GuiCanvas}, together with its pixel dimensions. */
 public final class GuiImage implements AutoCloseable {
@@ -28,6 +35,59 @@ public final class GuiImage implements AutoCloseable {
 
     static GuiImage owned(Texture texture) {
         return new GuiImage(texture, true);
+    }
+
+    /**
+     * A decoded picture as a texture this image owns: closing the image closes the texture.
+     *
+     * <p>The one call behind "I have a picture, draw it". Decoding is the mod's - it has the resource, and the image
+     * may not have come from one - and the upload, the format and the ownership are not.</p>
+     *
+     * <p><b>Read with point sampling.</b> A GUI picture is drawn at its own size, so a linear filter would only blur
+     * it; see {@link #fromImage(BufferedImage, SamplerDesc)} for an image that is scaled down.</p>
+     */
+    public static GuiImage fromImage(BufferedImage image) {
+        return fromImage(image, SamplerDesc.NEAREST);
+    }
+
+    /**
+     * The same, read with the given sampler.
+     *
+     * <p>The pixels are uploaded as {@link TextureFormat#RGBA8_UNORM}, the format the rest of this layer uses: the
+     * canvas's program writes what it samples, so a picture comes out with the values it was authored with. A mod
+     * that wants its texture decoded to linear values owns that choice and can wrap the texture itself.</p>
+     *
+     * <p>Alpha is taken as the image's own - straight, not premultiplied - because {@code getRGB} returns it that
+     * way whatever the image's raster is.</p>
+     *
+     * @throws net.minecraftforge.client.render.api.UnsupportedCapability when no backend is installed, or this one
+     *         cannot create the texture
+     */
+    public static GuiImage fromImage(BufferedImage image, SamplerDesc sampler) {
+        if (image == null) throw new NullPointerException("image");
+        if (sampler == null) throw new NullPointerException("sampler");
+        int width = image.getWidth();
+        int height = image.getHeight();
+        Texture texture = RenderApi.get().texture(
+                TextureDesc.of(width, height, TextureFormat.RGBA8_UNORM).withSampler(sampler));
+        try {
+            texture.upload(pixels(image, width, height), 0);
+        } catch (RuntimeException failure) {
+            // A texture that was created and never filled is still a texture the backend is holding.
+            texture.close();
+            throw failure;
+        }
+        return owned(texture);
+    }
+
+    /** Tightly packed RGBA8, top row first - one {@code getRGB} for the whole image rather than one per pixel. */
+    private static ByteBuffer pixels(BufferedImage image, int width, int height) {
+        int[] argb = image.getRGB(0, 0, width, height, null, 0, width);
+        ByteBuffer pixels = ByteBuffer.allocateDirect(Math.multiplyExact(argb.length, 4));
+        for (int value : argb) {
+            pixels.put((byte) (value >>> 16)).put((byte) (value >>> 8)).put((byte) value).put((byte) (value >>> 24));
+        }
+        return pixels.flip();
     }
 
     static GuiImage shared(Texture texture) {
