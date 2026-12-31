@@ -1,6 +1,25 @@
 --- before/net/minecraft/client/audio/SoundManager.java
 +++ after/net/minecraft/client/audio/SoundManager.java
-@@ -69,6 +69,7 @@
+@@ -48,8 +48,16 @@
+     private static final Set<ResourceLocation> UNABLE_TO_PLAY = Sets.newHashSet();
+     public final SoundHandler sndHandler;
+     private final GameSettings options;
+-    private SoundManager.SoundSystemStarterThread sndSystem;
+-    private boolean loaded;
++    // Written by the loader thread, read by the client thread and by mods through getAudioEngine().
++    private volatile SoundManager.SoundSystemStarterThread sndSystem;
++    private volatile boolean loaded;
++    // Loader threads take turns on this lock while they open an engine, so two of them never install a bridge or
++    // write sndSystem at the same time. The client thread never waits for it: a reload must not be held up by a
++    // sound device that is slow to open.
++    private final Object audioStartLock = new Object();
++    // Bumped by every unload. A loader thread publishes only while the generation it was started for is still the
++    // current one, so an unload makes a start that has not finished yet stale. Guarded by 'this'.
++    private int audioStartGeneration;
+     private int playTime;
+     private final Map<String, ISound> playingSounds = HashBiMap.create();
+     private final Map<ISound, String> invPlayingSounds = ((BiMap)this.playingSounds).inverse();
+@@ -69,6 +77,7 @@
          {
              SoundSystemConfig.addLibrary(LibraryLWJGLOpenAL.class);
              SoundSystemConfig.setCodec("ogg", CodecJOrbis.class);
@@ -8,7 +27,28 @@
          }
          catch (SoundSystemException soundsystemexception)
          {
-@@ -93,6 +94,7 @@
+@@ -76,6 +85,20 @@
+         }
+     }
+ 
++    public top.outlands.harmonia.api.AudioEngine getAudioEngine()
++    {
++        // Only once loading has finished: until then sndSystem is null or still being started, and after an
++        // unload it is null again, so a closed engine is never handed out. Read once: an unload on the client
++        // thread may null sndSystem between two reads of the volatile field.
++        SoundManager.SoundSystemStarterThread system = this.sndSystem;
++        return this.loaded && system != null ? system.getAudioEngine() : null;
++    }
++
++    public boolean isAudioLoaded()
++    {
++        return this.loaded;
++    }
++
+     public void reloadSoundSystem()
+     {
+         UNABLE_TO_PLAY.clear();
+@@ -93,6 +116,7 @@
  
          this.unloadSoundSystem();
          this.loadSoundSystem();
@@ -16,7 +56,136 @@
      }
  
      private synchronized void loadSoundSystem()
-@@ -202,6 +204,7 @@
+@@ -101,6 +125,10 @@
+         {
+             try
+             {
++                // The attempt carries the generation it was started for. An unload bumps the generation, so a
++                // thread that is still opening its device when a reload happens finds out afterwards and discards
++                // what it started instead of publishing it over the newer attempt.
++                final int generation = this.audioStartGeneration;
+                 new Thread(new Runnable()
+                 {
+                     @Override
+@@ -134,10 +162,83 @@
+                                 }
+                             }
+                         });
+-                        SoundManager.this.sndSystem = SoundManager.this.new SoundSystemStarterThread();
+-                        SoundManager.this.loaded = true;
+-                        SoundManager.this.sndSystem.setMasterVolume(SoundManager.this.options.getSoundLevel(SoundCategory.MASTER));
+-                        SoundManager.LOGGER.info(SoundManager.LOG_MARKER, "Sound engine started");
++                        SoundManager.SoundSystemStarterThread system = null;
++                        top.outlands.harmonia.legacy.LegacyAudioBridge bridge = null;
++                        Throwable failure = null;
++                        synchronized (SoundManager.this.audioStartLock)
++                        {
++                            // Lock acquisition need not follow reload order. install() replaces the global bridge,
++                            // so a late loader must not even start if a newer attempt has already won.
++                            synchronized (SoundManager.this)
++                            {
++                                if (generation != SoundManager.this.audioStartGeneration || SoundManager.this.loaded)
++                                {
++                                    return;
++                                }
++                            }
++                            try
++                            {
++                                bridge = top.outlands.harmonia.minecraft.bridge.MinecraftAudioInstaller.install();
++                                system = SoundManager.this.new SoundSystemStarterThread();
++                                system.setMasterVolume(SoundManager.this.options.getSoundLevel(SoundCategory.MASTER));
++                                boolean wanted;
++                                synchronized (SoundManager.this)
++                                {
++                                    // Unload does not wait for the device to open. Recheck before publishing.
++                                    wanted = generation == SoundManager.this.audioStartGeneration && !SoundManager.this.loaded;
++                                    if (wanted)
++                                    {
++                                        // Published last, and only after the master volume went through: whatever
++                                        // sees 'loaded' must find a fully started engine.
++                                        SoundManager.this.sndSystem = system;
++                                        SoundManager.this.loaded = true;
++                                    }
++                                }
++                                if (wanted)
++                                {
++                                    SoundManager.LOGGER.info(SoundManager.LOG_MARKER, "Sound engine started");
++                                    return;
++                                }
++                                SoundManager.LOGGER.info(SoundManager.LOG_MARKER, "Sound engine start was superseded by a reload; discarding it");
++                            }
++                            catch (Throwable throwable)
++                            {
++                                // Nothing watches this thread, so without the catch a failed start would only leave
++                                // 'loaded' false and the game silent. Throwable rather than RuntimeException: a
++                                // missing Harmonia jar or LWJGL native reaches here as a LinkageError.
++                                failure = throwable;
++                            }
++                            // Whatever this attempt brought up has to go, and only that: this thread never touched
++                            // sndSystem, 'loaded' or a bridge another attempt installed. A SoundSystem whose
++                            // constructor threw has already cleaned up after itself; the bridge install() left
++                            // behind would still point at an engine nobody can reach.
++                            try
++                            {
++                                if (system != null)
++                                {
++                                    system.cleanup();
++                                }
++                                else if (bridge != null)
++                                {
++                                    top.outlands.harmonia.legacy.LegacyBridges.clearIfInstalled(bridge);
++                                }
++                            }
++                            catch (Throwable cleanupFailure)
++                            {
++                                if (failure != null)
++                                {
++                                    failure.addSuppressed(cleanupFailure);
++                                }
++                                else
++                                {
++                                    SoundManager.LOGGER.error(SoundManager.LOG_MARKER, "Error discarding a superseded sound engine", cleanupFailure);
++                                }
++                            }
++                        }
++                        if (failure != null)
++                        {
++                            SoundManager.LOGGER.error(SoundManager.LOG_MARKER, "Error starting SoundSystem; the sound engine may be unavailable", failure);
++                        }
+                     }
+                 }, "Sound Library Loader").start();
+             }
+@@ -185,11 +286,24 @@
+ 
+     public void unloadSoundSystem()
+     {
+-        if (this.loaded)
+-        {
+-            this.stopAllSounds();
+-            this.sndSystem.cleanup();
+-            this.loaded = false;
++        SoundManager.SoundSystemStarterThread system = null;
++        synchronized (this)
++        {
++            // A loader thread that is still starting an engine holds an older generation, so it discards what it
++            // started instead of publishing it after this unload.
++            this.audioStartGeneration++;
++            if (this.loaded && this.sndSystem != null)
++            {
++                this.stopAllSounds();
++                this.loaded = false;
++                system = this.sndSystem;
++                // Drop the reference too: getAudioEngine() must not keep returning the engine that was just closed.
++                this.sndSystem = null;
++            }
++        }
++        if (system != null)
++        {
++            system.cleanup();
+         }
+     }
+ 
+@@ -202,6 +316,7 @@
                  this.sndSystem.stop(s);
              }
  
@@ -24,7 +193,7 @@
              this.playingSounds.clear();
              this.delayedSounds.clear();
              this.tickableSounds.clear();
-@@ -334,6 +337,9 @@
+@@ -334,6 +449,9 @@
      {
          if (this.loaded)
          {
@@ -34,7 +203,7 @@
              SoundEventAccessor soundeventaccessor = p_sound.createAccessor(this.sndHandler);
              ResourceLocation resourcelocation = p_sound.getSoundLocation();
  
-@@ -408,6 +414,7 @@
+@@ -408,6 +526,7 @@
                                      p_sound.getAttenuationType().getTypeInt(),
                                      f
                                  );
@@ -42,7 +211,7 @@
                              }
                              else
                              {
-@@ -424,6 +431,7 @@
+@@ -424,6 +543,7 @@
                                      p_sound.getAttenuationType().getTypeInt(),
                                      f
                                  );
@@ -50,7 +219,7 @@
                              }
  
                              LOGGER.debug(LOG_MARKER, "Playing sound {} for event {} as channel {}", sound.getSoundLocation(), resourcelocation, s);
-@@ -521,6 +529,11 @@
+@@ -521,6 +641,11 @@
      }
  
      public void setListener(EntityPlayer player, float p_148615_2_)

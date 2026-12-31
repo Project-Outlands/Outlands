@@ -119,6 +119,12 @@ public class ModClassLoader extends URLClassLoader
         // Should really pull this from the json somehow, but we dont have that at runtime.
         String name = file.getName();
         if (!name.endsWith(".jar")) return false;
+        // Harmonia's artifact names are intentionally short (api, core, runtime, ...), so filename
+        // prefixes are not enough to distinguish them from mod jars. The Maven group path is stable in
+        // launcher library directories and a local Maven repository; the Gradle module cache keeps the
+        // group as a single dotted directory instead.
+        String harmoniaPath = file.getAbsolutePath().replace(File.separatorChar, '/');
+        if (harmoniaPath.contains("/top/outlands/harmonia/") || harmoniaPath.contains("/top.outlands.harmonia/")) return true;
         String[] prefixes =
         {
             "asm-",
@@ -139,11 +145,6 @@ public class ModClassLoader extends URLClassLoader
             "vecmath-",
             "trove4j-",
             "icu4j-",
-            "codecjorbis-",
-            "codecwav-",
-            "libraryjavawound-",
-            "librarylwjglopenal-",
-            "soundsystem-",
             "netty-",
             "guava-",
             "commons-lang3-",
@@ -165,7 +166,6 @@ public class ModClassLoader extends URLClassLoader
             "platform-",
             "oshi-core-",
             "netty-",
-            "libraryjavasound-",
             "fastutil-",
             "Reflect-",
             "mixinextras-",
