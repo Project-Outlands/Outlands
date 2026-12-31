@@ -41,6 +41,7 @@ public final class GuiLayer implements IResourceManagerReloadListener {
     private final Program program;
     private final Map<ResourceLocation, GuiImage> vanillaImages = new HashMap<>();
     private GuiImage white;
+    private GuiText text;
     private boolean closed;
 
     private static GuiLayer shared;
@@ -101,6 +102,24 @@ public final class GuiLayer implements IResourceManagerReloadListener {
         return new GuiFrame(this, guiWidth, guiHeight);
     }
 
+    /**
+     * The layer's vanilla-font text cache: per-string meshes, dropped when the font's layout version moves.
+     * Requires {@code VANILLA_TEXTURES} for the vanilla atlases.
+     */
+    public GuiText text() {
+        ensureOpen();
+        synchronized (this) {
+            if (text == null) text = new GuiText(this);
+            return text;
+        }
+    }
+
+    /** A retained quad block the caller owns and has to close; see {@link GuiQuadBlock}. */
+    public GuiQuadBlock quadBlock() {
+        ensureOpen();
+        return new GuiQuadBlock(this);
+    }
+
     /** Borrows a vanilla texture. Requires {@code VANILLA_TEXTURES}. */
     public GuiImage vanilla(ResourceLocation location) {
         ensureOpen();
@@ -156,6 +175,9 @@ public final class GuiLayer implements IResourceManagerReloadListener {
             // one - a closed texture.
             vanillaImages.clear();
         }
+        synchronized (this) {
+            if (text != null) text.onResourceManagerReload();
+        }
     }
 
     /**
@@ -174,6 +196,10 @@ public final class GuiLayer implements IResourceManagerReloadListener {
             if (white != null) {
                 white.texture().close();
                 white = null;
+            }
+            if (text != null) {
+                text.close();
+                text = null;
             }
         }
     }

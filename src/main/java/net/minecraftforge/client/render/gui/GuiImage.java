@@ -17,6 +17,15 @@ public final class GuiImage implements AutoCloseable {
         return new GuiImage(texture, false);
     }
 
+    /**
+     * Wraps a texture the caller already owns, so a mod's own atlas can be drawn by the canvas and pushed into a
+     * {@link GuiQuadBlock}. Closing the image leaves the texture alone.
+     */
+    public static GuiImage of(Texture texture) {
+        if (texture == null) throw new NullPointerException("texture");
+        return new GuiImage(texture, false);
+    }
+
     static GuiImage owned(Texture texture) {
         return new GuiImage(texture, true);
     }

@@ -236,6 +236,38 @@ public final class GuiCanvas {
         drawMesh(mesh, GuiImage.borrowed(texture));
     }
 
+    /**
+     * Draws vanilla-font text with its top-left corner at {@code (x, y)}, in the current transform and state.
+     * Requires {@code VANILLA_TEXTURES}; see {@link GuiLayer#text()}.
+     */
+    public void text(String text, float x, float y, int argb, boolean shadow) {
+        ensureOpen();
+        layer.text().draw(this, text, x, y, argb, shadow);
+    }
+
+    /** The width of {@code text} in the current font, in logical pixels. */
+    public float textWidth(String text) {
+        ensureOpen();
+        return layer.text().width(text);
+    }
+
+    /**
+     * Draws a retained quad block at {@code (x, y)}, one draw per run, with the current state. The block is not
+     * rebuilt unless its content changed.
+     */
+    public void draw(GuiQuadBlock block, float x, float y) {
+        ensureOpen();
+        if (block == null) throw new NullPointerException("block");
+        if (block.isEmpty()) return;
+        save();
+        translate(x, y);
+        int groups = block.groupCount();
+        for (int group = 0; group < groups; group++) {
+            drawMesh(block.mesh(group), block.image(group));
+        }
+        restore();
+    }
+
     /** Draws a GUI item through the backend's built-in item effect. */
     public boolean item(ItemStack stack, float x, float y, float scale) {
         ensureOpen();

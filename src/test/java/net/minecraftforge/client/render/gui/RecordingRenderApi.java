@@ -52,7 +52,7 @@ import java.util.Set;
 /** Minimal recording backend used to test the GUI shell without a GL context. */
 final class RecordingRenderApi implements RenderApi {
     final Caps caps;
-    final FrameView frameView;
+    FrameView frameView;
     final List<RecordedDraw> draws = new ArrayList<>();
     final List<RecordingMesh> meshes = new ArrayList<>();
     final List<RecordingPass> passes = new ArrayList<>();
