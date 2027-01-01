@@ -120,7 +120,7 @@ public final class TextLayout {
                     underline = false;
                     strikethrough = false;
                     obfuscated = false;
-                    currentColor = colorCode(code < 0 ? 15 : code) << 24 | alpha;
+                    currentColor = GuiColor.withAlpha(colorCode(code < 0 ? 15 : code), alpha);
                 } else if (code == 16) {
                     obfuscated = true;
                 } else if (code == 17) {

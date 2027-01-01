@@ -107,27 +107,32 @@ class TextLayoutTest {
     }
 
     @Test
-    void colorCodesChangeTheColorAndResetTheStyles() {
-        FakeFont font = new FakeFont();
-        Recorder colored = layout("\u00a7aA", font);
-        assertEquals(TextLayout.colorCode(10) << 24 | 0xFF, colored.quads.get(0).argb());
+    void colorCodesEmitOpaqueGreenBlackAndWhite() {
+        Recorder colored = layout("\u00a7aA\u00a70B\u00a7fC", new FakeFont());
+        assertEquals(List.of(0xFF55FF55, 0xFF000000, 0xFFFFFFFF),
+                colored.quads.stream().map(Quad::argb).toList());
+    }
 
-        Recorder reset = layout("\u00a7a\u00a7rA", font);
-        assertEquals(0xFFFFFFFF, reset.quads.get(0).argb());
+    @Test
+    void formattedGlyphsAndShadowsKeepBaseAlphaAndResetRestoresBaseRgb() {
+        Recorder recorder = layout("\u00a7cA\u00a7rB", 0x80123456, true, new FakeFont(), 0L);
+        // Shadow then face for each glyph: first the red palette entry, then the caller's own color.
+        assertEquals(List.of(0x803F1515, 0x80FF5555, 0x80040D15, 0x80123456),
+                recorder.quads.stream().map(Quad::argb).toList());
     }
 
     @Test
     void anUnknownCodeReadsAsTheLastColorAndResetsTheStyles() {
-        FakeFont font = new FakeFont();
-        Recorder recorder = layout("\u00a7l\u00a7zA", font);
+        Recorder recorder = layout("\u00a7l\u00a7zA", 0x80123456, false, new FakeFont(), 0L);
         assertEquals(1, recorder.quads.size());
-        assertEquals(TextLayout.colorCode(15) << 24 | 0xFF, recorder.quads.get(0).argb());
+        assertEquals(0x80FFFFFF, recorder.quads.get(0).argb());
     }
 
     @Test
     void rgbOnlyBaseColorsBecomeOpaque() {
-        Recorder recorder = layout("A", 0x123456, false, new FakeFont(), 0L);
-        assertEquals(0xFF123456, recorder.quads.get(0).argb());
+        Recorder recorder = layout("A\u00a70B\u00a7rC", 0x123456, false, new FakeFont(), 0L);
+        assertEquals(List.of(0xFF123456, 0xFF000000, 0xFF123456),
+                recorder.quads.stream().map(Quad::argb).toList());
     }
 
     @Test
@@ -138,7 +143,7 @@ class TextLayoutTest {
         Quad shadow = recorder.quads.get(0);
         assertEquals(1.0f, shadow.x0(), EPSILON);
         assertEquals(1.0f, shadow.y0(), EPSILON);
-        assertEquals(TextLayout.darken(0xFFFFFFFF), shadow.argb());
+        assertEquals(0xFF3F3F3F, shadow.argb());
 
         Quad glyph = recorder.quads.get(1);
         assertEquals(0.0f, glyph.x0(), EPSILON);
