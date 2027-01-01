@@ -58,6 +58,7 @@ import org.joml.Matrix4fc;
 import org.jspecify.annotations.Nullable;
 import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.ARBFramebufferObject;
+import org.lwjgl.opengl.ARBSamplerObjects;
 import org.lwjgl.opengl.ARBVertexArrayObject;
 import org.lwjgl.opengl.GL;
 import org.lwjgl.opengl.GL11;
@@ -105,6 +106,7 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
     private final int vao;
     private final int maxClipPlanes;
     private final boolean depthClampSupported;
+    private final boolean samplerObjectsSupported;
     private final boolean packedDepth32Supported;
     private final boolean framebufferSrgbSupported;
     private final boolean r8Supported;
@@ -140,6 +142,7 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
         maxVertexAttributes = GL11.glGetInteger(GL20.GL_MAX_VERTEX_ATTRIBS);
         maxClipPlanes = Math.max(0, GL11.glGetInteger(GL11.GL_MAX_CLIP_PLANES));
         depthClampSupported = gl.OpenGL32 || gl.GL_ARB_depth_clamp;
+        samplerObjectsSupported = gl.OpenGL33 || gl.GL_ARB_sampler_objects;
         packedDepth32Supported = gl.OpenGL30 || gl.GL_ARB_depth_buffer_float;
         int maxTextureSize = GL11.glGetInteger(GL11.GL_MAX_TEXTURE_SIZE);
         FloatBuffer lineWidthRange = BufferUtils.createFloatBuffer(2);
@@ -589,7 +592,7 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
         program.ensureCompiled();
         // Resolving a vanilla image can run a lazy TextureManager upload. Do that on vanilla's original unit,
         // before the draw temporarily binds its own textures. Only native names cross into the binding loop.
-        TextureUnits units = new TextureUnits(program.samplers.size());
+        TextureUnits units = new TextureUnits(program.samplers.size(), samplerObjectsSupported);
         uniforms.prepareVanillaImages(program, this, units);
 
         int previousProgram = GL11.glGetInteger(GL20.GL_CURRENT_PROGRAM);
@@ -636,7 +639,7 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
     }
 
     /**
-     * The {@code GL_TEXTURE_2D} binding of every texture unit one draw or target scope touches, so it can be put back.
+     * The texture bindings a draw or target scope touches, and the native samplers displaced by a draw.
      *
      * <p>Minecraft's {@code GlStateManager} caches the bound texture per unit and skips {@code glBindTexture} when it
      * believes the texture is already there. A draw that leaves an API texture on unit 0 desynchronises that cache, and
@@ -646,37 +649,55 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
     private static final class TextureUnits {
 
         // The native entry unit (possibly above the fragment stage's unit limit), plus one per sampler.
-        // Touched unit numbers, their previous names, then the staged vanilla names (zero = none).
+        // One array: touched unit numbers, their previous textures, staged vanilla names indexed by sampler
+        // unit, then (only on supporting contexts) displaced sampler names indexed by touched slot.
         private final int capacity;
+        private final int samplerOffset;
         private final int[] bindings;
         private int count;
 
-        TextureUnits(int samplers) {
+        TextureUnits() { this(0, false); } // attachment allocation/upload never changes a sampler
+
+        TextureUnits(int samplers, boolean samplerObjectsSupported) {
             capacity = samplers + 1;
-            bindings = new int[2 * capacity + samplers];
+            int textureSlots = 2 * capacity + samplers;
+            samplerOffset = samplerObjectsSupported && samplers > 0 ? textureSlots : -1;
+            bindings = new int[samplerOffset < 0 ? textureSlots : textureSlots + capacity];
         }
 
         void stage(int unit, int vanillaName) { bindings[2 * capacity + unit] = vanillaName; }
         int staged(int unit) { return bindings[2 * capacity + unit]; }
 
-        /** Selects the sampler's unit even if its original binding has already been saved. */
-        void select(int unit) {
+        /** A draw samples with the texture's parameters, not a sampler another renderer left on this unit. */
+        void selectForSampling(int unit) {
             GL13.glActiveTexture(GL13.GL_TEXTURE0 + unit);
-            rememberActive(unit);
+            int slot = rememberActive(unit);
+            if (samplerOffset >= 0) {
+                int sampler = GL11.glGetInteger(ARBSamplerObjects.GL_SAMPLER_BINDING);
+                if (sampler != 0) {
+                    bindings[samplerOffset + slot] = sampler;
+                    ARBSamplerObjects.glBindSampler(unit, 0);
+                }
+            }
         }
 
-        /** Saves this already-active unit's binding once, without changing the active selector. */
-        void rememberActive(int unit) {
-            for (int i = 0; i < count; i++) if (bindings[i] == unit) return;
+        /** Saves this already-active unit's texture once. Upload-only callers leave its sampler untouched. */
+        int rememberActive(int unit) {
+            for (int i = 0; i < count; i++) if (bindings[i] == unit) return i;
             bindings[count] = unit;
-            bindings[capacity + count++] = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
+            bindings[capacity + count] = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
+            return count++;
         }
 
         /** Puts back every remembered binding. The active unit is left to the caller to restore. */
         void restore() {
             for (int i = 0; i < count; i++) {
-                GL13.glActiveTexture(GL13.GL_TEXTURE0 + bindings[i]);
+                int unit = bindings[i];
+                GL13.glActiveTexture(GL13.GL_TEXTURE0 + unit);
                 GL11.glBindTexture(GL11.GL_TEXTURE_2D, bindings[capacity + i]);
+                if (samplerOffset >= 0 && bindings[samplerOffset + i] != 0) {
+                    ARBSamplerObjects.glBindSampler(unit, bindings[samplerOffset + i]);
+                }
             }
         }
     }
@@ -1127,7 +1148,7 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
                 }
                 int vanillaName = units.staged(unit);
                 if (vanillaName != 0) {
-                    units.select(unit);
+                    units.selectForSampling(unit);
                     GL11.glBindTexture(GL11.GL_TEXTURE_2D, vanillaName);
                 } else {
                     GlTexture owned = api.glTexture(texture, "sampler " + sampler);
@@ -1255,7 +1276,7 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
         private void flushUploads() {
             if (pending.isEmpty()) return;
             int previousUnit = GL11.glGetInteger(GL13.GL_ACTIVE_TEXTURE);
-            TextureUnits units = new TextureUnits(0);
+            TextureUnits units = new TextureUnits();
             try {
                 ensureCreated(units);
             } finally {
@@ -1321,7 +1342,7 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
         }
 
         private void bind(int unit, TextureUnits units) {
-            units.select(unit);
+            units.selectForSampling(unit);
             ensureCreated(units); // allocation and pending uploads bind on the active unit, too
             GL11.glBindTexture(GL11.GL_TEXTURE_2D, id);
             applySampler(desc);
@@ -1994,7 +2015,7 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
             width = viewportQuery.get(2); height = viewportQuery.get(3);
             entered = true;
             try {
-                TextureUnits units = new TextureUnits(0);
+                TextureUnits units = new TextureUnits();
                 try {
                     target.ensureCreated(units);
                 } finally {

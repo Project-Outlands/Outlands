@@ -2,6 +2,7 @@ package net.minecraftforge.client.render.gl;
 
 import net.minecraft.client.renderer.vertex.DefaultVertexFormats;
 import net.minecraftforge.client.render.api.Blend;
+import net.minecraftforge.client.render.api.CapabilityGroup;
 import net.minecraftforge.client.render.api.Cull;
 import net.minecraftforge.client.render.api.Depth;
 import net.minecraftforge.client.render.api.DrawCall;
@@ -28,6 +29,7 @@ import org.joml.Matrix4f;
 import org.lwjgl.opengl.Display;
 import org.lwjgl.opengl.DisplayMode;
 import org.lwjgl.opengl.GL;
+import org.lwjgl.opengl.GL20;
 import top.outlands.foundation.boot.MainThreadExecutor;
 
 import java.nio.ByteBuffer;
@@ -37,8 +39,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.FutureTask;
 
+import static org.lwjgl.opengl.ARBSamplerObjects.*;
 import static org.lwjgl.opengl.GL11.*;
 import static org.lwjgl.opengl.GL13.GL_ACTIVE_TEXTURE;
+import static org.lwjgl.opengl.GL13.GL_CLAMP_TO_BORDER;
 import static org.lwjgl.opengl.GL13.GL_TEXTURE0;
 import static org.lwjgl.opengl.GL13.glActiveTexture;
 
@@ -75,13 +79,18 @@ public final class GlPixelChecks {
             glViewport(0, 0, SIZE, SIZE);
             FrameViews.beginFrame(SIZE, SIZE);
             RenderApi api = RenderApi.get();
+            var gl = GL.getCapabilities();
+            boolean nativeSamplers = gl.OpenGL33 || gl.GL_ARB_sampler_objects;
+            System.out.println("GL sampler objects: core=" + gl.OpenGL33 + ", ARB=" + gl.GL_ARB_sampler_objects);
             List<String> failures = new ArrayList<>();
+            if (api.caps().supports(CapabilityGroup.SEPARATE_SAMPLER)) failures.add("unexpected separate sampler API");
             try (Texture color = api.texture(TextureDesc.of(SIZE, SIZE, TextureFormat.RGBA8_UNORM));
                  Target target = api.target(TargetDesc.color(color))) {
                 for (PassDesc desc : List.of(PassDesc.current(), PassDesc.clearing(target, color, 0, 0, 0, 1, null))) {
                     try (Pass pass = api.pass(desc)) {
                         winding(api, pass, failures);
                         twoSamplers(api, pass, failures);
+                        samplerIsolation(api, pass, nativeSamplers, failures);
                     }
                 }
             }
@@ -90,6 +99,8 @@ public final class GlPixelChecks {
             if (!failures.isEmpty()) throw new AssertionError(String.join("\n", failures));
             System.out.println("PASS front-face pixels: fullscreen and model on window and named target");
             System.out.println("PASS two-sampler pixels and native bindings: first upload and reupload on both targets");
+            System.out.println(nativeSamplers ? "PASS external sampler isolation and restoration on both targets"
+                    : "PASS texture defaults without sampler objects on both targets");
         } finally {
             Display.destroy();
         }
@@ -183,6 +194,81 @@ public final class GlPixelChecks {
             }
             glActiveTexture(entry);
         }
+    }
+
+    private static void samplerIsolation(RenderApi api, Pass pass, boolean supported, List<String> failures) {
+        VertexLayout layout = VertexLayout.of(DefaultVertexFormats.POSITION);
+        String fragment = """
+                #version 150
+                uniform sampler2D a;
+                uniform sampler2D b;
+                out vec4 fragColor;
+                void main() {
+                    fragColor = gl_FragCoord.x < %d.0 ? texture(a, vec2(0.4, 0.5)) : texture(b, vec2(1.5, 0.5));
+                }
+                """.formatted(SIZE / 2);
+        int entry = glGetInteger(GL_ACTIVE_TEXTURE);
+        // Use an untouched entry unit when the driver has more than the two sampled units.
+        int entryUnit = Math.min(2, glGetInteger(GL20.GL_MAX_COMBINED_TEXTURE_IMAGE_UNITS) - 1);
+        int[] external = new int[supported ? entryUnit + 1 : 0], previous = new int[external.length];
+        String where = pass.desc().target() == null ? "window" : "named target";
+        try (Program program = api.program(new ProgramDesc(Map.of(Stage.VERTEX, PASSTHROUGH, Stage.FRAGMENT, fragment), layout));
+             Mesh unused = api.mesh(new MeshDesc(layout, IndexType.NONE, Topology.TRIANGLES));
+             Texture stripes = api.texture(TextureDesc.of(2, 1, TextureFormat.RGBA8_UNORM))) {
+            for (int unit = 0; unit < external.length; unit++) {
+                glActiveTexture(GL_TEXTURE0 + unit);
+                previous[unit] = glGetInteger(GL_SAMPLER_BINDING);
+                external[unit] = glGenSamplers();
+                glSamplerParameteri(external[unit], GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+                glSamplerParameteri(external[unit], GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+                glSamplerParameteri(external[unit], GL_TEXTURE_WRAP_S, GL_CLAMP_TO_BORDER);
+                glBindSampler(unit, external[unit]);
+            }
+            glActiveTexture(GL_TEXTURE0 + entryUnit);
+            stripes.upload(ByteBuffer.allocateDirect(8).putInt(0xFF0000FF).putInt(0x00FF00FF).flip(), 0);
+            for (boolean useWhite : new boolean[] {false, true}) {
+                var uniforms = api.uniforms().texture("a", stripes, null);
+                if (!useWhite) uniforms.texture("b", stripes, null);
+                clear();
+                api.fullscreenPass(pass, DrawCall.of(program, uniforms, unused).noDepth());
+                String label = where + (useWhite ? " default white" : " texture defaults");
+                // NEAREST at u=0.4 is red. CLAMP_TO_EDGE at u=1.5 is green (or the unset sampler's white).
+                expectPair(label, 0xFF0000, useWhite ? WHITE : 0x00FF00, failures);
+                expectSamplers(label, external, entryUnit, failures);
+            }
+            // Also start on a sampled unit: its texture is remembered before its sampler is displaced.
+            // Both samplers are in use by the time the extra uniform is rejected.
+            glActiveTexture(GL_TEXTURE0 + 1);
+            var invalid = api.uniforms().texture("a", stripes, null).i32("notDeclared", 1);
+            try {
+                api.fullscreenPass(pass, DrawCall.of(program, invalid, unused).noDepth());
+                failures.add(where + ": accepted undeclared uniform");
+            } catch (IllegalArgumentException expected) {
+                if (!expected.getMessage().contains("notDeclared")) throw expected;
+            }
+            expectSamplers(where + " rejected draw", external, 1, failures);
+        } finally {
+            for (int unit = 0; unit < external.length; unit++) {
+                if (external[unit] != 0) {
+                    glBindSampler(unit, previous[unit]);
+                    glDeleteSamplers(external[unit]);
+                }
+            }
+            glActiveTexture(entry);
+        }
+    }
+
+    private static void expectSamplers(String label, int[] external, int entryUnit, List<String> failures) {
+        if (glGetInteger(GL_ACTIVE_TEXTURE) != GL_TEXTURE0 + entryUnit) failures.add(label + ": entry unit changed");
+        for (int unit = 0; unit < external.length; unit++) {
+            glActiveTexture(GL_TEXTURE0 + unit);
+            if (glGetInteger(GL_SAMPLER_BINDING) != external[unit]
+                    || glGetSamplerParameteri(external[unit], GL_TEXTURE_MAG_FILTER) != GL_LINEAR
+                    || glGetSamplerParameteri(external[unit], GL_TEXTURE_WRAP_S) != GL_CLAMP_TO_BORDER) {
+                failures.add(label + ": external sampler not preserved on unit " + unit);
+            }
+        }
+        glActiveTexture(GL_TEXTURE0 + entryUnit);
     }
 
     private static void expectMix(String label, int expected, List<String> failures) {

@@ -82,7 +82,9 @@ After `setup`, run `./gradlew :outlands:glPixelChecks --args=4.6` for a real Ope
 opt-in check reads pixels from the window and a named render target; `test` and `build` need no GL driver. On
 a headless Linux host with Mesa, set `SDL_VIDEO_DRIVER=offscreen EGL_PLATFORM=surfaceless LIBGL_ALWAYS_SOFTWARE=1`.
 To exercise the minimum context on Mesa, also set `MESA_GL_VERSION_OVERRIDE=2.1 MESA_GLSL_VERSION_OVERRIDE=120`
-and pass `--args=2.1`. A missing or different context fails the check rather than skipping it.
+and pass `--args=2.1`. To test the 2.1 path without sampler objects, add
+`JAVA_TOOL_OPTIONS=-Dorg.lwjgl.opengl.extensionFilter=GL_ARB_sampler_objects` to that invocation. The check
+reports the capabilities it actually sees. A missing or different context fails rather than being skipped.
 
 ## Repository layout
 

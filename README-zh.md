@@ -76,7 +76,9 @@ Outlands 使用 SemVer：`X.Y.Z`，首个 SemVer 版本为 `0.13.0`。
 `setup` 后运行 `./gradlew :outlands:glPixelChecks --args=4.6`，在真实的 OpenGL 兼容上下文读回窗口与命名目标的像素。
 这项检查单独运行；普通 `test` 和 `build` 不需要 GL 驱动。无显示器的 Linux/Mesa 环境可设置
 `SDL_VIDEO_DRIVER=offscreen EGL_PLATFORM=surfaceless LIBGL_ALWAYS_SOFTWARE=1`。用 Mesa 测最低版本时，再设
-`MESA_GL_VERSION_OVERRIDE=2.1 MESA_GLSL_VERSION_OVERRIDE=120` 并传 `--args=2.1`。创建失败或版本不符视为失败，不跳过。
+`MESA_GL_VERSION_OVERRIDE=2.1 MESA_GLSL_VERSION_OVERRIDE=120` 并传 `--args=2.1`。要验证无 sampler objects 的 2.1 路径，
+在这次调用加上 `JAVA_TOOL_OPTIONS=-Dorg.lwjgl.opengl.extensionFilter=GL_ARB_sampler_objects`。检查会报告实际可见的能力；
+无法创建上下文或版本不符视为失败，不跳过。
 
 ## 仓库结构
 
