@@ -75,6 +75,11 @@ public final class FrameViews {
         partialTicks = source;
     }
 
+    /** Render-thread frame identity for pass lifetimes; does not allocate a view or query interpolation. */
+    public static long frame() {
+        return TRACKER.frame();
+    }
+
     /** The frame as it stands. A fresh snapshot each call; nothing in one changes afterwards. */
     public static FrameView current() {
         return TRACKER.snapshot(partialTicks.get());

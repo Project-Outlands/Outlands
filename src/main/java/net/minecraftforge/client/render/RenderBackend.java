@@ -151,12 +151,9 @@ public interface RenderBackend {
     default void beforePresent() {}
 
     /**
-     * Presents one frame. Called where the GL backend would swap buffers, once per frame.
-     *
-     * <p>This is deliberately one method rather than a begin/end pair: the only thing the caller knows is "the
-     * frame is over, show it", which is exactly what {@code SDL_GL_SwapWindow} means. Recording, submission and
-     * presentation all happen inside it. A backend that needs to interleave CPU work with the frame will grow a
-     * richer contract when the render graph exists, not before.</p>
+     * Called for a display swap. A non-GL backend submits/presents instead of swapping the GL window.
+     * This is not a game-frame clock: the splash thread, a loading screen or a fullscreen toggle may also
+     * request a swap. Use the game-loop {@link #beforePresent()} hook for work that belongs before its blit.
      */
     default void present() {}
 

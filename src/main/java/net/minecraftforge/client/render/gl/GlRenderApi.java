@@ -122,7 +122,8 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
     private final ArrayDeque<GlPass> openPasses = new ArrayDeque<>();
     private @Nullable TargetScope activeScope;
     private final FrameBoundaries.Cursor cursor = new FrameBoundaries.Cursor();
-    private boolean anchorsFlushed;
+    private long boundaryFrame = -1;
+    private boolean replaying;
     private final Map<VertexLayout, GlMesh> fullscreenMeshes = new HashMap<>();
     private final GlVanillaTextures vanillaTextures = new GlVanillaTextures(this);
     private @Nullable GlTexture whiteTexture;
@@ -264,6 +265,7 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
                     + "' does not support depth-only targets");
         }
         GlTexture color = glTexture(desc.colors().getFirst(), "colour attachment");
+        color.requireOpen();
         if (color.desc().format() == TextureFormat.DEPTH32) {
             throw new IllegalArgumentException("a depth texture cannot be a colour attachment");
         }
@@ -273,6 +275,7 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
                     + " stored unencoded");
         }
         GlTexture depth = desc.depth() == null ? null : glTexture(desc.depth(), "depth attachment");
+        if (depth != null) depth.requireOpen();
         if (depth != null && depth.desc().format() != TextureFormat.DEPTH32) {
             throw new IllegalArgumentException("a GL depth attachment must use DEPTH32, not " + depth.desc().format());
         }
@@ -331,20 +334,25 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
     public Pass pass(PassDesc desc) {
         ensureRenderThread("creating a pass");
         ensureOpen();
-        if (desc.target() != null && (!(desc.target() instanceof GlTarget target) || target.api != this)) {
-            throw new IllegalArgumentException("the pass target must be from this GL render API");
+        syncFrame();
+        if (desc.target() != null) {
+            if (!(desc.target() instanceof GlTarget target) || target.api != this) {
+                throw new IllegalArgumentException("the pass target must be from this GL render API");
+            }
+            target.requireAttachmentsOpen();
         }
         if (desc.anchor() == null) {
-            GlPass pass = new GlPass(this, desc, -1);
+            GlPass pass = new GlPass(desc, -1);
             openPasses.push(pass);
             return pass;
         }
         int gap = FrameBoundaries.gapOf(desc.anchor());
+        if (boundaryFrame == 0) throw new IllegalStateException("cannot schedule an anchor before the first game frame");
         if (cursor.hasFired(gap)) {
             throw new IllegalStateException("the anchor '" + desc.anchor() + "' has already been passed this frame;"
                     + " use a current pass for work that starts here");
         }
-        GlPass pass = new GlPass(this, desc, gap);
+        GlPass pass = new GlPass(desc, gap);
         anchored.computeIfAbsent(gap, ignored -> new ArrayList<>()).add(pass);
         return pass;
     }
@@ -369,8 +377,8 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
     public void draw(Pass pass, DrawCall call) {
         ensureRenderThread("drawing");
         GlPass glPass = glPass(pass);
-        glPass.requireFrame(FrameViews.current().frame());
-        if (glPass.anchored) {
+        glPass.requireFrame(FrameViews.frame());
+        if (glPass.gap >= 0) {
             glPass.record(call, false);
         } else {
             glPass.drawNow(call, false);
@@ -391,8 +399,8 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
     public void fullscreenPass(Pass pass, DrawCall call) {
         ensureRenderThread("drawing a full-screen pass");
         GlPass glPass = glPass(pass);
-        glPass.requireFrame(FrameViews.current().frame());
-        if (glPass.anchored) {
+        glPass.requireFrame(FrameViews.frame());
+        if (glPass.gap >= 0) {
             glPass.record(call, true);
         } else {
             glPass.drawNow(call, true);
@@ -401,12 +409,15 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
 
     @Override
     public void changed(int stage) {
-        if (stage == RenderStages.UNKNOWN || Thread.currentThread() != renderThread) {
-            return;
+        if (closed || stage == RenderStages.UNKNOWN || !isRenderThread()) return;
+        syncFrame();
+        if (replaying && cursor.wouldAdvance(stage)) {
+            // A lazy mod texture can enter a renderer from inside replay. Queuing just the new gap here
+            // would run it later against the wrong target/viewport; reject it BEFORE advancing the cursor.
+            throw new IllegalStateException("cannot cross a new render boundary during anchor replay: "
+                    + RenderStages.name(stage));
         }
-        for (int gap : cursor.advance(stage)) {
-            executeAnchored(gap);
-        }
+        deliver(cursor.advance(stage));
     }
 
     /**
@@ -421,42 +432,42 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
      * passes or resetting its state there would race the client thread; a call from anywhere else does nothing.</p>
      */
     public void beforePresent() {
-        if (closed || anchorsFlushed || Thread.currentThread() != renderThread) {
-            return;
+        if (closed || !isRenderThread()) return;
+        syncFrame();
+        if (replaying && !cursor.finished()) {
+            throw new IllegalStateException("cannot cross before:present during anchor replay");
         }
-        try {
-            for (int gap : cursor.finish()) {
-                executeAnchored(gap);
-            }
-            anchorsFlushed = true;
-        } catch (RuntimeException | Error failure) {
-            anchorsFlushed = false;
-            throw failure;
+        deliver(cursor.finish());
+    }
+
+    /** A native buffer swap is not a game-frame boundary. F11, loading screens and mods can swap in the
+     * middle of a tick; a shared splash context can swap from a different thread. Retire only after the
+     * game-loop pre-blit hook has already consumed this frame's final gap. */
+    public void onDisplaySwap() {
+        if (closed || !isRenderThread() || replaying) return;
+        if (boundaryFrame == FrameViews.frame() && cursor.finished()) {
+            endFrame();
+        } else if (anchored.isEmpty() && openPasses.isEmpty()) {
+            // Loading screens can swap many times before a game frame begins. Nothing can still consume
+            // these deletions; retire them without moving the cursor or closing any API scope.
+            runDeletions();
         }
     }
 
-    /**
-     * Retires resources whose owners closed them and resets frame state.
-     *
-     * <p>Called from {@code Display.swapBuffers()}, including the splash renderer's thread before the normal client
-     * render loop starts. If no earlier {@link #beforePresent()} hook ran, anchors are flushed here as a fallback.</p>
-     *
-     * <p><b>Render thread only.</b> On the splash thread this does nothing: that thread shares the GL context but owns
-     * no API frame, so it has no anchors to flush, no passes to close and nothing whose deletion is due. Deferred
-     * deletions simply wait for the client thread's next frame.</p>
-     */
+    /** Explicitly finishes the game frame and retires closed resources. A host without a separate pre-blit hook
+     * may call this at the actual end of the frame, not on every native swap. */
     public void endFrame() {
         if (closed || Thread.currentThread() != renderThread) {
             return;
         }
+        if (replaying) throw new IllegalStateException("cannot end the frame during anchor replay");
         try {
             beforePresent();
         } finally {
             closeOrdinaryPasses();
-            anchored.clear();
+            discardAnchors();
             runDeletions();
-            cursor.reset();
-            anchorsFlushed = false;
+            // Keep the gaps fired. A second swap or a late registration is not a new game frame.
         }
     }
 
@@ -465,16 +476,13 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
         if (closed) {
             return;
         }
+        ensureRenderThread("closing the GL render API");
+        if (replaying) throw new IllegalStateException("cannot close the GL render API during anchor replay");
         closed = true;
         itemRender.close();
         modelRender.close();
         closeOrdinaryPasses();
-        for (List<GlPass> passes : anchored.values()) {
-            for (GlPass pass : passes) {
-                pass.close();
-            }
-        }
-        anchored.clear();
+        discardAnchors();
         for (GlProgram program : programs.values()) {
             program.delete();
         }
@@ -511,35 +519,70 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
         return null; // game/native target, not an API image
     }
 
-    private void executeAnchored(int gap) {
-        List<GlPass> passes = anchored.remove(gap);
-        if (passes == null) {
-            return;
+    private void syncFrame() {
+        long current = FrameViews.frame();
+        if (boundaryFrame == current) return;
+        if (replaying) throw new IllegalStateException("frame changed during anchor replay");
+        if (boundaryFrame != -1) {
+            // Even if a previous frame aborted before swap, its work must not draw into this frame.
+            closeOrdinaryPasses();
+            discardAnchors();
+            runDeletions();
         }
-        for (GlPass pass : passes) {
-            pass.execute();
+        cursor.reset();
+        boundaryFrame = current;
+    }
+
+    private void discardAnchors() {
+        for (List<GlPass> passes : anchored.values()) {
+            for (GlPass pass : passes) pass.discard();
+        }
+        anchored.clear();
+    }
+
+    private void deliver(int[] crossed) {
+        if (crossed.length == 0 || anchored.isEmpty()) return;
+        replaying = true;
+        int next = 0;
+        try {
+            while (next < crossed.length) {
+                List<GlPass> passes = anchored.remove(crossed[next++]);
+                if (passes == null) continue;
+                try {
+                    for (GlPass pass : passes) pass.execute();
+                } finally {
+                    for (GlPass pass : passes) pass.discard();
+                }
+            }
+        } finally {
+            // All these gaps have crossed, even if a shader or callback failed halfway through. Release the
+            // work that did not run without retrying a partial pass or retaining it until the next frame.
+            while (next < crossed.length) {
+                List<GlPass> skipped = anchored.remove(crossed[next++]);
+                if (skipped != null) for (GlPass pass : skipped) pass.discard();
+            }
+            replaying = false;
         }
     }
 
-    private void executeDraw(DrawCall call, GlProgram program, boolean fullscreen, @Nullable GlTarget destination,
-                             boolean namedViewport) {
+    private void executeDraw(DrawCall call, GlProgram program, @Nullable GlMeshData version,
+                             @Nullable GlTarget destination, boolean namedViewport) {
         boolean flipY = destination == null; // native target is bottom-up; an API image keeps v=0 at its top
         if (closed) {
             throw new IllegalStateException("the GL render API is closed");
         }
         GlMesh mesh;
-        if (fullscreen) {
+        if (version == null) {
+            // Fullscreen submissions never access the caller's mesh, including while taking a snapshot.
             mesh = fullscreenMeshes.computeIfAbsent(program.desc.layout(), layout -> {
                 GlMesh generated = new GlMesh(this,
                         new MeshDesc(layout, IndexType.NONE, Topology.TRIANGLES));
                 generated.upload(fullscreenVertices(layout), null);
                 return generated;
             });
+            version = mesh.version();
         } else {
             mesh = glMesh(call.mesh());
-            if (!mesh.desc().layout().equals(program.desc.layout())) {
-                throw new IllegalArgumentException("the mesh and program declare different vertex layouts");
-            }
         }
 
         GlUniforms uniforms = call.uniforms() == null ? new GlUniforms() : glUniforms(call.uniforms());
@@ -572,7 +615,7 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
             // An upload can also arrive BETWEEN two draws of an already open pass.
             if (destination != null) destination.prepareAttachments(units);
             uniforms.apply(program, this, units, destination);
-            if (mesh.draw(call) && destination != null) destination.markDrawn(call);
+            if (mesh.draw(call, version) && destination != null) destination.markDrawn(call);
         } finally {
             units.restore();
             GL20.glUseProgram(previousProgram);
@@ -817,8 +860,18 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
         throw new IllegalArgumentException("the mesh must be from the GL render API");
     }
 
+    /** Resolve the geometry at submission, not at the boundary. Each upload already published its own copy. */
+    private @Nullable GlMeshData geometry(DrawCall call, GlProgram program, boolean fullscreen) {
+        if (fullscreen) return null;
+        GlMesh mesh = glMesh(call.mesh());
+        if (!mesh.desc.layout().equals(program.desc.layout())) {
+            throw new IllegalArgumentException("the mesh and program declare different vertex layouts");
+        }
+        return mesh.version();
+    }
+
     private GlPass glPass(Pass pass) {
-        if (pass instanceof GlPass gl && gl.api == this) {
+        if (pass instanceof GlPass gl && gl.owner() == this) {
             return gl;
         }
         throw new IllegalArgumentException("the pass must be from the GL render API");
@@ -921,10 +974,42 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
         }
     }
 
+    /** Public close and native retirement are distinct. GL consumes all submissions for this frame before
+     * draining deletions. Never capture native names at close: a sealed pass may create them for the first
+     * time after that close. Internal replay uses already accepted bindings; new submissions check the handle. */
+    private abstract static class FrameResource implements AutoCloseable {
+        final GlRenderApi api;
+        private final String kind;
+        private volatile boolean closed;
+
+        FrameResource(GlRenderApi api, String kind) {
+            this.api = api;
+            this.kind = kind;
+        }
+
+        final void requireOpen() {
+            api.ensureOpen();
+            if (closed) throw new IllegalStateException("the " + kind + " is closed");
+        }
+
+        @Override
+        public final synchronized void close() {
+            if (closed) return;
+            closed = true;
+            api.deleteLater(this::retire);
+        }
+
+        abstract void retire(); // render thread, after consumption/discard, even on frame failure
+    }
+
     private record TextureBinding(Texture texture, @Nullable Sampler sampler) {}
 
     private static final class GlUniforms implements Uniforms {
         private final Map<String, Object> values = new LinkedHashMap<>();
+        private final boolean submitted;
+
+        GlUniforms() { this(false); }
+        private GlUniforms(boolean submitted) { this.submitted = submitted; }
 
         @Override
         public Uniforms texture(String name, Texture texture, @Nullable Sampler sampler) {
@@ -987,15 +1072,19 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
         }
 
         GlUniforms copy(GlRenderApi api) {
-            GlUniforms copy = new GlUniforms();
+            GlUniforms copy = new GlUniforms(true);
             for (Map.Entry<String, Object> entry : values.entrySet()) {
+                // The setters replace values and already own their arrays; share immutable values, not the map.
                 Object value = entry.getValue();
-                if (value instanceof float[] array) {
-                    value = array.clone();
-                } else if (value instanceof TextureBinding binding
-                        && binding.texture() instanceof GlVanillaTextures.Handle borrowed) {
-                    // Retain the location, not the current vanilla image. A reload before replay remains visible.
-                    value = new TextureBinding(borrowed.snapshot(api), binding.sampler());
+                if (value instanceof TextureBinding binding) {
+                    if (binding.sampler() != null) throw UnsupportedCapability.of(CapabilityGroup.SEPARATE_SAMPLER,
+                            api.backendId, "sampler object '" + entry.getKey() + "'");
+                    if (binding.texture() instanceof GlVanillaTextures.Handle borrowed) {
+                        // Retain the location, not the current vanilla image. Reloads remain visible at replay.
+                        value = new TextureBinding(borrowed.snapshot(api), null);
+                    } else {
+                        api.glTexture(binding.texture(), "sampler " + entry.getKey()).requireOpen();
+                    }
                 }
                 copy.values.put(entry.getKey(), value);
             }
@@ -1037,6 +1126,7 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
                     GL11.glBindTexture(GL11.GL_TEXTURE_2D, vanillaName);
                 } else {
                     GlTexture owned = api.glTexture(texture, "sampler " + sampler);
+                    if (!submitted) owned.requireOpen(); // recorded owned bindings were accepted at submission
                     if (destination != null && (owned == destination.color || owned == destination.depth)) {
                         throw new IllegalArgumentException("sampler '" + sampler + "' reads an attachment of the"
                                 + " current draw target; sample a different image");
@@ -1096,18 +1186,16 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
         }
     }
 
-    private static final class GlTexture implements Texture {
-        private final GlRenderApi api;
+    private static final class GlTexture extends FrameResource implements Texture {
         private final TextureDesc desc;
         private final ConcurrentLinkedQueue<PendingUpload> pending = new ConcurrentLinkedQueue<>();
         private final boolean[] wholeUploadQueued;
         private final boolean[] initializedLevels;
         private int id;
         private boolean created;
-        private volatile boolean closed;
 
         private GlTexture(GlRenderApi api, TextureDesc desc) {
-            this.api = api;
+            super(api, "texture");
             this.desc = desc;
             int levels = GlTextureUploads.physicalMaxLevel(desc) + 1;
             this.wholeUploadQueued = new boolean[levels];
@@ -1121,9 +1209,7 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
 
         @Override
         public synchronized void upload(ByteBuffer pixels, int level) {
-            if (closed) {
-                throw new IllegalStateException("the texture is closed");
-            }
+            requireOpen();
             Region region = GlTextureUploads.whole(desc, level);
             enqueue(region, pixels);
             wholeUploadQueued[level] = true;
@@ -1131,9 +1217,7 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
 
         @Override
         public synchronized void uploadRegion(ByteBuffer pixels, int level, int x, int y, int width, int height) {
-            if (closed) {
-                throw new IllegalStateException("the texture is closed");
-            }
+            requireOpen();
             Region region = GlTextureUploads.region(desc, level, x, y, width, height);
             if (!initializedLevels[level] && !wholeUploadQueued[level]) {
                 throw new IllegalStateException("upload mip level " + level
@@ -1176,14 +1260,10 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
         }
 
         private void ensureCreated(TextureUnits units) {
-            if (closed) {
-                throw new IllegalStateException("the texture is closed");
-            }
             if (!created || !pending.isEmpty()) allocateOrUpload(units);
         }
 
         private synchronized void allocateOrUpload(TextureUnits units) {
-            if (closed) throw new IllegalStateException("the texture is closed");
             units.remember(currentUnit());
             // Null storage and CPU pointers are byte offsets if vanilla left an unpack PBO bound. The client
             // pixel-store group includes that binding and the unpack parameters; restore them even on failure.
@@ -1236,9 +1316,6 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
         }
 
         private void bind(int unit, TextureUnits units) {
-            if (closed) {
-                throw new IllegalStateException("the texture is closed");
-            }
             units.remember(unit);
             ensureCreated(units);
             GL13.glActiveTexture(GL13.GL_TEXTURE0 + unit);
@@ -1316,23 +1393,16 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
         }
 
         @Override
-        public synchronized void close() {
-            if (closed) {
-                return;
-            }
-            closed = true;
+        void retire() {
             pending.clear();
-            int texture = id;
-            if (created) {
-                api.deleteLater(() -> GL11.glDeleteTextures(texture));
-            }
+            if (id != 0) GL11.glDeleteTextures(id);
+            id = 0;
         }
 
         private record PendingUpload(Region region, ByteBuffer pixels) {}
     }
 
-    private static final class GlTarget implements Target {
-        private final GlRenderApi api;
+    private static final class GlTarget extends FrameResource implements Target {
         private final TargetDesc desc;
         private final GlTexture color;
         private final @Nullable GlTexture depth;
@@ -1340,10 +1410,9 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
         private int fbo;
         private int stencil;
         private boolean created;
-        private volatile boolean closed;
 
         private GlTarget(GlRenderApi api, TargetDesc desc, GlTexture color, @Nullable GlTexture depth) {
-            this.api = api;
+            super(api, "target");
             this.desc = desc;
             this.color = color;
             this.depth = depth;
@@ -1355,8 +1424,13 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
             return desc;
         }
 
+        private void requireAttachmentsOpen() {
+            requireOpen();
+            color.requireOpen();
+            if (depth != null) depth.requireOpen();
+        }
+
         private void prepareAttachments(TextureUnits units) {
-            if (closed) throw new IllegalStateException("the target is closed");
             color.ensureCreated(units);
             if (depth != null) depth.ensureCreated(units);
         }
@@ -1430,21 +1504,10 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
         }
 
         @Override
-        public synchronized void close() {
-            if (closed) {
-                return;
-            }
-            closed = true;
-            int framebuffer = fbo;
-            int stencil = this.stencil;
-            if (created) {
-                api.deleteLater(() -> {
-                    ARBFramebufferObject.glDeleteFramebuffers(framebuffer);
-                    if (stencil != 0) {
-                        ARBFramebufferObject.glDeleteRenderbuffers(stencil);
-                    }
-                });
-            }
+        void retire() {
+            if (fbo != 0) ARBFramebufferObject.glDeleteFramebuffers(fbo);
+            if (stencil != 0) ARBFramebufferObject.glDeleteRenderbuffers(stencil);
+            fbo = stencil = 0;
         }
     }
 
@@ -1617,8 +1680,7 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
         }
     }
 
-    private static final class GlMesh implements Mesh {
-        private final GlRenderApi api;
+    private static final class GlMesh extends FrameResource implements Mesh {
         private final MeshDesc desc;
         /** The latest upload, published as one value so a draw sees all of it or none of it. */
         private volatile @Nullable GlMeshData pending;
@@ -1627,10 +1689,9 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
         private int vertexBuffer;
         private int indexBuffer;
         private boolean created;
-        private volatile boolean closed;
 
         private GlMesh(GlRenderApi api, MeshDesc desc) {
-            this.api = api;
+            super(api, "mesh");
             this.desc = desc;
         }
 
@@ -1640,27 +1701,23 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
         }
 
         @Override
-        public void upload(ByteBuffer vertices, ByteBuffer indices) {
-            if (closed) {
-                throw new IllegalStateException("the mesh is closed");
-            }
+        public synchronized void upload(ByteBuffer vertices, ByteBuffer indices) {
+            requireOpen();
             // One volatile write of one immutable value: a draw on the render thread sees the whole upload or the one
             // before it, never a new count against an old buffer.
             pending = GlMeshData.of(desc, vertices, indices);
         }
 
-        /** Puts the latest upload on the GPU, whole, and answers what the buffers now hold. Render thread only. */
-        private GlMeshData ensureUploaded() {
-            if (closed) {
-                throw new IllegalStateException("the mesh is closed");
-            }
+        private GlMeshData version() {
+            requireOpen();
             GlMeshData data = pending;
-            if (data == null) {
-                throw new IllegalStateException("the mesh has not been uploaded");
-            }
-            if (data == applied) {
-                return data;
-            }
+            if (data == null) throw new IllegalStateException("the mesh has not been uploaded");
+            return data;
+        }
+
+        /** Materialize this submission's immutable vertex/index version into the same native buffers. */
+        private void ensureUploaded(GlMeshData data) {
+            if (data == applied) return;
             if (!created) {
                 vertexBuffer = GL15.glGenBuffers();
                 if (data.indices() != null) {
@@ -1677,14 +1734,13 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
                 GL15.glBufferData(GL15.GL_ELEMENT_ARRAY_BUFFER, data.indices(), GL15.GL_STATIC_DRAW);
             }
             applied = data;
-            return data;
         }
 
-        private boolean draw(DrawCall call) {
+        private boolean draw(DrawCall call, GlMeshData data) {
             int previousVao = GL11.glGetInteger(ARBVertexArrayObject.GL_VERTEX_ARRAY_BINDING);
             ARBVertexArrayObject.glBindVertexArray(api.vao);
             try {
-                GlMeshData data = ensureUploaded();
+                ensureUploaded(data);
                 GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, vertexBuffer);
                 if (desc.indices() != IndexType.NONE) {
                     GL15.glBindBuffer(GL15.GL_ELEMENT_ARRAY_BUFFER, indexBuffer);
@@ -1717,42 +1773,33 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
         }
 
         @Override
-        public void close() {
-            if (closed) {
-                return;
-            }
-            closed = true;
-            int vertex = vertexBuffer;
-            int index = indexBuffer;
-            if (created) {
-                api.deleteLater(() -> {
-                    GL15.glDeleteBuffers(vertex);
-                    if (index != 0) {
-                        GL15.glDeleteBuffers(index);
-                    }
-                });
-            }
+        void retire() {
+            pending = applied = null;
+            if (vertexBuffer != 0) GL15.glDeleteBuffers(vertexBuffer);
+            if (indexBuffer != 0) GL15.glDeleteBuffers(indexBuffer);
+            vertexBuffer = indexBuffer = 0;
         }
     }
 
+    private enum PassState { OPEN, SEALED, CONSUMED }
+
     private final class GlPass implements Pass {
-        private final GlRenderApi api;
         private final PassDesc desc;
-        private final boolean anchored;
+        private final int gap;
         private final long frame;
         private final @Nullable GlTarget namedTarget;
         private @Nullable Rect viewport;
-        private final List<RecordedDraw> draws = new ArrayList<>();
+        private final List<RecordedDraw> draws;
         private @Nullable TargetScope scope;
-        private boolean closed;
+        private PassState state = PassState.OPEN;
 
-        private GlPass(GlRenderApi api, PassDesc desc, int gap) {
-            this.api = api;
+        private GlPass(PassDesc desc, int gap) {
             this.desc = desc;
-            this.anchored = gap >= 0;
-            this.frame = FrameViews.current().frame();
+            this.gap = gap;
+            this.frame = FrameViews.frame();
             namedTarget = (GlTarget) desc.target();
-            if (anchored) return;
+            draws = gap >= 0 ? new ArrayList<>() : List.of();
+            if (gap >= 0) return;
             if (namedTarget != null) {
                 TargetScope targetScope = new TargetScope(namedTarget);
                 targetScope.begin();
@@ -1766,9 +1813,14 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
                 }
             } else {
                 GlTarget borrowed = currentTarget();
-                if (borrowed != null) borrowed.flushUploads();
+                if (borrowed != null) {
+                    borrowed.requireAttachmentsOpen();
+                    borrowed.flushUploads();
+                }
             }
         }
+
+        private GlRenderApi owner() { return GlRenderApi.this; }
 
         @Override
         public PassDesc desc() {
@@ -1778,11 +1830,11 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
         @Override
         public Rect viewport() {
             ensureRenderThread("reading a pass viewport");
-            requireFrame(FrameViews.current().frame());
+            requireFrame(FrameViews.frame());
             if (namedTarget != null) {
                 return namedTarget.viewport;
             }
-            if (anchored) throw new IllegalStateException("an anchored current viewport is not known until its boundary");
+            if (gap >= 0) throw new IllegalStateException("an anchored current viewport is not known until its boundary");
             // A current pass can span vanilla draws that change the native viewport. FrameView is the window,
             // and caching the first observed extent would give the wrong scissor after a later resize/rebind.
             GL11.glGetIntegerv(GL11.GL_VIEWPORT, viewportQuery);
@@ -1792,72 +1844,74 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
         }
 
         private void drawNow(DrawCall call, boolean fullscreen) {
-            GlProgram program = api.glProgram(call.program());
+            GlProgram program = glProgram(call.program());
             GlTarget bound = currentTarget();
+            GlTarget destination = namedTarget != null ? namedTarget : bound;
+            if (destination != null) destination.requireAttachmentsOpen();
+            GlMeshData version = geometry(call, program, fullscreen);
             if (namedTarget != null && bound != namedTarget) {
                 // Vanilla temporarily rebound a native framebuffer. An explicit pass still names its own target;
                 // borrow it for this draw only, without repeating the pass's clear or disturbing vanilla's FBO.
                 TargetScope temporary = new TargetScope(namedTarget);
                 temporary.begin();
                 try {
-                    api.executeDraw(call, program, fullscreen, namedTarget, true);
+                    executeDraw(call, program, version, namedTarget, true);
                 } finally {
                     temporary.close();
                 }
             } else {
-                api.executeDraw(call, program, fullscreen, bound, namedTarget != null);
+                executeDraw(call, program, version, bound, namedTarget != null);
             }
         }
 
         private void requireFrame(long current) {
-            if (closed) {
-                throw new IllegalStateException("the pass is closed");
-            }
             if (current != frame) {
                 throw new IllegalStateException("the pass belongs to frame " + frame + ", not frame " + current);
             }
-            if (!anchored && openPasses.peek() != this) {
+            if (state != PassState.OPEN || (gap >= 0 && cursor.hasFired(gap))) {
+                throw new IllegalStateException("the pass is closed or its boundary has been reached");
+            }
+            if (gap < 0 && openPasses.peek() != this) {
                 throw new IllegalStateException("only the innermost ordinary pass may draw");
             }
         }
 
         private void record(DrawCall call, boolean fullscreen) {
-            if (closed) {
-                throw new IllegalStateException("the pass is closed");
-            }
-            GlProgram program = api.glProgram(call.program());
-            GlUniforms snapshot = call.uniforms() == null ? new GlUniforms() : glUniforms(call.uniforms()).copy(api);
-            DrawCall frozen = new DrawCall(call.program(), snapshot, call.mesh(), call.blend(), call.depth(),
-                    call.cull(), call.instances(), call.scissor(), call.scissorBox(), call.stencil(), call.bias(),
-                    call.lineWidth(), call.colorWriteMask());
-            draws.add(new RecordedDraw(frozen, program, fullscreen));
+            if (namedTarget != null) namedTarget.requireAttachmentsOpen();
+            GlProgram program = glProgram(call.program());
+            GlMeshData version = geometry(call, program, fullscreen);
+            DrawCall frozen = call.uniforms() == null ? call : call.withUniforms(glUniforms(call.uniforms()).copy(owner()));
+            draws.add(new RecordedDraw(frozen, program, version));
         }
 
         private void execute() {
-            if (closed) {
-                // Closing an anchored pass before its boundary cancels it: the mod decided not to draw, and running
-                // the draws it recorded earlier anyway would be a picture nobody asked for.
-                draws.clear();
-                return;
-            }
-            if (desc.target() != null) {
-                TargetScope targetScope = new TargetScope((GlTarget) desc.target());
+            if (state == PassState.CONSUMED) return;
+            state = PassState.CONSUMED; // open or sealed: the boundary takes the recording exactly once
+            if (namedTarget != null) {
+                TargetScope targetScope = new TargetScope(namedTarget);
+                targetScope.begin();
                 try {
-                    targetScope.begin();
-                    applyAttachmentOps();
-                    for (RecordedDraw draw : draws) {
-                        api.executeDraw(draw.call(), draw.program(), draw.fullscreen(), targetScope.target, true);
-                    }
+                    applyAttachmentOps(); // even an empty pass can have observable attachment ops
+                    playDraws(namedTarget);
                 } finally {
                     targetScope.close();
                 }
             } else {
                 GlTarget borrowed = currentTarget(); // at the boundary, not while recording
                 if (borrowed != null) borrowed.flushUploads();
-                for (RecordedDraw draw : draws) {
-                    api.executeDraw(draw.call(), draw.program(), draw.fullscreen(), borrowed, false);
-                }
+                playDraws(borrowed);
             }
+        }
+
+        private void playDraws(@Nullable GlTarget destination) {
+            for (RecordedDraw draw : draws) {
+                executeDraw(draw.call(), draw.program(), draw.version(), destination, namedTarget != null);
+            }
+        }
+
+        /** Backend-only abandonment/retirement; public close never cancels an accepted recording. */
+        private void discard() {
+            state = PassState.CONSUMED;
             draws.clear();
         }
 
@@ -1892,21 +1946,23 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
         @Override
         public void close() {
             ensureRenderThread("closing a pass");
-            if (closed) return;
-            if (!anchored) {
-                if (openPasses.peek() != this) {
-                    throw new IllegalStateException("ordinary passes must close in reverse opening order");
-                }
-                openPasses.pop();
+            if (state != PassState.OPEN) return;
+            if (gap >= 0) {
+                state = PassState.SEALED;
+                return;
             }
-            closed = true;
+            if (openPasses.peek() != this) {
+                throw new IllegalStateException("ordinary passes must close in reverse opening order");
+            }
+            openPasses.pop();
+            state = PassState.CONSUMED;
             if (scope != null) {
                 scope.close();
                 scope = null;
             }
         }
 
-        private record RecordedDraw(DrawCall call, GlProgram program, boolean fullscreen) {}
+        private record RecordedDraw(DrawCall call, GlProgram program, @Nullable GlMeshData version) {}
 
     }
 

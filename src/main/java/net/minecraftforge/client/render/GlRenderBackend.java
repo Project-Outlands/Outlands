@@ -65,7 +65,7 @@ public final class GlRenderBackend implements RenderBackend {
     @Override
     public void present() {
         if (api != null) {
-            api.endFrame();
+            api.onDisplaySwap();
         }
     }
 

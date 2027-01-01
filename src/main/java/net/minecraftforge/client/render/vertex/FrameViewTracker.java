@@ -134,7 +134,7 @@ final class FrameViewTracker {
         return new FrameView(frame, time, delta, partialTicks, viewport, camera, previousCamera);
     }
 
-    /** How many frames have begun. Diagnostics and tests. */
+    /** Render-thread frame identity; unlike a snapshot, it does not need interpolation or camera data. */
     long frame() {
         return frame;
     }

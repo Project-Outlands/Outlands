@@ -1013,8 +1013,8 @@ public class Display {
             return;
         }
         final RenderBackend backend = RenderBackendSelection.get();
-        // The backend finishes its frame before the image is handed to the window. On GL this runs anchored API
-        // passes; on a non-GL backend it submits and presents the recorded frame instead of swapping buffers.
+        // A window swap can be incidental (e.g. F11). GL anchors run at the game-loop pre-blit hook;
+        // a non-GL backend handles its own submission and presentation here.
         backend.present();
         if (!backend.isOpenGl()) return;
         if (!hasGLContext) return;
