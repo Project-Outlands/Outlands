@@ -119,7 +119,20 @@ public final class RecordingRenderApi implements RenderApi {
 
     @Override
     public Pass pass(PassDesc desc) {
-        RecordingPass pass = new RecordingPass(desc);
+        Rect viewport = frameView.viewport();
+        if (desc.target() != null) {
+            TargetDesc target = desc.target().desc();
+            TextureDesc image = (target.colors().isEmpty() ? target.depth() : target.colors().getFirst()).desc();
+            viewport = new Rect(0, 0, image.width(), image.height());
+        } else if (desc.anchor() == null) {
+            for (RecordingPass outer : passes.reversed()) {
+                if (outer.closes == 0 && outer.desc.anchor() == null) {
+                    viewport = outer.viewport();
+                    break;
+                }
+            }
+        }
+        RecordingPass pass = new RecordingPass(desc, viewport);
         passes.add(pass);
         return pass;
     }
@@ -196,9 +209,19 @@ public final class RecordingRenderApi implements RenderApi {
 
     public static final class RecordingPass implements Pass {
         public final PassDesc desc;
+        private final Rect viewport;
         public int closes;
-        public RecordingPass(PassDesc desc) { this.desc = desc; }
+        private RecordingPass(PassDesc desc, Rect viewport) {
+            this.desc = desc;
+            this.viewport = new Rect(0, 0, viewport.width(), viewport.height());
+        }
         @Override public PassDesc desc() { return desc; }
+        @Override public Rect viewport() {
+            if (closes != 0 || desc.target() == null && desc.anchor() != null) {
+                throw new IllegalStateException("the pass has no current viewport");
+            }
+            return viewport;
+        }
         @Override public void close() { closes++; }
     }
 

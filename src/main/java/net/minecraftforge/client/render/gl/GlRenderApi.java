@@ -74,8 +74,8 @@ import org.lwjgl.opengl.GLCapabilities;
 import java.nio.ByteBuffer;
 import java.nio.FloatBuffer;
 import java.nio.IntBuffer;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -83,7 +83,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 
 /**
@@ -104,9 +103,9 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
     private final String backendId = RenderBackends.VANILLA_GL_ID;
     private final Caps caps;
     private final int vao;
-    private final int maxTextureUnits;
     private final int maxClipPlanes;
     private final boolean depthClampSupported;
+    private final boolean packedDepth32Supported;
     private final boolean framebufferSrgbSupported;
     private final boolean r8Supported;
     private final int maxVertexAttributes;
@@ -119,7 +118,9 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
     private final GlModelRenderApi modelRender = new GlModelRenderApi(this);
     private final ConcurrentLinkedQueue<Runnable> deletions = new ConcurrentLinkedQueue<>();
     private final Map<Integer, List<GlPass>> anchored = new HashMap<>();
-    private final Set<GlPass> openPasses = Collections.newSetFromMap(new ConcurrentHashMap<>());
+    // Render-thread scopes, innermost first. Anchored recordings are not native scopes until replay.
+    private final ArrayDeque<GlPass> openPasses = new ArrayDeque<>();
+    private @Nullable TargetScope activeScope;
     private final FrameBoundaries.Cursor cursor = new FrameBoundaries.Cursor();
     private boolean anchorsFlushed;
     private final Map<VertexLayout, GlMesh> fullscreenMeshes = new HashMap<>();
@@ -135,10 +136,10 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
         // Resource descriptors can be checked on workers, where no GL context is current.
         framebufferSrgbSupported = gl.OpenGL30 || gl.GL_ARB_framebuffer_sRGB || gl.GL_EXT_framebuffer_sRGB;
         r8Supported = gl.OpenGL30 || gl.GL_ARB_texture_rg;
-        maxTextureUnits = Math.max(1, GL11.glGetInteger(GL20.GL_MAX_TEXTURE_IMAGE_UNITS));
         maxVertexAttributes = GL11.glGetInteger(GL20.GL_MAX_VERTEX_ATTRIBS);
         maxClipPlanes = Math.max(0, GL11.glGetInteger(GL11.GL_MAX_CLIP_PLANES));
         depthClampSupported = gl.OpenGL32 || gl.GL_ARB_depth_clamp;
+        packedDepth32Supported = gl.OpenGL30 || gl.GL_ARB_depth_buffer_float;
         int maxTextureSize = GL11.glGetInteger(GL11.GL_MAX_TEXTURE_SIZE);
         FloatBuffer lineWidthRange = BufferUtils.createFloatBuffer(2);
         GL11.glGetFloatv(GL12.GL_ALIASED_LINE_WIDTH_RANGE, lineWidthRange);
@@ -335,7 +336,7 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
         }
         if (desc.anchor() == null) {
             GlPass pass = new GlPass(this, desc, -1);
-            openPasses.add(pass);
+            openPasses.push(pass);
             return pass;
         }
         int gap = FrameBoundaries.gapOf(desc.anchor());
@@ -372,7 +373,7 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
         if (glPass.anchored) {
             glPass.record(call, false);
         } else {
-            executeDraw(call, glProgram(call.program()), false, glPass.desc.target() == null);
+            glPass.drawNow(call, false);
         }
     }
 
@@ -394,7 +395,7 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
         if (glPass.anchored) {
             glPass.record(call, true);
         } else {
-            executeDraw(call, glProgram(call.program()), true, glPass.desc.target() == null);
+            glPass.drawNow(call, true);
         }
     }
 
@@ -450,10 +451,8 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
         }
         try {
             beforePresent();
-            for (GlPass pass : List.copyOf(openPasses)) {
-                pass.close();
-            }
         } finally {
+            closeOrdinaryPasses();
             anchored.clear();
             runDeletions();
             cursor.reset();
@@ -469,9 +468,7 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
         closed = true;
         itemRender.close();
         modelRender.close();
-        for (GlPass pass : List.copyOf(openPasses)) {
-            pass.close();
-        }
+        closeOrdinaryPasses();
         for (List<GlPass> passes : anchored.values()) {
             for (GlPass pass : passes) {
                 pass.close();
@@ -498,6 +495,22 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
         RenderStages.clearListener(this);
     }
 
+    private void closeOrdinaryPasses() {
+        while (!openPasses.isEmpty()) openPasses.element().close();
+    }
+
+    /** A current pass inside an API target inherits its image orientation and attachment hazards. A legacy
+     * renderer may have temporarily bound a different FBO: only the actual DRAW binding matters here. */
+    private @Nullable GlTarget currentTarget() {
+        if (activeScope != null) {
+            int draw = GL11.glGetInteger(ARBFramebufferObject.GL_DRAW_FRAMEBUFFER_BINDING);
+            for (TargetScope scope = activeScope; scope != null; scope = scope.enclosing) {
+                if (scope.target.fbo == draw) return scope.target;
+            }
+        }
+        return null; // game/native target, not an API image
+    }
+
     private void executeAnchored(int gap) {
         List<GlPass> passes = anchored.remove(gap);
         if (passes == null) {
@@ -508,7 +521,9 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
         }
     }
 
-    private void executeDraw(DrawCall call, GlProgram program, boolean fullscreen, boolean flipY) {
+    private void executeDraw(DrawCall call, GlProgram program, boolean fullscreen, @Nullable GlTarget destination,
+                             boolean namedViewport) {
+        boolean flipY = destination == null; // native target is bottom-up; an API image keeps v=0 at its top
         if (closed) {
             throw new IllegalStateException("the GL render API is closed");
         }
@@ -531,7 +546,7 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
         program.ensureCompiled();
         // Resolving a vanilla image can run a lazy TextureManager upload. Do that on vanilla's original unit,
         // before the draw temporarily binds its own textures. Only native names cross into the binding loop.
-        TextureUnits units = new TextureUnits(maxTextureUnits, program.samplers.size());
+        TextureUnits units = new TextureUnits(program.samplers.size());
         uniforms.prepareVanillaImages(program, this, units);
 
         int previousProgram = GL11.glGetInteger(GL20.GL_CURRENT_PROGRAM);
@@ -546,12 +561,18 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
             if (program.flipYLocation >= 0) {
                 GL20.glUniform1i(program.flipYLocation, flipY ? 1 : 0);
             }
+            if (destination != null) {
+                destination.applyEncoding();
+                if (namedViewport) GL11.glViewport(0, 0, destination.viewport.width(), destination.viewport.height());
+            }
             applyState(call, flipY);
             // The unit that is current when the draw starts is the one a lazily created texture binds on, so it is
             // remembered here; every unit the draw then touches is remembered as it is used.
             units.remember(previousActiveTexture - GL13.GL_TEXTURE0);
-            uniforms.apply(program, this, units);
-            mesh.draw(call);
+            // An upload can also arrive BETWEEN two draws of an already open pass.
+            if (destination != null) destination.prepareAttachments(units);
+            uniforms.apply(program, this, units, destination);
+            if (mesh.draw(call) && destination != null) destination.markDrawn(call);
         } finally {
             units.restore();
             GL20.glUseProgram(previousProgram);
@@ -582,36 +603,33 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
      */
     private static final class TextureUnits {
 
-        private final int maxUnits;
-        // Previous bindings in the first maxUnits slots; staged vanilla names in the tail (zero = none).
+        // The native entry unit (possibly above the fragment stage's unit limit), plus one per sampler.
+        // Touched unit numbers, their previous names, then the staged vanilla names (zero = none).
+        private final int capacity;
         private final int[] bindings;
+        private int count;
 
-        TextureUnits(int maxUnits, int samplers) {
-            this.maxUnits = maxUnits;
-            bindings = new int[maxUnits + samplers];
-            java.util.Arrays.fill(bindings, 0, maxUnits, -1);
+        TextureUnits(int samplers) {
+            capacity = samplers + 1;
+            bindings = new int[2 * capacity + samplers];
         }
 
-        void stage(int unit, int vanillaName) { bindings[maxUnits + unit] = vanillaName; }
-        int staged(int unit) { return bindings[maxUnits + unit]; }
+        void stage(int unit, int vanillaName) { bindings[2 * capacity + unit] = vanillaName; }
+        int staged(int unit) { return bindings[2 * capacity + unit]; }
 
         /** Remembers the binding of {@code unit} unless it has been remembered already. */
         void remember(int unit) {
-            if (unit < 0 || unit >= maxUnits || bindings[unit] != -1) {
-                return;
-            }
+            for (int i = 0; i < count; i++) if (bindings[i] == unit) return;
             GL13.glActiveTexture(GL13.GL_TEXTURE0 + unit);
-            bindings[unit] = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
+            bindings[count] = unit;
+            bindings[capacity + count++] = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
         }
 
         /** Puts back every remembered binding. The active unit is left to the caller to restore. */
         void restore() {
-            for (int unit = 0; unit < maxUnits; unit++) {
-                if (bindings[unit] == -1) {
-                    continue;
-                }
-                GL13.glActiveTexture(GL13.GL_TEXTURE0 + unit);
-                GL11.glBindTexture(GL11.GL_TEXTURE_2D, bindings[unit]);
+            for (int i = 0; i < count; i++) {
+                GL13.glActiveTexture(GL13.GL_TEXTURE0 + bindings[i]);
+                GL11.glBindTexture(GL11.GL_TEXTURE_2D, bindings[capacity + i]);
             }
         }
     }
@@ -674,22 +692,17 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
             GL11.glDisable(GL11.GL_CULL_FACE);
         } else {
             GL11.glEnable(GL11.GL_CULL_FACE);
-            GL11.glFrontFace(GL11.GL_CW);
+            GL11.glFrontFace(flipY ? GL11.GL_CW : GL11.GL_CCW);
             GL11.glCullFace(call.cull() == Cull.FRONT ? GL11.GL_FRONT : GL11.GL_BACK);
         }
 
         if (call.scissor()) {
             Rect box = call.scissorBox();
-            int y = box.y();
-            if (flipY) {
-                // The API's rectangle starts at the top left of what is being drawn into; GL's scissor starts at the
-                // bottom left of the window. For a target this API does not own the viewport is the only rectangle
-                // that says where that is, so the conversion is made against the viewport's own origin and height.
-                GL11.glGetIntegerv(GL11.GL_VIEWPORT, viewportQuery);
-                y = viewportQuery.get(1) + viewportQuery.get(3) - box.y() - box.height();
-            }
+            GL11.glGetIntegerv(GL11.GL_VIEWPORT, viewportQuery);
+            int x = viewportQuery.get(0) + box.x();
+            int y = viewportQuery.get(1) + (flipY ? viewportQuery.get(3) - box.y() - box.height() : box.y());
             GL11.glEnable(GL11.GL_SCISSOR_TEST);
-            GL11.glScissor(box.x(), y, box.width(), box.height());
+            GL11.glScissor(x, y, box.width(), box.height());
         } else {
             GL11.glDisable(GL11.GL_SCISSOR_TEST);
         }
@@ -999,7 +1012,7 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
             }
         }
 
-        void apply(GlProgram program, GlRenderApi api, TextureUnits units) {
+        void apply(GlProgram program, GlRenderApi api, TextureUnits units, @Nullable GlTarget destination) {
             for (int unit = 0; unit < program.samplers.size(); unit++) {
                 String sampler = program.samplers.get(unit);
                 int location = program.uniform(sampler);
@@ -1024,6 +1037,13 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
                     GL11.glBindTexture(GL11.GL_TEXTURE_2D, vanillaName);
                 } else {
                     GlTexture owned = api.glTexture(texture, "sampler " + sampler);
+                    if (destination != null && (owned == destination.color || owned == destination.depth)) {
+                        throw new IllegalArgumentException("sampler '" + sampler + "' reads an attachment of the"
+                                + " current draw target; sample a different image");
+                    }
+                    if (!owned.desc.sampled()) {
+                        throw new IllegalArgumentException("texture for sampler '" + sampler + "' is not sampleable");
+                    }
                     if (owned.desc.format() == TextureFormat.DEPTH32) {
                         throw UnsupportedCapability.of(CapabilityGroup.DEPTH_AS_TEXTURE, api.backendId,
                                 "sampling depth texture '" + sampler + "'");
@@ -1131,51 +1151,71 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
             ByteBuffer copy = BufferUtils.createByteBuffer(expected);
             copy.put(pixels.duplicate()).flip();
             pending.add(new PendingUpload(region, copy));
+            // A native draw or read may immediately follow this upload without another API call. Only
+            // attachments in a live scope need this eager path; workers never touch GL or the scope stack.
+            if (Thread.currentThread() == api.renderThread) {
+                for (TargetScope s = api.activeScope; s != null; s = s.enclosing) {
+                    if (this == s.target.color || this == s.target.depth) {
+                        flushUploads();
+                        break;
+                    }
+                }
+            }
+        }
+
+        private void flushUploads() {
+            if (pending.isEmpty()) return;
+            int previousUnit = GL11.glGetInteger(GL13.GL_ACTIVE_TEXTURE);
+            TextureUnits units = new TextureUnits(0);
+            try {
+                ensureCreated(units);
+            } finally {
+                units.restore();
+                GL13.glActiveTexture(previousUnit);
+            }
         }
 
         private void ensureCreated(TextureUnits units) {
             if (closed) {
                 throw new IllegalStateException("the texture is closed");
             }
-            if (created) {
-                applyPending(units);
-                return;
-            }
-            units.remember(currentUnit());
-            id = GL11.glGenTextures();
-            GL11.glBindTexture(GL11.GL_TEXTURE_2D, id);
-            applySampler(desc);
-            int alignment = GL11.glGetInteger(GL11.GL_UNPACK_ALIGNMENT);
-            GL11.glPixelStorei(GL11.GL_UNPACK_ALIGNMENT, 1);
-            try {
-                GL11.glTexImage2D(GL11.GL_TEXTURE_2D, 0, internalFormat(), desc.width(), desc.height(), 0,
-                        format(), type(), (ByteBuffer) null);
-            } finally {
-                GL11.glPixelStorei(GL11.GL_UNPACK_ALIGNMENT, alignment);
-            }
-            created = true;
-            applyPending(units);
+            if (!created || !pending.isEmpty()) allocateOrUpload(units);
         }
 
-        private synchronized void applyPending(TextureUnits units) {
-            if (pending.isEmpty()) {
-                return;
-            }
+        private synchronized void allocateOrUpload(TextureUnits units) {
+            if (closed) throw new IllegalStateException("the texture is closed");
             units.remember(currentUnit());
-            GL11.glBindTexture(GL11.GL_TEXTURE_2D, id);
-            int alignment = GL11.glGetInteger(GL11.GL_UNPACK_ALIGNMENT);
-            GL11.glPixelStorei(GL11.GL_UNPACK_ALIGNMENT, 1);
+            // Null storage and CPU pointers are byte offsets if vanilla left an unpack PBO bound. The client
+            // pixel-store group includes that binding and the unpack parameters; restore them even on failure.
+            GL11.glPushClientAttrib(GL11.GL_CLIENT_PIXEL_STORE_BIT);
             try {
+                GL15.glBindBuffer(GL21.GL_PIXEL_UNPACK_BUFFER, 0);
+                GL11.glPixelStorei(GL11.GL_UNPACK_ALIGNMENT, 1);
+                GL11.glPixelStorei(GL11.GL_UNPACK_ROW_LENGTH, 0);
+                GL11.glPixelStorei(GL11.GL_UNPACK_SKIP_PIXELS, 0);
+                GL11.glPixelStorei(GL11.GL_UNPACK_SKIP_ROWS, 0);
+                GL11.glPixelStorei(GL11.GL_UNPACK_SWAP_BYTES, 0);
+                if (!created) {
+                    id = GL11.glGenTextures();
+                    GL11.glBindTexture(GL11.GL_TEXTURE_2D, id);
+                    applySampler(desc);
+                    GL11.glTexImage2D(GL11.GL_TEXTURE_2D, 0, internalFormat(), desc.width(), desc.height(), 0,
+                            format(), type(), (ByteBuffer) null);
+                    created = true;
+                } else {
+                    GL11.glBindTexture(GL11.GL_TEXTURE_2D, id);
+                }
                 PendingUpload upload;
                 while ((upload = pending.peek()) != null) {
                     Region region = upload.region();
                     ByteBuffer rows = GlTextureUploads.validatedRows(upload.pixels(), region, desc);
-                    if (region.whole()) {
+                    if (region.whole() && region.level() != 0 && !initializedLevels[region.level()]) {
                         GL11.glTexImage2D(GL11.GL_TEXTURE_2D, region.level(), internalFormat(),
                                 region.width(), region.height(), 0, format(), type(), rows);
-                        initializedLevels[region.level()] = true;
                     } else {
-                        if (!initializedLevels[region.level()]) {
+                        // Level zero already has storage. Update rather than reallocating the image attached to
+                        // a live FBO. A depth-only subimage also preserves the packed image's stencil aspect.
+                        if (!region.whole() && !initializedLevels[region.level()]) {
                             throw new IllegalStateException("a texture region cannot be uploaded before mip level "
                                     + region.level());
                         }
@@ -1183,10 +1223,15 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
                                 GlTextureUploads.glY(desc, region), region.width(), region.height(),
                                 format(), type(), rows);
                     }
+                    if (region.whole()) initializedLevels[region.level()] = true;
                     pending.poll();
                 }
             } finally {
-                GL11.glPixelStorei(GL11.GL_UNPACK_ALIGNMENT, alignment);
+                GL11.glPopClientAttrib();
+                if (!created && id != 0) {
+                    GL11.glDeleteTextures(id);
+                    id = 0;
+                }
             }
         }
 
@@ -1202,8 +1247,13 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
             checkMipCompleteness();
         }
 
+        /** A clear or a raster write initializes level zero, not every mip. Workers can now update a region. */
+        private synchronized void markAttachmentWritten() {
+            initializedLevels[0] = true;
+        }
+
         /**
-         * Refuses a bind whose sampler reads mip levels that were never uploaded.
+         * Refuses a bind whose sampler reads mip levels that have never been written.
          *
          * <p>A texture with a mip range wider than the levels it has is mipmap-incomplete in GL, and an incomplete
          * texture samples black - a missing picture with no error anywhere. The levels this texture has are known
@@ -1215,8 +1265,7 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
             for (int level = base; level <= max; level++) {
                 if (!initializedLevels[level]) {
                     throw new IllegalStateException("this texture's sampler reads mip level " + level
-                            + ", which was never uploaded: upload it with Texture.upload(pixels, " + level
-                            + ") or narrow the sampler's mip range");
+                            + ", which has not been initialized by an upload or an attachment write");
                 }
             }
         }
@@ -1246,7 +1295,7 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
                 case RGBA8_SRGB -> GL21.GL_SRGB8_ALPHA8;
                 case RGBA16_SFLOAT -> GL30.GL_RGBA16F;
                 case R8_UNORM -> GL30.GL_R8;
-                case DEPTH32 -> GL14.GL_DEPTH_COMPONENT32;
+                case DEPTH32 -> api.packedDepth32Supported ? GL30.GL_DEPTH32F_STENCIL8 : GL14.GL_DEPTH_COMPONENT32;
             };
         }
 
@@ -1287,16 +1336,18 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
         private final TargetDesc desc;
         private final GlTexture color;
         private final @Nullable GlTexture depth;
+        private final Rect viewport;
         private int fbo;
         private int stencil;
         private boolean created;
-        private boolean closed;
+        private volatile boolean closed;
 
         private GlTarget(GlRenderApi api, TargetDesc desc, GlTexture color, @Nullable GlTexture depth) {
             this.api = api;
             this.desc = desc;
             this.color = color;
             this.depth = depth;
+            this.viewport = new Rect(0, 0, color.desc.width(), color.desc.height());
         }
 
         @Override
@@ -1304,27 +1355,69 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
             return desc;
         }
 
-        private void ensureCreated(TextureUnits units) {
-            if (closed) {
-                throw new IllegalStateException("the target is closed");
-            }
-            if (created) {
-                return;
-            }
+        private void prepareAttachments(TextureUnits units) {
+            if (closed) throw new IllegalStateException("the target is closed");
             color.ensureCreated(units);
-            if (depth != null) {
-                depth.ensureCreated(units);
-            }
+            if (depth != null) depth.ensureCreated(units);
+        }
+
+        /** Entering an already bound target through current() has no attachment ops, but is still ordered
+         * after earlier uploads (including if the next operation is a vanilla draw, not an API draw). */
+        private void flushUploads() {
+            color.flushUploads();
+            if (depth != null) depth.flushUploads();
+        }
+
+        private void applyEncoding() {
+            if (!api.framebufferSrgbSupported) return;
+            if (color.desc.format() == TextureFormat.RGBA8_SRGB) GL11.glEnable(GL30.GL_FRAMEBUFFER_SRGB);
+            else GL11.glDisable(GL30.GL_FRAMEBUFFER_SRGB);
+        }
+
+        private void markDrawn(DrawCall call) {
+            if (call.scissor() && (call.scissorBox().width() == 0 || call.scissorBox().height() == 0)) return;
+            if (!ColorWriteMask.NONE.equals(call.colorWriteMask())) color.markAttachmentWritten();
+            if (depth != null && call.depth().test() && call.depth().write()) depth.markAttachmentWritten();
+        }
+
+        private synchronized void ensureCreated(TextureUnits units) {
+            // Storage and contents are separate: even a cached FBO must see earlier attachment uploads before ops.
+            prepareAttachments(units);
+            if (created) return;
             fbo = ARBFramebufferObject.glGenFramebuffers();
             ARBFramebufferObject.glBindFramebuffer(ARBFramebufferObject.GL_FRAMEBUFFER, fbo);
             ARBFramebufferObject.glFramebufferTexture2D(ARBFramebufferObject.GL_FRAMEBUFFER,
                     ARBFramebufferObject.GL_COLOR_ATTACHMENT0, GL11.GL_TEXTURE_2D, color.id, 0);
-            if (depth != null) {
-                ARBFramebufferObject.glFramebufferTexture2D(ARBFramebufferObject.GL_FRAMEBUFFER,
-                        ARBFramebufferObject.GL_DEPTH_ATTACHMENT, GL11.GL_TEXTURE_2D, depth.id, 0);
+            try {
+                if (depth != null) {
+                    // Separate depth and stencil images are not a required renderable combination. Use both
+                    // aspects of the same 32-bit depth image where available; never silently downgrade to D24.
+                    int point = api.packedDepth32Supported ? ARBFramebufferObject.GL_DEPTH_STENCIL_ATTACHMENT
+                            : ARBFramebufferObject.GL_DEPTH_ATTACHMENT;
+                    ARBFramebufferObject.glFramebufferTexture2D(ARBFramebufferObject.GL_FRAMEBUFFER,
+                            point, GL11.GL_TEXTURE_2D, depth.id, 0);
+                }
+                if (depth == null || !api.packedDepth32Supported) attachPrivateStencil();
+                GL11.glDrawBuffer(ARBFramebufferObject.GL_COLOR_ATTACHMENT0);
+                int status = ARBFramebufferObject.glCheckFramebufferStatus(ARBFramebufferObject.GL_FRAMEBUFFER);
+                if (status != ARBFramebufferObject.GL_FRAMEBUFFER_COMPLETE) {
+                    String attachments = color.desc.format() + (depth == null ? "" : " + DEPTH32") + " + stencil";
+                    throw new IllegalStateException("GL framebuffer for " + attachments + " is incomplete: 0x"
+                            + Integer.toHexString(status));
+                }
+                created = true;
+            } finally {
+                if (!created) {
+                    ARBFramebufferObject.glDeleteFramebuffers(fbo);
+                    if (stencil != 0) ARBFramebufferObject.glDeleteRenderbuffers(stencil);
+                    fbo = stencil = 0;
+                }
             }
-            int previousRenderbuffer = GL11.glGetInteger(ARBFramebufferObject.GL_RENDERBUFFER_BINDING);
-            int stencil = ARBFramebufferObject.glGenRenderbuffers();
+        }
+
+        private void attachPrivateStencil() {
+            int previous = GL11.glGetInteger(ARBFramebufferObject.GL_RENDERBUFFER_BINDING);
+            stencil = ARBFramebufferObject.glGenRenderbuffers();
             try {
                 ARBFramebufferObject.glBindRenderbuffer(ARBFramebufferObject.GL_RENDERBUFFER, stencil);
                 ARBFramebufferObject.glRenderbufferStorage(ARBFramebufferObject.GL_RENDERBUFFER,
@@ -1332,23 +1425,12 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
                 ARBFramebufferObject.glFramebufferRenderbuffer(ARBFramebufferObject.GL_FRAMEBUFFER,
                         ARBFramebufferObject.GL_STENCIL_ATTACHMENT, ARBFramebufferObject.GL_RENDERBUFFER, stencil);
             } finally {
-                ARBFramebufferObject.glBindRenderbuffer(ARBFramebufferObject.GL_RENDERBUFFER, previousRenderbuffer);
+                ARBFramebufferObject.glBindRenderbuffer(ARBFramebufferObject.GL_RENDERBUFFER, previous);
             }
-            GL11.glDrawBuffer(ARBFramebufferObject.GL_COLOR_ATTACHMENT0);
-            int status = ARBFramebufferObject.glCheckFramebufferStatus(ARBFramebufferObject.GL_FRAMEBUFFER);
-            if (status != ARBFramebufferObject.GL_FRAMEBUFFER_COMPLETE) {
-                int framebuffer = fbo;
-                ARBFramebufferObject.glDeleteFramebuffers(framebuffer);
-                ARBFramebufferObject.glDeleteRenderbuffers(stencil);
-                created = false;
-                throw new IllegalStateException("GL framebuffer is incomplete: 0x" + Integer.toHexString(status));
-            }
-            this.stencil = stencil;
-            created = true;
         }
 
         @Override
-        public void close() {
+        public synchronized void close() {
             if (closed) {
                 return;
             }
@@ -1598,7 +1680,7 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
             return data;
         }
 
-        private void draw(DrawCall call) {
+        private boolean draw(DrawCall call) {
             int previousVao = GL11.glGetInteger(ARBVertexArrayObject.GL_VERTEX_ARRAY_BINDING);
             ARBVertexArrayObject.glBindVertexArray(api.vao);
             try {
@@ -1628,6 +1710,7 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
                         GL11.glDrawElements(mode, data.indexCount(), type, 0L);
                     }
                 }
+                return (desc.indices() == IndexType.NONE ? data.vertexCount() : data.indexCount()) > 0;
             } finally {
                 ARBVertexArrayObject.glBindVertexArray(previousVao);
             }
@@ -1656,8 +1739,9 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
         private final GlRenderApi api;
         private final PassDesc desc;
         private final boolean anchored;
-        private final int gap;
         private final long frame;
+        private final @Nullable GlTarget namedTarget;
+        private @Nullable Rect viewport;
         private final List<RecordedDraw> draws = new ArrayList<>();
         private @Nullable TargetScope scope;
         private boolean closed;
@@ -1666,10 +1750,11 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
             this.api = api;
             this.desc = desc;
             this.anchored = gap >= 0;
-            this.gap = gap;
             this.frame = FrameViews.current().frame();
-            if (!anchored && desc.target() != null) {
-                TargetScope targetScope = new TargetScope((GlTarget) desc.target());
+            namedTarget = (GlTarget) desc.target();
+            if (anchored) return;
+            if (namedTarget != null) {
+                TargetScope targetScope = new TargetScope(namedTarget);
                 targetScope.begin();
                 scope = targetScope;
                 try {
@@ -1679,6 +1764,9 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
                     scope = null;
                     throw failure;
                 }
+            } else {
+                GlTarget borrowed = currentTarget();
+                if (borrowed != null) borrowed.flushUploads();
             }
         }
 
@@ -1687,12 +1775,49 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
             return desc;
         }
 
+        @Override
+        public Rect viewport() {
+            ensureRenderThread("reading a pass viewport");
+            requireFrame(FrameViews.current().frame());
+            if (namedTarget != null) {
+                return namedTarget.viewport;
+            }
+            if (anchored) throw new IllegalStateException("an anchored current viewport is not known until its boundary");
+            // A current pass can span vanilla draws that change the native viewport. FrameView is the window,
+            // and caching the first observed extent would give the wrong scissor after a later resize/rebind.
+            GL11.glGetIntegerv(GL11.GL_VIEWPORT, viewportQuery);
+            int w = viewportQuery.get(2), h = viewportQuery.get(3);
+            if (viewport == null || viewport.width() != w || viewport.height() != h) viewport = new Rect(0, 0, w, h);
+            return viewport;
+        }
+
+        private void drawNow(DrawCall call, boolean fullscreen) {
+            GlProgram program = api.glProgram(call.program());
+            GlTarget bound = currentTarget();
+            if (namedTarget != null && bound != namedTarget) {
+                // Vanilla temporarily rebound a native framebuffer. An explicit pass still names its own target;
+                // borrow it for this draw only, without repeating the pass's clear or disturbing vanilla's FBO.
+                TargetScope temporary = new TargetScope(namedTarget);
+                temporary.begin();
+                try {
+                    api.executeDraw(call, program, fullscreen, namedTarget, true);
+                } finally {
+                    temporary.close();
+                }
+            } else {
+                api.executeDraw(call, program, fullscreen, bound, namedTarget != null);
+            }
+        }
+
         private void requireFrame(long current) {
             if (closed) {
                 throw new IllegalStateException("the pass is closed");
             }
             if (current != frame) {
                 throw new IllegalStateException("the pass belongs to frame " + frame + ", not frame " + current);
+            }
+            if (!anchored && openPasses.peek() != this) {
+                throw new IllegalStateException("only the innermost ordinary pass may draw");
             }
         }
 
@@ -1721,122 +1846,123 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
                     targetScope.begin();
                     applyAttachmentOps();
                     for (RecordedDraw draw : draws) {
-                        api.executeDraw(draw.call(), draw.program(), draw.fullscreen(), false);
+                        api.executeDraw(draw.call(), draw.program(), draw.fullscreen(), targetScope.target, true);
                     }
                 } finally {
                     targetScope.close();
                 }
             } else {
+                GlTarget borrowed = currentTarget(); // at the boundary, not while recording
+                if (borrowed != null) borrowed.flushUploads();
                 for (RecordedDraw draw : draws) {
-                    api.executeDraw(draw.call(), draw.program(), draw.fullscreen(), true);
+                    api.executeDraw(draw.call(), draw.program(), draw.fullscreen(), borrowed, false);
                 }
             }
             draws.clear();
         }
 
         private void applyAttachmentOps() {
-            if (desc.ops().isEmpty()) {
-                return;
-            }
-            // A clear honours the colour, depth and stencil write masks, and whatever the last draw left them as is not
-            // what the pass said: open them for the clear. The pushed attribute mask puts them back.
-            GL11.glColorMask(true, true, true, true);
-            GL11.glDepthMask(true);
-            GL11.glStencilMask(0xFFFFFFFF);
-            Texture depth = desc.target() == null ? null : desc.target().desc().depth();
+            // KEEP has no state or initialization effect. Scope clear state just around glClear, not around
+            // the caller's entire pass (vanilla caches its own masks, texture bindings and enable bits).
             for (AttachmentOp op : desc.ops()) {
-                if (op.content() != Content.CLEAR) {
-                    continue;
-                }
-                float[] value = op.clearValue();
-                if (op.target() == depth) {
-                    GL11.glClearDepth(value[0]);
-                    GL11.glClearStencil(0);
-                    int mask = GL11.GL_DEPTH_BUFFER_BIT;
-                    if (GL11.glGetInteger(GL11.GL_STENCIL_BITS) != 0) {
-                        mask |= GL11.GL_STENCIL_BUFFER_BIT;
+                if (op.content() != Content.CLEAR) continue;
+                GL11.glPushAttrib(GL11.GL_COLOR_BUFFER_BIT | GL11.GL_DEPTH_BUFFER_BIT | GL11.GL_STENCIL_BUFFER_BIT
+                        | GL11.GL_SCISSOR_BIT);
+                try {
+                    GL11.glDisable(GL11.GL_SCISSOR_TEST);
+                    float[] value = op.clearValue();
+                    if (op.target() == namedTarget.depth) {
+                        GL11.glDepthMask(true);
+                        GL11.glStencilMask(-1);
+                        GL11.glClearDepth(value[0]);
+                        GL11.glClearStencil(0);
+                        GL11.glClear(GL11.GL_DEPTH_BUFFER_BIT | GL11.GL_STENCIL_BUFFER_BIT);
+                    } else {
+                        GL11.glColorMask(true, true, true, true);
+                        GL11.glClearColor(value[0], value[1], value[2], value[3]);
+                        GL11.glClear(GL11.GL_COLOR_BUFFER_BIT);
                     }
-                    GL11.glClear(mask);
-                } else {
-                    GL11.glClearColor(value[0], value[1], value[2], value[3]);
-                    GL11.glClear(GL11.GL_COLOR_BUFFER_BIT);
+                    ((GlTexture) op.target()).markAttachmentWritten();
+                } finally {
+                    GL11.glPopAttrib();
                 }
             }
         }
 
         @Override
         public void close() {
-            if (closed) {
-                return;
+            ensureRenderThread("closing a pass");
+            if (closed) return;
+            if (!anchored) {
+                if (openPasses.peek() != this) {
+                    throw new IllegalStateException("ordinary passes must close in reverse opening order");
+                }
+                openPasses.pop();
             }
             closed = true;
             if (scope != null) {
                 scope.close();
                 scope = null;
             }
-            api.openPasses.remove(this);
         }
 
         private record RecordedDraw(DrawCall call, GlProgram program, boolean fullscreen) {}
 
-        private final class TargetScope {
-            private final GlTarget target;
-            private final TextureUnits units;
-            private int previousFbo;
-            private int previousActiveTexture;
-            private boolean previousSrgb;
-            private final IntBuffer previousViewport = BufferUtils.createIntBuffer(4);
-            private boolean pushed;
+    }
 
-            private TargetScope(GlTarget target) {
-                this.target = target;
-                this.units = new TextureUnits(maxTextureUnits, 0);
-            }
+    private final class TargetScope {
+        private final GlTarget target;
+        private final @Nullable TargetScope enclosing;
+        private int previousReadFbo;
+        private int previousDrawFbo;
+        private int x, y, width, height;
+        private boolean previousSrgb;
+        private boolean entered;
 
-            private void begin() {
-                previousFbo = GL11.glGetInteger(ARBFramebufferObject.GL_FRAMEBUFFER_BINDING);
-                previousActiveTexture = GL11.glGetInteger(GL13.GL_ACTIVE_TEXTURE);
-                previousSrgb = framebufferSrgbSupported && GL11.glIsEnabled(GL30.GL_FRAMEBUFFER_SRGB);
-                GL11.glGetIntegerv(GL11.GL_VIEWPORT, previousViewport);
-                GL11.glPushAttrib(ALL_ATTRIB_BITS);
-                pushed = true;
+        private TargetScope(GlTarget target) {
+            this.target = target;
+            this.enclosing = activeScope;
+        }
+
+        private void begin() {
+            previousReadFbo = GL11.glGetInteger(ARBFramebufferObject.GL_READ_FRAMEBUFFER_BINDING);
+            previousDrawFbo = GL11.glGetInteger(ARBFramebufferObject.GL_DRAW_FRAMEBUFFER_BINDING);
+            int previousActiveTexture = GL11.glGetInteger(GL13.GL_ACTIVE_TEXTURE);
+            previousSrgb = framebufferSrgbSupported && GL11.glIsEnabled(GL30.GL_FRAMEBUFFER_SRGB);
+            GL11.glGetIntegerv(GL11.GL_VIEWPORT, viewportQuery);
+            x = viewportQuery.get(0); y = viewportQuery.get(1);
+            width = viewportQuery.get(2); height = viewportQuery.get(3);
+            entered = true;
+            try {
+                TextureUnits units = new TextureUnits(0);
                 try {
                     target.ensureCreated(units);
-                    GL11.glDisable(GL11.GL_SCISSOR_TEST);
-                    ARBFramebufferObject.glBindFramebuffer(ARBFramebufferObject.GL_FRAMEBUFFER, target.fbo);
-                    if (framebufferSrgbSupported) {
-                        if (target.color.desc.format() == TextureFormat.RGBA8_SRGB) {
-                            GL11.glEnable(GL30.GL_FRAMEBUFFER_SRGB);
-                        } else {
-                            GL11.glDisable(GL30.GL_FRAMEBUFFER_SRGB);
-                        }
-                    }
-                    GL11.glViewport(0, 0, target.color.desc.width(), target.color.desc.height());
-                } catch (RuntimeException | Error failure) {
-                    close();
-                    throw failure;
+                } finally {
+                    // Do not leave an attachment texture bound across intervening vanilla draws.
+                    units.restore();
+                    GL13.glActiveTexture(previousActiveTexture);
                 }
+                ARBFramebufferObject.glBindFramebuffer(ARBFramebufferObject.GL_FRAMEBUFFER, target.fbo);
+                target.applyEncoding();
+                GL11.glViewport(0, 0, target.color.desc.width(), target.color.desc.height());
+                activeScope = this;
+            } catch (RuntimeException | Error failure) {
+                close();
+                throw failure;
             }
+        }
 
-            private void close() {
-                if (!pushed) {
-                    return;
-                }
-                units.restore();
-                GL13.glActiveTexture(previousActiveTexture);
-                ARBFramebufferObject.glBindFramebuffer(ARBFramebufferObject.GL_FRAMEBUFFER, previousFbo);
-                if (framebufferSrgbSupported) {
-                    if (previousSrgb) {
-                        GL11.glEnable(GL30.GL_FRAMEBUFFER_SRGB);
-                    } else {
-                        GL11.glDisable(GL30.GL_FRAMEBUFFER_SRGB);
-                    }
-                }
-                GL11.glViewport(previousViewport.get(0), previousViewport.get(1),
-                        previousViewport.get(2), previousViewport.get(3));
-                GL11.glPopAttrib();
-                pushed = false;
+        private void close() {
+            if (!entered) return;
+            activeScope = enclosing;
+            ARBFramebufferObject.glBindFramebuffer(ARBFramebufferObject.GL_READ_FRAMEBUFFER, previousReadFbo);
+            ARBFramebufferObject.glBindFramebuffer(ARBFramebufferObject.GL_DRAW_FRAMEBUFFER, previousDrawFbo);
+            GL11.glViewport(x, y, width, height);
+            if (framebufferSrgbSupported) {
+                if (previousSrgb) GL11.glEnable(GL30.GL_FRAMEBUFFER_SRGB);
+                else GL11.glDisable(GL30.GL_FRAMEBUFFER_SRGB);
             }
+            entered = false;
         }
     }
 }

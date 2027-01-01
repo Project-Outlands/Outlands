@@ -13,7 +13,6 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -224,19 +223,6 @@ class RenderApiTypesTest {
         };
     }
 
-    private static Pass pass(PassDesc desc) {
-        return new Pass() {
-            @Override
-            public PassDesc desc() {
-                return desc;
-            }
-
-            @Override
-            public void close() {
-            }
-        };
-    }
-
     private static Uniforms uniforms() {
         return new Uniforms() {
             @Override
@@ -324,9 +310,6 @@ class RenderApiTypesTest {
     @Test
     void aDrawCallSaysEverythingItNeeds() {
         VertexLayout layout = VertexLayout.of(DefaultVertexFormats.POSITION);
-        Texture color = texture();
-        Target target = target(TargetDesc.color(color));
-        Pass pass = pass(PassDesc.clearing(target, color, 0F, 0F, 0F, 1F, null));
         Program program = program();
         Mesh mesh = mesh();
 
@@ -344,7 +327,6 @@ class RenderApiTypesTest {
         assertThrows(IllegalArgumentException.class,
                 () -> new DrawCall(program, null, mesh, Blend.ALPHA, Depth.READ, Cull.BACK, 1, true, null),
                 "scissor enabled with no box would cut everything or nothing, and the two are indistinguishable");
-        assertNotNull(pass);
     }
 
     @Test

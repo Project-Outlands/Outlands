@@ -10,6 +10,9 @@ import org.jspecify.annotations.Nullable;
  * implement GL rather than the intent. There is no "current" state either - a draw says everything it needs, so a
  * draw's result cannot depend on what some earlier code left behind.</p>
  *
+ * <p>A scissor is in physical pixels relative to the top left of the pass's {@linkplain Pass#viewport viewport}.
+ * The backend accounts for the native viewport origin and orientation.</p>
+ *
  * <p><b>No topology, no index type, no vertex count.</b> Those belong to the {@link Mesh}, which is the only place
  * that knows them without being told twice.</p>
  *

@@ -23,6 +23,16 @@ public interface Pass extends AutoCloseable {
     /** What this pass was created from. */
     PassDesc desc();
 
+    /**
+     * The drawable pixel extent, expressed as {@code (0, 0, width, height)}. Scissors are relative to this
+     * viewport's top left, not to the window. An ordinary current pass borrows the viewport of the enclosing
+     * draw target; a named pass uses its attachments. An anchored current pass cannot report an extent while
+     * recording: its viewport will only be known at the boundary.
+     *
+     * @throws IllegalStateException if the pass is not usable here or the viewport is not yet known
+     */
+    Rect viewport();
+
     /** Ends the ordinary scope or seals the anchored recording. Idempotent. */
     @Override
     void close();
