@@ -51,9 +51,19 @@ public final class GuiFrame implements AutoCloseable, GuiScope {
         this.guiHeight = guiHeight;
         this.world = world;
         this.pass = layer.api().pass(passDesc);
-        this.mesh = layer.api().mesh(layer.meshDesc());
-        this.canvas = new GuiCanvas(layer, this, new QuadBatch(INITIAL_QUAD_CAPACITY), projection);
-        if (!Depth.OFF.equals(depth)) canvas.setDepth(depth);
+        try {
+            this.mesh = layer.api().mesh(layer.meshDesc());
+            try {
+                this.canvas = new GuiCanvas(layer, this, new QuadBatch(INITIAL_QUAD_CAPACITY), projection);
+                if (!Depth.OFF.equals(depth)) canvas.setDepth(depth);
+            } catch (RuntimeException | Error failure) {
+                mesh.close();
+                throw failure;
+            }
+        } catch (RuntimeException | Error failure) {
+            pass.close(); // opening a named pass may already have switched the framebuffer
+            throw failure;
+        }
     }
 
     private static float[] guiProjection(int guiWidth, int guiHeight) {

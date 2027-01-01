@@ -108,19 +108,19 @@ public final class GlItemRenderApi implements ItemRenderApi, IResourceManagerRel
     }
 
     @Override
-    public boolean drawWorld(ItemStack stack, Matrix4fc viewProjection, Matrix4fc model,
+    public boolean drawWorld(@Nullable Pass pass, ItemStack stack, Matrix4fc viewProjection, Matrix4fc model,
                              ItemCameraTransforms.TransformType transform, @Nullable World world,
                              @Nullable EntityLivingBase entity) {
         if (!canRender(stack, world, entity)) return false;
         Entry entry = mesh(stack, transform, world, entity);
         modelView.set(model).mul(entry.perspective()).translate(-0.5f, -0.5f, -0.5f);
         this.viewProjection.set(viewProjection).mul(modelView);
-        draw(entry, this.viewProjection, modelView, Depth.READ_WRITE, 0.0f, null);
+        draw(pass, entry, this.viewProjection, modelView, Depth.READ_WRITE, 0.0f, null);
         return true;
     }
 
     @Override
-    public boolean drawGui(ItemStack stack, int guiWidth, int guiHeight, float x, float y, float scale,
+    public boolean drawGui(@Nullable Pass pass, ItemStack stack, int guiWidth, int guiHeight, float x, float y, float scale,
                            @Nullable Rect scissor) {
         // Vanilla asks for a GUI model with no world and no holder, and an override that depends on either would give
         // a different model than the one the legacy path draws.
@@ -132,7 +132,7 @@ public final class GlItemRenderApi implements ItemRenderApi, IResourceManagerRel
                 .mul(entry.perspective()).translate(-0.5f, -0.5f, -0.5f);
         viewProjection.set(guiProjection).mul(guiModel);
         Depth depth = entry.gui3d() ? Depth.READ_WRITE : Depth.OFF;
-        draw(entry, viewProjection, guiModel, depth, 1.0f, scissor);
+        draw(pass, entry, viewProjection, guiModel, depth, 1.0f, scissor);
         return true;
     }
 
@@ -143,9 +143,8 @@ public final class GlItemRenderApi implements ItemRenderApi, IResourceManagerRel
         return destination.setOrtho(0.0f, guiWidth, 0.0f, guiHeight, 1000.0f, 3000.0f, true);
     }
 
-    private void draw(Entry entry, Matrix4fc viewProjection, Matrix4fc model, Depth depth, float unlit,
-                      @Nullable Rect scissor) {
-        Pass pass = api.pass(PassDesc.current());
+    private void draw(@Nullable Pass pass, Entry entry, Matrix4fc viewProjection, Matrix4fc model, Depth depth,
+                      float unlit, @Nullable Rect scissor) {
         try {
             Uniforms uniforms = api.uniforms()
                     .mat4("uViewProj", viewProjection)
@@ -155,14 +154,15 @@ public final class GlItemRenderApi implements ItemRenderApi, IResourceManagerRel
             DrawCall call = scissor == null
                     ? new DrawCall(program(), uniforms, entry.mesh(), Blend.ALPHA, depth, Cull.NONE, 1, false, null)
                     : new DrawCall(program(), uniforms, entry.mesh(), Blend.ALPHA, depth, Cull.NONE, 1, true, scissor);
-            api.draw(pass, call);
-        } finally {
-            pass.close();
-            if (!entry.cached()) {
-                // A mesh built for this draw alone: the draw has happened by now, and closing defers the delete to the
-                // end of the frame, so nothing is destroyed while it could still be in flight.
-                entry.mesh().close();
+            if (pass != null) {
+                api.draw(pass, call);
+            } else {
+                try (Pass current = api.pass(PassDesc.current())) {
+                    api.draw(current, call);
+                }
             }
+        } finally {
+            if (!entry.cached()) entry.mesh().close();
         }
     }
 
@@ -248,8 +248,13 @@ public final class GlItemRenderApi implements ItemRenderApi, IResourceManagerRel
         }
         vertices.flip();
         Mesh mesh = api.mesh(new MeshDesc(layout, IndexType.NONE, Topology.TRIANGLES));
-        mesh.upload(vertices, null);
-        return mesh;
+        try {
+            mesh.upload(vertices, null);
+            return mesh;
+        } catch (RuntimeException | Error failure) {
+            mesh.close();
+            throw failure;
+        }
     }
 
     static Matrix4f toJoml(javax.vecmath.Matrix4f matrix) {

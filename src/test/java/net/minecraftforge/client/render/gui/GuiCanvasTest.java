@@ -168,18 +168,23 @@ class GuiCanvasTest {
     }
 
     @Test
-    void itemFlushesFirstAndUsesTransformedGuiCoordinates() {
+    void itemFlushesIntoTheSameOffscreenPassWithItsTransformAndClip() {
         RecordingRenderApi api = new RecordingRenderApi(EnumSet.of(CapabilityGroup.CORE,
                 CapabilityGroup.ITEM_EFFECT));
         GuiLayer layer = new GuiLayer(api);
-        try (GuiFrame frame = layer.begin(320, 240)) {
+        try (GuiOffscreen off = layer.offscreen(80, 60); GuiFrame frame = off.begin(160, 120)) {
             GuiCanvas canvas = frame.canvas();
-            canvas.fillRect(0, 0, 10, 10);
+            canvas.pushClip(12, 24, 32, 40);
+            canvas.fillRect(12, 24, 10, 10);
             canvas.translate(10, 20);
             canvas.scale(2, 2);
             assertTrue(canvas.item(null, 1, 2, 3));
+            assertEquals(1, api.draws.size(), "the queued quad was flushed before the item");
+            assertSame(frame.pass(), api.draws.getFirst().pass());
+            assertSame(frame.pass(), api.itemRender.lastPass);
+            assertEquals(new Rect(6, 12, 16, 20), api.draws.getFirst().call().scissorBox());
+            assertEquals(api.draws.getFirst().call().scissorBox(), api.itemRender.lastScissor);
         }
-        assertEquals(1, api.draws.size());
         assertEquals(1, api.itemRender.draws);
         assertEquals(12.0f, api.itemRender.lastX);
         assertEquals(24.0f, api.itemRender.lastY);

@@ -5,6 +5,7 @@ import net.minecraft.entity.EntityLivingBase;
 import net.minecraft.item.ItemStack;
 import net.minecraft.world.World;
 import net.minecraftforge.client.render.api.CapabilityGroup;
+import net.minecraftforge.client.render.api.Pass;
 import net.minecraftforge.client.render.api.Rect;
 import net.minecraftforge.client.render.api.RenderApi;
 
@@ -40,12 +41,32 @@ public interface ItemRenderApi {
     /** Whether this stack can use the portable effect rather than a legacy built-in renderer or glint pass. */
     boolean canRender(ItemStack stack, @Nullable World world, @Nullable EntityLivingBase entity);
 
-    /** Draws into the current target. Returns false when the caller should use its legacy fallback. */
-    boolean drawWorld(ItemStack stack, Matrix4fc viewProjection, Matrix4fc model,
+    /** Draws immediately into the current target. Returns false when the caller should use its fallback. */
+    default boolean drawWorld(ItemStack stack, Matrix4fc viewProjection, Matrix4fc model,
+                              ItemCameraTransforms.TransformType transform, @Nullable World world,
+                              @Nullable EntityLivingBase entity) {
+        return drawWorld(null, stack, viewProjection, model, transform, world, entity);
+    }
+
+    /**
+     * Submits the world item to the caller's pass without closing it, or draws immediately if null.
+     * Returns false if the effect declines the item.
+     */
+    boolean drawWorld(@Nullable Pass pass, ItemStack stack, Matrix4fc viewProjection, Matrix4fc model,
                       ItemCameraTransforms.TransformType transform, @Nullable World world,
                       @Nullable EntityLivingBase entity);
 
-    /** Draws a GUI item in GUI coordinates. Returns false when the caller should use its legacy fallback. */
-    boolean drawGui(ItemStack stack, int guiWidth, int guiHeight, float x, float y, float scale,
+    /** Draws a GUI item immediately into the current target. Returns false when the caller should use its fallback. */
+    default boolean drawGui(ItemStack stack, int guiWidth, int guiHeight, float x, float y, float scale,
+                            @Nullable Rect scissor) {
+        return drawGui(null, stack, guiWidth, guiHeight, x, y, scale, scissor);
+    }
+
+    /**
+     * Submits the GUI item to the caller's pass without closing it, or draws immediately if null. Position and
+     * GUI dimensions are logical; the optional scissor is in pixels from the top left of the pass viewport.
+     * Returns false if the effect declines the item.
+     */
+    boolean drawGui(@Nullable Pass pass, ItemStack stack, int guiWidth, int guiHeight, float x, float y, float scale,
                     @Nullable Rect scissor);
 }

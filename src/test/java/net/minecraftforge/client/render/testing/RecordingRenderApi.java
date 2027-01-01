@@ -243,6 +243,7 @@ public final class RecordingRenderApi implements RenderApi {
         public final boolean available;
         public boolean result = true;
         public int draws;
+        public Pass lastPass;
         public ItemStack lastStack;
         public float lastX;
         public float lastY;
@@ -251,12 +252,14 @@ public final class RecordingRenderApi implements RenderApi {
         public RecordingItemRenderApi(boolean available) { this.available = available; }
         @Override public boolean isAvailable() { return available; }
         @Override public boolean canRender(ItemStack stack, World world, EntityLivingBase entity) { return available; }
-        @Override public boolean drawWorld(ItemStack stack, Matrix4fc viewProjection, Matrix4fc model,
+        @Override public boolean drawWorld(Pass pass, ItemStack stack, Matrix4fc viewProjection, Matrix4fc model,
                                            ItemCameraTransforms.TransformType transform, World world, EntityLivingBase entity) {
             return false;
         }
-        @Override public boolean drawGui(ItemStack stack, int guiWidth, int guiHeight, float x, float y, float scale, Rect scissor) {
+        @Override public boolean drawGui(Pass pass, ItemStack stack, int guiWidth, int guiHeight, float x, float y,
+                                         float scale, Rect scissor) {
             draws++;
+            lastPass = pass;
             lastStack = stack;
             lastX = x;
             lastY = y;

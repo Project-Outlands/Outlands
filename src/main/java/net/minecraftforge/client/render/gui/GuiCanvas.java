@@ -226,7 +226,8 @@ public final class GuiCanvas {
         if (mesh == null) throw new NullPointerException("mesh");
         if (texture == null) throw new NullPointerException("texture");
         flush();
-        if (isClipEmpty()) return;
+        Rect scissor = currentScissor();
+        if (empty(scissor)) return;
 
         // The GUI program computes uViewProj * uModel * position, so the canvas transform must live in uModel
         // only. Folding it into uViewProj as well would apply it twice.
@@ -239,7 +240,6 @@ public final class GuiCanvas {
                 .vec3("uTint", GuiColor.red(tint) / 255.0f, GuiColor.green(tint) / 255.0f, GuiColor.blue(tint) / 255.0f)
                 .f32("uAlpha", alpha)
                 .texture("image", texture.texture(), null);
-        Rect scissor = currentScissor();
         api.draw(scope.pass(), withBias(new DrawCall(layer.program(), uniforms, mesh, blend, depth, Cull.NONE, 1,
                 scissor != null, scissor)));
         flushes++;
@@ -288,7 +288,8 @@ public final class GuiCanvas {
         ensureOpen();
         requireGuiScope("item icons");
         flush();
-        if (isClipEmpty()) return false;
+        Rect scissor = currentScissor();
+        if (empty(scissor)) return false;
         api.caps().require(CapabilityGroup.ITEM_EFFECT, "GUI item icon");
         float a = transform.a();
         float b = transform.b();
@@ -303,14 +304,15 @@ public final class GuiCanvas {
         if (!(transformedScale > 0.0f) || !Float.isFinite(transformedScale)) {
             throw new IllegalArgumentException("GUI item icon scale must be finite and positive");
         }
-        return api.itemRender().drawGui(stack, scope.guiWidth(), scope.guiHeight(),
-                transformedX, transformedY, transformedScale, currentScissor());
+        return api.itemRender().drawGui(scope.pass(), stack, scope.guiWidth(), scope.guiHeight(),
+                transformedX, transformedY, transformedScale, scissor);
     }
 
     public void flush() {
         ensureOpen();
         if (batch.isEmpty()) return;
-        if (isClipEmpty()) {
+        Rect scissor = currentScissor();
+        if (empty(scissor)) {
             batch.clear();
             return;
         }
@@ -323,7 +325,6 @@ public final class GuiCanvas {
                 .vec3("uTint", GuiColor.red(tint) / 255.0f, GuiColor.green(tint) / 255.0f, GuiColor.blue(tint) / 255.0f)
                 .f32("uAlpha", alpha)
                 .texture("image", image.texture(), null);
-        Rect scissor = currentScissor();
         api.draw(scope.pass(), withBias(new DrawCall(layer.program(), uniforms, scope.mesh(), blend, depth, Cull.NONE, 1,
                 scissor != null, scissor)));
         batch.clear();
@@ -398,7 +399,9 @@ public final class GuiCanvas {
     }
 
     private FlushPolicy.Key stateKey(Blend blend, Depth depth, GuiImage image) {
-        return new FlushPolicy.Key(image, blend.ordinal(), depth.hashCode(), currentPixelScissor());
+        // pushClip/popClip already flush before changing the clip. Resolve its physical rectangle at draw
+        // time only: vanilla may change a borrowed viewport, and a clipped glyph must not query GL per quad.
+        return new FlushPolicy.Key(image, blend.ordinal(), depth.hashCode(), null);
     }
 
     private DrawCall withBias(DrawCall call) {
@@ -414,14 +417,18 @@ public final class GuiCanvas {
 
     private GuiScale.PixelRect currentPixelScissor() {
         if (clip.depth() == 0) return null;
-        Rect viewport = api.frameView().viewport();
+        Rect viewport = scope.pass().viewport();
         return clip.toPixels(viewport.width(), viewport.height(), scope.guiWidth(), scope.guiHeight());
     }
 
     private boolean isClipEmpty() {
         if (clip.depth() == 0) return false;
-        GuiScale.PixelRect pixels = currentPixelScissor();
-        return pixels == null || pixels.isEmpty();
+        return clip.isEmpty() || clip.right() <= 0 || clip.bottom() <= 0
+                || clip.left() >= scope.guiWidth() || clip.top() >= scope.guiHeight();
+    }
+
+    private static boolean empty(Rect scissor) {
+        return scissor != null && (scissor.width() == 0 || scissor.height() == 0);
     }
 
     private Rect currentScissor() {
