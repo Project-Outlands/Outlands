@@ -3,35 +3,10 @@ package net.minecraftforge.client.render.stage;
 import org.jspecify.annotations.Nullable;
 
 /**
- * The classes of thing a frame draws, in the order the game draws them.
- *
- * <p><b>Named after what reaches the screen, not after the code that produces it.</b> This replaces a table of eight
- * phase labels ({@code terrain.setup}, {@code terrain.query}, {@code terrain.mark_dirty}, {@code terrain.reload}, …)
- * that was named after the steps of {@code RenderGlobal.setupTerrain}. Three of those four were not draw units at all,
- * and the one granularity that matters visually - which terrain <i>layer</i> is being drawn - was missing from it.
- * A mod asking "draw after the terrain" and a shader pack asking for {@code gbuffers_water} both mean a layer, and
- * neither could be expressed.</p>
- *
- * <p><b>Why these names.</b> They are the vocabulary the rest of the world uses: OptiFine and Iris name their
- * programs {@code gbuffers_terrain_solid}, {@code gbuffers_water}, {@code gbuffers_entities}, {@code gbuffers_hand},
- * {@code gbuffers_weather}, {@code gbuffers_clouds}, {@code gbuffers_beaconbeam}, {@code gbuffers_armor_glint}. Those
- * packs declare <i>which</i> of a fixed list of stages they implement and what each one reads and writes; the order is
- * the host's, not the pack's. A taxonomy that cannot name a stage in those terms cannot host a pack at all.</p>
- *
- * <p><b>The order is a fact about the renderer, not a scheduling mechanism.</b> {@link #order()} is the order vanilla
- * issues these in today, and it is what "before" and "after" mean when something does get inserted later. The frame is
- * still replayed in the order it was recorded - a stage is a label on an operation, not a bucket that reorders them.</p>
- *
- * <p><b>The order is pinned against the patched call sites.</b> {@code FrameBoundariesTest} walks the sequence
- * {@code EntityRenderer.renderWorldPass} and {@code RenderGlobal} actually issue and asserts both this order and where
- * every anchor lands in it. A stage that moves in vanilla has to move here too: an order that disagrees with the call
- * sites does not fail loudly, it makes {@code after:<stage>} fire before the stage is drawn.</p>
- *
- * <p><b>No completeness check.</b> The deleted graph froze with an assertion that every required phase had a provider,
- * because inside a Vulkan window no phase could fall back to the vanilla renderer. That reasoning does not survive the
- * move to visual classes: a stage with no producer is a missing picture, visible in the frame dump as zero operations,
- * and the renderer has no way to draw it "instead" in any case. Asserting it at startup would only enumerate stages
- * that exist.</p>
+ * Stage labels for work inside the renderer's patched draw sites. The current label is the innermost
+ * active stage; it describes what is drawn, not where an anchored pass will run. In particular, clouds
+ * can draw early or late and the entity batches and GUI can be entered more than once.
+ * See {@link FrameBoundaries} for the fixed boundary order and its first-crossing semantics.
  */
 public final class RenderStages {
 
@@ -40,7 +15,7 @@ public final class RenderStages {
 
     /** {@code renderSky}. */
     public static final int SKY = 1;
-    /** {@code renderClouds}, both of vanilla's call sites. */
+    /** {@code renderClouds}, at either camera-height-dependent call site; not an anchor. */
     public static final int CLOUDS = 2;
     /** {@code BlockRenderLayer.SOLID}. */
     public static final int TERRAIN_SOLID = 3;
@@ -49,11 +24,8 @@ public final class RenderStages {
     /** {@code BlockRenderLayer.CUTOUT}. */
     public static final int TERRAIN_CUTOUT = 5;
     /**
-     * {@code RenderGlobal.renderEntities} up to its block-entity batch: the ordinary entities.
-     *
-     * <p>{@code after:entities} is the gap between this stage and {@link #BLOCK_ENTITIES}, so it fires when the
-     * block-entity batch begins - after the ordinary entities, before the tile entities. {@code after:block_entities}
-     * is the gap after them, and is the one to use for "everything in the entities pass has been drawn".</p>
+     * {@code RenderGlobal.renderEntities}, except while its nested block-entity batch is active.
+     * {@code after:entities} normally fires when that first batch begins, not after all entity passes.
      */
     public static final int ENTITIES = 6;
     /** Tile entities drawn as their own batch, at the end of {@code RenderGlobal.renderEntities}. */
@@ -68,7 +40,7 @@ public final class RenderStages {
     public static final int TERRAIN_TRANSLUCENT = 11;
     /** The first-person hand. */
     public static final int HAND = 12;
-    /** Everything the GUI pass draws, including overlays, toasts and screens. */
+    /** The HUD overlay, screen draw and toasts, each with its own scope. */
     public static final int GUI = 13;
 
     private static final String[] NAMES = {
@@ -88,7 +60,7 @@ public final class RenderStages {
             "gui",
     };
 
-    /** Every stage, in the order the game draws them. */
+    /** All attributable stages in canonical listing order, not a timeline of a particular frame. */
     private static final int[] ORDER = {
             SKY,
             CLOUDS,
@@ -175,9 +147,8 @@ public final class RenderStages {
     /**
      * Pushes a stage for the duration of the caller's work.
      *
-     * <p>Call sites pair this with {@link #exit()} in a {@code try}/{@code finally}. It is intentionally not
-     * {@code AutoCloseable}: a per-call lambda on the render path costs more than the two lines it saves, and every
-     * caller here is a patched vanilla loop rather than mod-facing code.</p>
+     * <p>After a successful enter the caller must {@link #exit()} in a {@code finally} block. If the listener
+     * throws, enter restores the previous stage and propagates the failure without notifying the listener again.</p>
      */
     public static void enter(int stage) {
         int[] stack = CURRENT.get();
@@ -190,7 +161,13 @@ public final class RenderStages {
         }
         stack[depth + 1] = stage;
         stack[0] = depth + 1;
-        listener.changed(stage);
+        try {
+            listener.changed(stage);
+        } catch (Throwable failure) {
+            // The caller only enters its try/finally once enter returns. A nested call may have grown the stack.
+            CURRENT.get()[0] = depth;
+            throw failure;
+        }
     }
 
     /** Restores whatever stage was current before the matching {@link #enter}. */
@@ -218,7 +195,7 @@ public final class RenderStages {
         stack[0] = 0;
     }
 
-    /** The stages in draw order. */
+    /** All attributable stages in canonical listing order. Clouds have no fixed draw order. */
     public static int[] order() {
         return ORDER.clone();
     }

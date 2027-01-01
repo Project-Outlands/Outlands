@@ -7,52 +7,38 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.IntStream;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class FrameBoundariesTest {
 
-    /**
-     * The stages in the order the patched frame draws them, from the call sites rather than from
-     * {@link RenderStages#order()}: {@code EntityRenderer.renderWorldPass} (sky, clouds, the three opaque terrain
-     * layers, entities, the selection box, particles, rain and snow, the translucent layer, the second entities pass,
-     * the clouds from above the cloud layer, the hand) and the GUI pass.
-     */
-    private static final List<String> DRAWN = List.of(
-            "sky",
-            "clouds",
-            "terrain_solid",
-            "terrain_cutout_mipped",
-            "terrain_cutout",
-            "entities",
-            "block_entities",
-            "block_highlight",
-            "particles",
-            "weather",
-            "terrain_translucent",
-            "hand",
-            "gui");
+    // Fixed first crossings in EntityRenderer.renderWorldPass, then the first GUI scope.
+    private static final List<String> ORDERED = List.of(
+            "sky", "terrain_solid", "terrain_cutout_mipped", "terrain_cutout", "entities", "block_entities",
+            "block_highlight", "particles", "weather", "terrain_translucent", "hand", "gui");
 
-    /** One frame as enter/exit events; an empty string is the exit that closes the stage entered before it. */
-    private static final List<String> FRAME = List.of(
-            "sky", "",
-            "clouds", "",
-            "terrain_solid", "",
-            "terrain_cutout_mipped", "",
-            "terrain_cutout", "",
-            "entities", "block_entities", "", "",
-            "block_highlight", "",
-            "particles", "",
-            "weather", "",
-            "terrain_translucent", "",
-            "entities", "block_entities", "", "",
-            "clouds", "",
-            "hand", "",
-            "gui", "");
+    /** Representative patched enter/exit events (empty string = exit), at one camera height per frame. */
+    private static List<String> frame(boolean earlyClouds) {
+        List<String> events = new ArrayList<>(List.of("sky", ""));
+        if (earlyClouds) {
+            events.addAll(List.of("clouds", ""));
+        }
+        events.addAll(List.of(
+                "terrain_solid", "", "terrain_cutout_mipped", "", "terrain_cutout", "",
+                "entities", "block_entities", "", "", "block_highlight", "", "particles", "", "weather", "",
+                "terrain_translucent", "", "entities", "block_entities", "", ""));
+        if (!earlyClouds) {
+            events.addAll(List.of("clouds", ""));
+        }
+        events.addAll(List.of("hand", "", "gui", "", "gui", "", "gui", "")); // HUD, screen, then toasts
+        return events;
+    }
 
     @AfterEach
     void clearListener() {
@@ -64,22 +50,33 @@ class FrameBoundariesTest {
     void beforeAndAfterNamesCanDescribeTheSameGap() {
         assertEquals(FrameBoundaries.gapOf("before:gui"), FrameBoundaries.gapOf("after:hand"));
         assertEquals(FrameBoundaries.gapOf("before:present"), FrameBoundaries.gapOf("after:gui"));
-        assertEquals(FrameBoundaries.gapOf("before:present"), FrameBoundaries.gapOf("after:present"));
+        assertEquals(FrameBoundaries.gapOf("after:sky"), FrameBoundaries.gapOf("before:terrain_solid"));
         assertEquals(FrameBoundaries.gapCount() - 1, FrameBoundaries.gapOf("before:present"));
     }
 
     @Test
-    void stageOrderMatchesTheOrderThePatchedFrameDrawsIn() {
-        List<String> order = new ArrayList<>();
-        for (int stage : RenderStages.order()) {
-            order.add(RenderStages.name(stage));
+    void ambiguousAndPostBlitNamesAreNotPublishedOrAccepted() {
+        assertFalse(FrameBoundaries.stageNames().contains("clouds"));
+        for (String anchor : List.of("before:clouds", "after:clouds", "after:present")) {
+            assertFalse(FrameBoundaries.describe().toString().contains(anchor));
+            IllegalArgumentException failure = assertThrows(IllegalArgumentException.class,
+                    () -> FrameBoundaries.gapOf(anchor));
+            assertTrue(failure.getMessage().contains(anchor));
+            assertTrue(failure.getMessage().contains(anchor.endsWith("clouds") ? "before:terrain_solid" : "before:present"));
         }
-
-        assertEquals(DRAWN, order);
     }
 
     @Test
-    void anchorsLandWhereThePatchedFrameActuallyDraws() {
+    void anchorsLandOnTheFirstOrderedCrossingWithEarlyClouds() {
+        assertCrossings(frame(true));
+    }
+
+    @Test
+    void anchorsLandOnTheFirstOrderedCrossingWithLateClouds() {
+        assertCrossings(frame(false));
+    }
+
+    private static void assertCrossings(List<String> events) {
         FrameBoundaries.Cursor cursor = new FrameBoundaries.Cursor();
         Map<Integer, Integer> firedAt = new HashMap<>();
         int[] step = {0};
@@ -88,37 +85,29 @@ class FrameBoundariesTest {
                 assertNull(firedAt.put(gap, step[0]), "gap " + FrameBoundaries.describe().get(gap) + " fired twice");
             }
         });
-        for (int event = 0; event < FRAME.size(); event++) {
+        for (int event = 0; event < events.size(); event++) {
             step[0] = event;
-            String stage = FRAME.get(event);
+            String stage = events.get(event);
             if (stage.isEmpty()) {
                 RenderStages.exit();
             } else {
                 RenderStages.enter(stageNamed(stage));
+                assertEquals(stage, RenderStages.name(RenderStages.current()));
             }
         }
         for (int gap : cursor.finish()) {
-            assertNull(firedAt.put(gap, FRAME.size()), "gap " + FrameBoundaries.describe().get(gap) + " fired twice");
+            assertNull(firedAt.put(gap, events.size()), "gap " + FrameBoundaries.describe().get(gap) + " fired twice");
         }
 
-        // Every anchor runs exactly once, and after its own stage: at the first event that draws something later in
-        // the frame than the stage it names.
         assertEquals(FrameBoundaries.gapCount(), firedAt.size());
-        for (int position = 0; position < DRAWN.size(); position++) {
-            String stage = DRAWN.get(position);
-            int expected = FRAME.size();
-            for (int event = 0; event < FRAME.size(); event++) {
-                String entered = FRAME.get(event);
-                if (!entered.isEmpty() && DRAWN.indexOf(entered) > position) {
-                    expected = event;
-                    break;
-                }
-            }
-            int actual = firedAt.get(FrameBoundaries.gapOf("after:" + stage));
-            assertEquals(expected, actual, "after:" + stage + " fired at the wrong point in the frame");
+        for (int i = 0; i < ORDERED.size(); i++) {
+            String stage = ORDERED.get(i);
+            assertEquals(events.indexOf(stage), firedAt.get(FrameBoundaries.gapOf("before:" + stage)), "before:" + stage);
+            int next = i + 1 < ORDERED.size() ? events.indexOf(ORDERED.get(i + 1)) : events.size();
+            assertEquals(next, firedAt.get(FrameBoundaries.gapOf("after:" + stage)), "after:" + stage);
         }
         int present = firedAt.get(FrameBoundaries.gapOf("before:present"));
-        assertEquals(FRAME.size(), present);
+        assertEquals(events.size(), present);
     }
 
     @Test
@@ -130,18 +119,14 @@ class FrameBoundariesTest {
 
         assertArrayEquals(new int[] {FrameBoundaries.gapOf("before:sky")},
                 cursor.advance(RenderStages.SKY));
-        assertArrayEquals(new int[] {FrameBoundaries.gapOf("before:clouds")},
-                cursor.advance(RenderStages.CLOUDS));
+        assertArrayEquals(new int[0], cursor.advance(RenderStages.CLOUDS));
         assertArrayEquals(new int[] {beforeTerrain}, cursor.advance(RenderStages.TERRAIN_SOLID));
         assertArrayEquals(new int[] {afterTerrain}, cursor.advance(RenderStages.TERRAIN_CUTOUT_MIPPED));
         assertArrayEquals(new int[0], cursor.advance(RenderStages.TERRAIN_SOLID));
-        int[] crossedToGui = cursor.advance(RenderStages.GUI);
-        boolean crossedBeforeGui = false;
-        for (int gap : crossedToGui) {
-            crossedBeforeGui |= gap == beforeGui;
-        }
-        assertTrue(crossedBeforeGui);
+        assertArrayEquals(IntStream.rangeClosed(afterTerrain + 1, beforeGui).toArray(), cursor.advance(RenderStages.GUI));
         assertTrue(cursor.hasFired(beforeGui));
+        assertArrayEquals(new int[0], cursor.advance(RenderStages.CLOUDS));
+        assertEquals(beforeGui, cursor.position());
 
         int[] remaining = cursor.finish();
         assertEquals(1, remaining.length);

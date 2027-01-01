@@ -4,44 +4,20 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Where in a frame an anchored pass runs, derived from the stages the frame's operations carry.
+ * Logical gaps crossed by stage transitions in a frame. A gap fires on the first advance to the next
+ * ordered stage or a later one, not on exit from the preceding stage. Missing stages therefore do not
+ * lose their gaps; {@link Cursor#finish()} crosses any remaining gaps before the final framebuffer blit.
+ * Repeated stages, including a return to an enclosing stage or a second world pass, do not re-fire gaps.
  *
- * <p><b>Why derived and not recorded.</b> Every operation in a frame's list already carries the stage its call site
- * was in ({@link RenderStages#current()} at record time). So the boundary between two stages is visible in the list
- * without anything being recorded for it: the previous operation's stage differs from this one's. A recorded marker
- * would need a line at every call site that ends a stage, and a call site that forgot its marker is an anchor that
- * never fires - silently.</p>
+ * <p>Clouds are attributed but have no fixed position: the camera height selects a call before the opaque
+ * terrain or one after the translucent terrain and second entities pass. Neither clouds nor unattributed
+ * work advance the cursor. Thus {@code after:sky} and {@code before:terrain_solid} are the same gap,
+ * normally crossed on entry to solid terrain, not on entry to early clouds.</p>
  *
- * <p><b>Gaps.</b> The frame is a sequence of stages in {@link RenderStages#order()}. A <i>gap</i> is a position
- * between two of them: gap 0 is before the first stage, gap {@code i} is after {@code order()[i - 1]} and before
- * {@code order()[i]}, and the last gap is after the last stage - which is where {@code before:present} lives. An
- * anchor names a gap: {@code before:X} is the gap before {@code X}, {@code after:X} the gap after it, so
- * {@code after:block_highlight} and {@code before:particles} are the same gap under two names.</p>
- *
- * <p><b>A gap fires when the cursor first crosses it</b>, which is the moment the next stage in
- * {@link RenderStages#order()} is entered - not when the stage before it is left. That is the same instant for every
- * stage pair except the ones that nest: {@code block_entities} is drawn inside the entities pass, so
- * {@code after:entities} (the gap before it) fires when the block-entity batch begins, after the ordinary entities and
- * before the tile entities, and {@code after:block_entities} is the position after the whole entities pass.</p>
- *
- * <p><b>Three rules that are easy to get wrong, and are the reason this is a class rather than a comparison.</b></p>
- *
- * <ol>
- *   <li><b>A stage that produced nothing still has a position.</b> A frame with no weather never carries a
- *       {@code weather} operation, so {@code after:weather} is never crossed on its own. The gap fires at the first
- *       crossing that reaches past it - the next stage that does appear - and a gap nothing reaches fires when the
- *       frame ends. So <b>every anchor fires exactly once per frame</b>, which is a promise a mod can rely on.</li>
- *   <li><b>A gap fires once.</b> Stages nest: a tile entity drawn during the entities pass may open a framebuffer and
- *       draw, and a mod's screen may be drawn from inside a renderer. When the stage goes backwards the cursor goes
- *       back with it and nothing fires; when it comes forward again the gaps it crosses have already fired, so an
- *       effect anchored after a stage does not run twice because a mod redrew that stage.</li>
- *   <li><b>An unattributed operation moves nothing.</b> {@link RenderStages#UNKNOWN} means "this does not belong to a
- *       visual class" - a copy, a clear, a target switch, or a draw from a mod that is not inside a patched loop. It
- *       is not a position, so it leaves the cursor where it was.</li>
- * </ol>
- *
- * <p>Deliberately no Vulkan in here: the walk over a frame's operations is the only thing that decides where an
- * anchored pass lands, and it has to be checkable without a device.</p>
+ * <p>{@code after:entities} normally fires on entry to the first nested block-entity batch;
+ * {@code after:block_entities} waits for the next ordered stage. Neither waits for the second entities
+ * pass. HUD, screen and toast draws may each enter GUI: {@code before:gui} is its first crossing, and
+ * {@code after:gui} and {@code before:present} are the same final gap, not an exit from a GUI draw.</p>
  */
 public final class FrameBoundaries {
 
@@ -54,29 +30,31 @@ public final class FrameBoundaries {
     /** The one anchor that is not a stage: the end of the frame, before the image is presented. */
     public static final String PRESENT = "present";
 
-    private static final int[] ORDER = RenderStages.order();
+    private static final int[] ORDER = java.util.Arrays.stream(RenderStages.order())
+            .filter(stage -> stage != RenderStages.CLOUDS).toArray();
 
     private FrameBoundaries() {
     }
 
-    /** How many gaps a frame has: one before every stage, and one after the last. */
+    /** How many gaps a frame has: one before each ordered stage, and one after the last. */
     public static int gapCount() {
         return ORDER.length + 1;
     }
 
     /**
-     * The gap an anchor names.
-     *
-     * <p>Refuses a name it does not know, and says what it does know: an anchor that silently never fires is the one
-     * failure a mod cannot diagnose from a picture. Both {@code before:present} and {@code after:present} name the
-     * end of the frame; {@code after:<last stage>} is the same gap as well.</p>
+     * The gap an anchor names. Only ordered stages have before and after names; the end of the frame is
+     * {@code before:present} (also {@code after:gui}). There is no crossing after presentation.
      */
     public static int gapOf(String anchor) {
         if (anchor == null) {
             throw new IllegalArgumentException("an anchor name is null");
         }
-        if (anchor.equals(BEFORE + PRESENT) || anchor.equals(AFTER + PRESENT)) {
+        if (anchor.equals(BEFORE + PRESENT)) {
             return ORDER.length;
+        }
+        if (anchor.equals(AFTER + PRESENT)) {
+            throw new IllegalArgumentException("there is no after:present boundary; use before:present to run"
+                    + " before the final framebuffer blit");
         }
         String prefix = anchor.startsWith(BEFORE) ? BEFORE : anchor.startsWith(AFTER) ? AFTER : null;
         if (prefix == null) {
@@ -85,6 +63,11 @@ public final class FrameBoundaries {
                     + " for the end of the frame");
         }
         String name = anchor.substring(prefix.length());
+        if (RenderStages.name(RenderStages.CLOUDS).equals(name)) {
+            throw new IllegalArgumentException("the anchor '" + anchor + "' is ambiguous: clouds may draw before"
+                    + " opaque terrain or after translucent terrain; choose a fixed boundary such as"
+                    + " before:terrain_solid or before:hand");
+        }
         for (int i = 0; i < ORDER.length; i++) {
             if (RenderStages.name(ORDER[i]).equals(name)) {
                 return prefix.equals(BEFORE) ? i : i + 1;
@@ -116,74 +99,64 @@ public final class FrameBoundaries {
     /**
      * One frame's worth of crossings.
      *
-     * <p>Not thread-safe and not reused across frames: a frame's list is walked once, on the thread that replays it.</p>
+     * <p>Not thread-safe. Reset before reusing for another frame.</p>
      */
     public static final class Cursor {
 
-        private final boolean[] fired = new boolean[gapCount()];
+        // Every crossing consumes a contiguous prefix. Returning to an enclosing or repeated stage never
+        // moves the high-water mark back, so no fired bitset or replay-time deduplication is needed.
         private int position = -1;
 
         /** Forgets the frame. */
         public void reset() {
-            java.util.Arrays.fill(fired, false);
             position = -1;
         }
 
         /**
-         * The gaps this operation's stage crosses, in ascending order, each at most once per frame.
+         * The gaps this stage crosses, in ascending order, each at most once per frame.
          *
          * <p>A fresh array, so a caller may keep it; empty when nothing was crossed.</p>
          */
         public int[] advance(int stage) {
-            if (stage == RenderStages.UNKNOWN) {
-                // Not a position: see rule 3.
-                return NONE;
-            }
+            return through(orderedIndex(stage));
+        }
+
+        /** Would entering this stage cross a new gap? Does not fire it (notably when refusing reentrant replay). */
+        public boolean wouldAdvance(int stage) {
+            return orderedIndex(stage) > position;
+        }
+
+        private static int orderedIndex(int stage) {
+            if (stage == RenderStages.UNKNOWN || stage == RenderStages.CLOUDS) return -1;
             int at = indexOf(stage);
-            if (at < 0) {
-                // A stage this class does not know cannot be placed, and saying so is better than guessing a
-                // position from an integer that came from somewhere else.
-                throw new IllegalArgumentException("the stage " + stage + " is not one RenderStages defines");
-            }
-            if (at <= position) {
-                // Backwards or nowhere: see rule 2.
-                position = at;
-                return NONE;
-            }
-            int[] crossed = new int[at - position];
-            int count = 0;
-            for (int gap = position + 1; gap <= at; gap++) {
-                if (!fired[gap]) {
-                    fired[gap] = true;
-                    crossed[count++] = gap;
-                }
-            }
-            position = at;
-            return count == crossed.length ? crossed : java.util.Arrays.copyOf(crossed, count);
+            if (at < 0) throw new IllegalArgumentException("the stage " + stage + " is not one RenderStages defines");
+            return at;
         }
 
         /** The gaps the frame never reached, in ascending order: it is over, and every anchor has to have run. */
         public int[] finish() {
-            int[] crossed = new int[gapCount() - 1 - position];
-            int count = 0;
-            for (int gap = position + 1; gap < gapCount(); gap++) {
-                if (!fired[gap]) {
-                    fired[gap] = true;
-                    crossed[count++] = gap;
-                }
-            }
-            position = gapCount() - 1;
-            return count == crossed.length ? crossed : java.util.Arrays.copyOf(crossed, count);
+            return through(gapCount() - 1);
+        }
+
+        private int[] through(int at) {
+            if (at <= position) return NONE;
+            int[] crossed = new int[at - position];
+            for (int i = 0; i < crossed.length; i++) crossed[i] = ++position;
+            return crossed;
+        }
+
+        /** Whether the frame's final (before:present) gap has fired. */
+        public boolean finished() {
+            return position == gapCount() - 1;
         }
 
         /** Whether a gap has fired this frame. */
         public boolean hasFired(int gap) {
-            return fired[gap];
+            return java.util.Objects.checkIndex(gap, gapCount()) <= position;
         }
 
         /**
-         * The gap immediately before the last stage whose operations were seen, -1 before the first one, and the
-         * last gap once {@link #finish()} has run.
+         * The furthest gap crossed in this frame, -1 before the first, and the last gap after {@link #finish()}.
          */
         public int position() {
             return position;

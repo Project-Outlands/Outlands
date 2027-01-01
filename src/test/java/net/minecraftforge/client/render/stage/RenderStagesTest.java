@@ -7,6 +7,8 @@ import java.util.ArrayList;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class RenderStagesTest {
 
@@ -28,5 +30,22 @@ class RenderStagesTest {
 
         assertEquals(List.of(RenderStages.ENTITIES, RenderStages.BLOCK_ENTITIES,
                 RenderStages.ENTITIES, RenderStages.UNKNOWN), seen);
+    }
+    @Test
+    void failedEnterRestoresEnclosingStageWithoutNotifyingAgain() {
+        RenderStages.enter(RenderStages.ENTITIES);
+        AssertionError failure = new AssertionError("listener failed");
+        List<Integer> seen = new ArrayList<>();
+        RenderStages.listener(stage -> {
+            seen.add(RenderStages.current());
+            throw failure;
+        });
+
+        assertSame(failure, assertThrows(AssertionError.class, () -> RenderStages.enter(RenderStages.BLOCK_ENTITIES)));
+        assertEquals(List.of(RenderStages.BLOCK_ENTITIES), seen);
+        assertEquals(RenderStages.ENTITIES, RenderStages.current());
+        RenderStages.listener(null);
+        RenderStages.exit();
+        assertEquals(RenderStages.UNKNOWN, RenderStages.current());
     }
 }

@@ -79,7 +79,17 @@ public record PassDesc(@Nullable Target target, List<AttachmentOp> ops, @Nullabl
 
     /**
      * Schedules this description at a supported {@code before:<stage>} or {@code after:<stage>} boundary.
-     * {@code before:present} runs after the GUI and toasts, before the final framebuffer blit.
+     * Anchors can be registered only once the game frame has begun. A boundary runs on the first crossing,
+     * not on stage exit or after every repetition. For example,
+     * {@code after:entities} normally runs when the nested block-entity batch starts; neither it nor
+     * {@code after:block_entities} waits for the second entities pass after translucent terrain. A skipped stage's
+     * boundaries run on the next crossing or at frame finish. Clouds have no anchors: they can draw before opaque
+     * terrain or after translucent terrain and do not trigger crossings.
+     * {@code after:gui} and {@code before:present} both run after the GUI (including toasts), before the final
+     * framebuffer blit. There is no {@code after:present} boundary. An incidental window swap (for example
+     * when toggling fullscreen) does not finish a game frame. While a boundary is being delivered, re-entering
+     * a renderer that would cross a new boundary is not supported; GL refuses before consuming that crossing
+     * rather than replaying the nested work later against a different target.
      */
     public PassDesc at(String anchor) {
         return new PassDesc(target, ops, anchor);
