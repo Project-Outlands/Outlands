@@ -38,11 +38,15 @@ import java.util.Map;
 import java.util.concurrent.FutureTask;
 
 import static org.lwjgl.opengl.GL11.*;
+import static org.lwjgl.opengl.GL13.GL_ACTIVE_TEXTURE;
+import static org.lwjgl.opengl.GL13.GL_TEXTURE0;
+import static org.lwjgl.opengl.GL13.glActiveTexture;
 
 /** Opt-in real-driver tests. Run with :outlands:glPixelChecks, not the ordinary unit test task. */
 public final class GlPixelChecks {
     private static final int SIZE = 32;
     private static final int BLACK = 0x000000, WHITE = 0xFFFFFF;
+    private static final String PASSTHROUGH = "#version 150\nin vec3 position;\nvoid main() { gl_Position = vec4(position, 1.0); }";
 
     public static void main(String[] args) throws Exception {
         String profile = args.length == 0 ? "4.6" : args[0];
@@ -77,6 +81,7 @@ public final class GlPixelChecks {
                 for (PassDesc desc : List.of(PassDesc.current(), PassDesc.clearing(target, color, 0, 0, 0, 1, null))) {
                     try (Pass pass = api.pass(desc)) {
                         winding(api, pass, failures);
+                        twoSamplers(api, pass, failures);
                     }
                 }
             }
@@ -84,6 +89,7 @@ public final class GlPixelChecks {
             if (error != GL_NO_ERROR) failures.add("GL error 0x" + Integer.toHexString(error));
             if (!failures.isEmpty()) throw new AssertionError(String.join("\n", failures));
             System.out.println("PASS front-face pixels: fullscreen and model on window and named target");
+            System.out.println("PASS two-sampler pixels and native bindings: first upload and reupload on both targets");
         } finally {
             Display.destroy();
         }
@@ -92,9 +98,8 @@ public final class GlPixelChecks {
     private static void winding(RenderApi api, Pass pass, List<String> failures) {
         VertexLayout positions = VertexLayout.of(DefaultVertexFormats.POSITION);
         VertexLayout model = VertexLayout.of(DefaultVertexFormats.OLDMODEL_POSITION_TEX_NORMAL);
-        String vertex = "#version 150\nin vec3 position;\nvoid main() { gl_Position = vec4(position, 1.0); }";
         String fragment = "#version 150\nout vec4 fragColor;\nvoid main() { fragColor = vec4(1.0); }";
-        try (Program program = api.program(new ProgramDesc(Map.of(Stage.VERTEX, vertex, Stage.FRAGMENT, fragment), positions));
+        try (Program program = api.program(new ProgramDesc(Map.of(Stage.VERTEX, PASSTHROUGH, Stage.FRAGMENT, fragment), positions));
              Mesh unused = api.mesh(new MeshDesc(positions, IndexType.NONE, Topology.TRIANGLES));
              Mesh faces = api.mesh(new MeshDesc(model, IndexType.NONE, Topology.TRIANGLES));
              Texture white = api.texture(TextureDesc.of(1, 1, TextureFormat.RGBA8_UNORM))) {
@@ -120,6 +125,79 @@ public final class GlPixelChecks {
                         cull == Cull.BACK ? BLACK : WHITE, failures);
             }
         }
+    }
+
+    private static void twoSamplers(RenderApi api, Pass pass, List<String> failures) {
+        VertexLayout positions = VertexLayout.of(DefaultVertexFormats.POSITION);
+        String fragment = """
+                #version 150
+                uniform sampler2D a;
+                uniform sampler2D b;
+                out vec4 fragColor;
+                void main() { fragColor = 0.5 * (texture(a, vec2(0.5)) + texture(b, vec2(0.5))); }
+                """;
+        TextureDesc texel = TextureDesc.of(1, 1, TextureFormat.RGBA8_UNORM);
+        int entry = glGetInteger(GL_ACTIVE_TEXTURE);
+        int[] previous = new int[2], markers = {glGenTextures(), glGenTextures()};
+        for (int unit = 0; unit < markers.length; unit++) {
+            glActiveTexture(GL_TEXTURE0 + unit);
+            previous[unit] = glGetInteger(GL_TEXTURE_BINDING_2D);
+            glBindTexture(GL_TEXTURE_2D, markers[unit]);
+        }
+        try (Program program = api.program(new ProgramDesc(Map.of(Stage.VERTEX, PASSTHROUGH, Stage.FRAGMENT, fragment), positions));
+             Mesh unused = api.mesh(new MeshDesc(positions, IndexType.NONE, Topology.TRIANGLES))) {
+            for (int start : new int[] {0, 1, 0}) {
+                try (Texture a = api.texture(texel); Texture b = api.texture(texel)) {
+                    a.upload(rgba(0xFF0000FF), 0);
+                    b.upload(rgba(0x00FF00FF), 0);
+                    var bindings = api.uniforms().texture("a", a, null).texture("b", b, null);
+                    DrawCall draw = DrawCall.of(program, bindings, unused).noDepth();
+                    String where = (pass.desc().target() == null ? "window" : "named target") + " entry=" + start;
+                    for (boolean update : new boolean[] {false, true}) {
+                        if (update) { // IDs already exist; both subimage uploads are still pending at draw time.
+                            a.uploadRegion(rgba(0x00FF00FF), 0, 0, 0, 1, 1);
+                            b.uploadRegion(rgba(0x0000FFFF), 0, 0, 0, 1, 1);
+                        }
+                        glActiveTexture(GL_TEXTURE0 + start);
+                        clear();
+                        api.fullscreenPass(pass, draw);
+                        String label = where + (update ? " reupload" : " first upload");
+                        expectMix(label, update ? 0x008080 : 0x808000, failures);
+                        if (glGetInteger(GL_ACTIVE_TEXTURE) != GL_TEXTURE0 + start) {
+                            failures.add(label + ": active unit changed");
+                        }
+                        for (int unit = 0; unit < markers.length; unit++) {
+                            glActiveTexture(GL_TEXTURE0 + unit);
+                            if (glGetInteger(GL_TEXTURE_BINDING_2D) != markers[unit]) {
+                                failures.add(label + ": binding changed on unit " + unit);
+                            }
+                        }
+                    }
+                }
+            }
+        } finally {
+            for (int unit = 0; unit < markers.length; unit++) {
+                glActiveTexture(GL_TEXTURE0 + unit);
+                glBindTexture(GL_TEXTURE_2D, previous[unit]);
+                glDeleteTextures(markers[unit]);
+            }
+            glActiveTexture(entry);
+        }
+    }
+
+    private static void expectMix(String label, int expected, List<String> failures) {
+        int actual = rgb(SIZE / 2);
+        // Half intensity can round to either 127 or 128 in an 8-bit framebuffer.
+        for (int shift = 0; shift < 24; shift += 8) {
+            if (Math.abs((actual >> shift & 255) - (expected >> shift & 255)) > 1) {
+                failures.add("%s: expected RGB %06x (±1), got %06x".formatted(label, expected, actual));
+                return;
+            }
+        }
+    }
+
+    private static ByteBuffer rgba(int rgba) {
+        return ByteBuffer.allocateDirect(4).putInt(rgba).flip();
     }
 
     private static void clear() {

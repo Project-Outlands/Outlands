@@ -609,9 +609,8 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
                 if (namedViewport) GL11.glViewport(0, 0, destination.viewport.width(), destination.viewport.height());
             }
             applyState(call, flipY);
-            // The unit that is current when the draw starts is the one a lazily created texture binds on, so it is
-            // remembered here; every unit the draw then touches is remembered as it is used.
-            units.remember(previousActiveTexture - GL13.GL_TEXTURE0);
+            // Pending attachment uploads use the entry unit. Samplers select their own units below.
+            units.rememberActive(previousActiveTexture - GL13.GL_TEXTURE0);
             // An upload can also arrive BETWEEN two draws of an already open pass.
             if (destination != null) destination.prepareAttachments(units);
             uniforms.apply(program, this, units, destination);
@@ -660,10 +659,15 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
         void stage(int unit, int vanillaName) { bindings[2 * capacity + unit] = vanillaName; }
         int staged(int unit) { return bindings[2 * capacity + unit]; }
 
-        /** Remembers the binding of {@code unit} unless it has been remembered already. */
-        void remember(int unit) {
-            for (int i = 0; i < count; i++) if (bindings[i] == unit) return;
+        /** Selects the sampler's unit even if its original binding has already been saved. */
+        void select(int unit) {
             GL13.glActiveTexture(GL13.GL_TEXTURE0 + unit);
+            rememberActive(unit);
+        }
+
+        /** Saves this already-active unit's binding once, without changing the active selector. */
+        void rememberActive(int unit) {
+            for (int i = 0; i < count; i++) if (bindings[i] == unit) return;
             bindings[count] = unit;
             bindings[capacity + count++] = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
         }
@@ -1123,8 +1127,7 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
                 }
                 int vanillaName = units.staged(unit);
                 if (vanillaName != 0) {
-                    units.remember(unit);
-                    GL13.glActiveTexture(GL13.GL_TEXTURE0 + unit);
+                    units.select(unit);
                     GL11.glBindTexture(GL11.GL_TEXTURE_2D, vanillaName);
                 } else {
                     GlTexture owned = api.glTexture(texture, "sampler " + sampler);
@@ -1266,7 +1269,7 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
         }
 
         private synchronized void allocateOrUpload(TextureUnits units) {
-            units.remember(currentUnit());
+            units.rememberActive(currentUnit());
             // Null storage and CPU pointers are byte offsets if vanilla left an unpack PBO bound. The client
             // pixel-store group includes that binding and the unpack parameters; restore them even on failure.
             GL11.glPushClientAttrib(GL11.GL_CLIENT_PIXEL_STORE_BIT);
@@ -1318,9 +1321,8 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
         }
 
         private void bind(int unit, TextureUnits units) {
-            units.remember(unit);
-            ensureCreated(units);
-            GL13.glActiveTexture(GL13.GL_TEXTURE0 + unit);
+            units.select(unit);
+            ensureCreated(units); // allocation and pending uploads bind on the active unit, too
             GL11.glBindTexture(GL11.GL_TEXTURE_2D, id);
             applySampler(desc);
             checkMipCompleteness();
