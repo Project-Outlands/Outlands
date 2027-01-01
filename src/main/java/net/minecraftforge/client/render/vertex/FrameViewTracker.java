@@ -66,6 +66,11 @@ final class FrameViewTracker {
         camera = null;
     }
 
+    /** Checked before a backend reads either matrix; taking a snapshot just to check would allocate. */
+    boolean needsCamera() {
+        return frame != 0 && camera == null;
+    }
+
     /**
      * Records the world camera the world pass has just established. The first one in a frame is the frame's; a
      * later one - the entity-outline pass, which may move the camera for a spectator, or a second view a mod renders
@@ -75,7 +80,7 @@ final class FrameViewTracker {
      * the first frame's "previous" camera, a viewpoint from a frame that never existed.</p>
      */
     void camera(double originX, double originY, double originZ, Matrix4fc view, Matrix4fc projection) {
-        if (frame == 0 || camera != null) {
+        if (!needsCamera()) {
             return;
         }
         // Copies, because the state these come from reuses its matrices: the camera outlives the call that made it

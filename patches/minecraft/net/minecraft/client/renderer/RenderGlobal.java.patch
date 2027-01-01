@@ -159,19 +159,11 @@
          RenderHelper.disableStandardItemLighting();
  
          if (blockLayerIn == BlockRenderLayer.TRANSLUCENT)
-@@ -1170,9 +1202,23 @@
+@@ -1170,9 +1202,15 @@
          }
  
          this.mc.profiler.func_194339_b(() -> "render_" + blockLayerIn);
-+        double viewX = entityIn.lastTickPosX + (entityIn.posX - entityIn.lastTickPosX) * partialTicks;
-+        double viewY = entityIn.lastTickPosY + (entityIn.posY - entityIn.lastTickPosY) * partialTicks;
-+        double viewZ = entityIn.lastTickPosZ + (entityIn.posZ - entityIn.lastTickPosZ) * partialTicks;
-+        java.nio.FloatBuffer modelView = org.lwjgl.BufferUtils.createFloatBuffer(16);
-+        java.nio.FloatBuffer projection = org.lwjgl.BufferUtils.createFloatBuffer(16);
-+        org.lwjgl.opengl.GL11.glGetFloatv(org.lwjgl.opengl.GL11.GL_MODELVIEW_MATRIX, modelView);
-+        org.lwjgl.opengl.GL11.glGetFloatv(org.lwjgl.opengl.GL11.GL_PROJECTION_MATRIX, projection);
-+        net.minecraftforge.client.render.vertex.FrameViews.camera(viewX, viewY, viewZ,
-+                new org.joml.Matrix4f(modelView), new org.joml.Matrix4f(projection));
++        net.minecraftforge.client.render.vertex.FrameViews.captureTerrainCamera(entityIn, partialTicks);
          this.renderBlockLayer(blockLayerIn);
          this.mc.profiler.endSection();
          return l;
@@ -183,7 +175,7 @@
      }
  
      @SuppressWarnings("incomplete-switch")
-@@ -1318,6 +1364,16 @@
+@@ -1318,6 +1356,16 @@
  
      public void renderSky(float partialTicks, int pass)
      {
@@ -200,7 +192,7 @@
          if (this.mc.world.provider.getDimensionType().getId() == 1)
          {
              this.renderSkyEnd();
-@@ -1500,22 +1556,21 @@
+@@ -1500,22 +1548,21 @@
                  float f18 = 1.0F;
                  float f19 = -((float)(d0 + 65.0));
                  float f20 = -1.0F;
@@ -231,7 +223,7 @@
                  bufferbuilder.pos(-1.0, -1.0, 1.0).color(0, 0, 0, 255).endVertex();
                  bufferbuilder.pos(-1.0, -1.0, -1.0).color(0, 0, 0, 255).endVertex();
                  bufferbuilder.pos(-1.0, -1.0, -1.0).color(0, 0, 0, 255).endVertex();
-@@ -1541,10 +1596,19 @@
+@@ -1541,10 +1588,19 @@
              GlStateManager.enableTexture2D();
              GlStateManager.depthMask(true);
          }
@@ -251,7 +243,7 @@
          if (this.mc.world.provider.isSurfaceWorld())
          {
              if (this.mc.gameSettings.shouldRenderClouds() == 2)
-@@ -1584,14 +1648,13 @@
+@@ -1584,14 +1640,13 @@
                  float f9 = 4.8828125E-4F;
                  double d2 = this.cloudTickCounter + partialTicks;
                  double d0 = x + d2 * 0.03F;
@@ -269,7 +261,7 @@
                  bufferbuilder.begin(7, DefaultVertexFormats.POSITION_TEX_COLOR);
  
                  for (int i1 = -256; i1 < 256; i1 += 32)
-@@ -1623,6 +1686,11 @@
+@@ -1623,6 +1678,11 @@
                  GlStateManager.enableCull();
              }
          }
@@ -281,7 +273,7 @@
      }
  
      public boolean hasCloudFog(double x, double y, double z, float partialTicks)
-@@ -1960,8 +2028,8 @@
+@@ -1960,8 +2020,8 @@
              float f6 = 128.0F;
              bufferbuilder.begin(7, DefaultVertexFormats.POSITION_TEX);
              bufferbuilder.setTranslation(-d2, -d3, -d4);
@@ -292,7 +284,7 @@
  
              if (d2 > worldborder.maxX() - d0)
              {
-@@ -1995,8 +2063,8 @@
+@@ -1995,8 +2055,8 @@
                  }
              }
  
@@ -303,7 +295,7 @@
  
              if (d4 > worldborder.maxZ() - d0)
              {
-@@ -2050,7 +2118,7 @@
+@@ -2050,7 +2110,7 @@
          );
          GlStateManager.enableBlend();
          GlStateManager.color(1.0F, 1.0F, 1.0F, 0.5F);
@@ -312,7 +304,7 @@
          GlStateManager.enablePolygonOffset();
          GlStateManager.alphaFunc(516, 0.1F);
          GlStateManager.enableAlpha();
-@@ -2090,8 +2158,13 @@
+@@ -2090,8 +2150,13 @@
                  double d4 = blockpos.getY() - d1;
                  double d5 = blockpos.getZ() - d2;
                  Block block = this.world.getBlockState(blockpos).getBlock();
@@ -327,7 +319,7 @@
                  {
                      if (d3 * d3 + d4 * d4 + d5 * d5 > 1024.0)
                      {
-@@ -2120,6 +2193,9 @@
+@@ -2120,6 +2185,9 @@
  
      public void drawSelectionBox(EntityPlayer player, RayTraceResult movingObjectPositionIn, int execute, float partialTicks)
      {
@@ -337,7 +329,7 @@
          if (execute == 0 && movingObjectPositionIn.typeOfHit == RayTraceResult.Type.BLOCK)
          {
              GlStateManager.enableBlend();
-@@ -2147,6 +2223,11 @@
+@@ -2147,6 +2215,11 @@
              GlStateManager.enableTexture2D();
              GlStateManager.disableBlend();
          }
@@ -349,7 +341,7 @@
      }
  
      public static void drawSelectionBoundingBox(AxisAlignedBB box, float red, float green, float blue, float alpha)
-@@ -2351,9 +2432,11 @@
+@@ -2351,9 +2424,11 @@
                  this.mc.ingameGUI.setRecordPlayingMessage(itemrecord.getRecordNameLocal());
              }
  
@@ -364,7 +356,7 @@
          }
  
          this.setPartying(this.world, pos, soundIn != null);
-@@ -2822,7 +2905,7 @@
+@@ -2822,7 +2897,7 @@
  
                  if (block.getDefaultState().getMaterial() != Material.AIR)
                  {

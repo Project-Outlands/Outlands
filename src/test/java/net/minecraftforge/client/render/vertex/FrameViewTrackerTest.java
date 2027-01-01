@@ -11,6 +11,7 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -159,8 +160,11 @@ class FrameViewTrackerTest {
 
     @Test
     void theFirstCameraOfAFrameIsTheFrames() {
+        assertFalse(tracker.needsCamera());
         tracker.beginFrame(SECOND, 1920, 1080);
+        assertTrue(tracker.needsCamera());
         tracker.camera(1.0, 2.0, 3.0, view(), projection());
+        assertFalse(tracker.needsCamera(), "later layers must not query the matrix stacks again");
 
         // The entity-outline pass, which moves the camera for a spectator, and a mod's second view, which moves it
         // for its own framebuffer: both arrive after the world pass and neither is the frame's world view.
@@ -170,6 +174,8 @@ class FrameViewTrackerTest {
         assertEquals(1.0, camera.originX());
         assertEquals(2.0, camera.originY());
         assertEquals(3.0, camera.originZ());
+        tracker.beginFrame(2 * SECOND, 1920, 1080);
+        assertTrue(tracker.needsCamera());
     }
 
     @Test

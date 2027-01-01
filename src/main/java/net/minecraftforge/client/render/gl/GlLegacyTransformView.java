@@ -21,6 +21,14 @@ public final class GlLegacyTransformView implements LegacyTransformView {
     private final FloatBuffer projection = BufferUtils.createFloatBuffer(16);
 
     @Override
+    public boolean readTerrainMatrices(Matrix4f view, Matrix4f glProjection) {
+        modelView(view);
+        read(GL11.GL_PROJECTION_MATRIX, projection);
+        glProjection.set(projection);
+        return true;
+    }
+
+    @Override
     public Matrix4f modelView(Matrix4f destination) {
         read(GL11.GL_MODELVIEW_MATRIX, modelView);
         return destination.set(modelView);
@@ -34,8 +42,7 @@ public final class GlLegacyTransformView implements LegacyTransformView {
     }
 
     private static void read(int matrix, FloatBuffer into) {
-        into.clear();
-        GL11.glGetFloatv(matrix, into);
-        into.flip();
+        // LWJGL writes at the current position without advancing it. Flipping would set the limit to zero.
+        GL11.glGetFloatv(matrix, into.clear());
     }
 }
