@@ -2,11 +2,9 @@ package net.minecraftforge.client.render.registry;
 
 import net.minecraft.tileentity.TileEntity;
 import net.minecraft.util.math.BlockPos;
-import net.minecraftforge.client.render.api.Camera;
 import net.minecraftforge.client.render.api.CapabilityGroup;
 import net.minecraftforge.client.render.api.Caps;
 import net.minecraftforge.client.render.api.FrameView;
-import net.minecraftforge.client.render.api.Rect;
 import net.minecraftforge.client.render.api.RenderApi;
 import net.minecraftforge.client.render.api.RenderApis;
 import net.minecraftforge.client.render.api.UnsupportedCapability;
@@ -20,9 +18,10 @@ import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
+import static net.minecraftforge.client.render.registry.RegistryViews.frameWithCamera;
+import static net.minecraftforge.client.render.registry.RegistryViews.worldView;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -69,7 +68,7 @@ class TileEntityRenderRegistryTest {
         assertEquals(UnsupportedCapability.NO_BACKEND, refusal.backendId());
         assertFalse(TileEntityRenderRegistry.hasRenderer(BaseTile.class));
         assertFalse(TileEntityRenderRegistry.isGlobalRenderer(BaseTile.class));
-        assertFalse(TileEntityRenderRegistry.render(new BaseTile(), 0, 0, 0, 0, -1, 1, 0));
+        assertFalse(TileEntityRenderRegistry.render(worldView(), new BaseTile(), 0, 0, 0, 0, -1, 1, 0));
     }
 
     @Test
@@ -92,12 +91,40 @@ class TileEntityRenderRegistryTest {
         BaseTile tile = new BaseTile();
         tile.setPos(new BlockPos(0, 0, 0));
 
-        assertTrue(TileEntityRenderRegistry.render(tile, 0, 0, 0, 0, -1, 1, 0));
+        assertTrue(TileEntityRenderRegistry.render(worldView(), tile, 0, 0, 0, 0, -1, 1, 0));
 
         tile.invalidate();
-        assertFalse(TileEntityRenderRegistry.render(tile, 0, 0, 0, 0, -1, 1, 0),
+        assertFalse(TileEntityRenderRegistry.render(worldView(), tile, 0, 0, 0, 0, -1, 1, 0),
                 "the legacy dispatcher does not draw an invalidated tile entity, and neither does this");
         assertEquals(1, calls.get());
+    }
+
+    @Test
+    void tilePreflightRunsOnlyForWorldAndMayLeaveOrConsumeTheLegacyDraw() {
+        installApi(frameWithCamera());
+        BaseTile tile = new BaseTile();
+        AtomicReference<RenderDecision> choice = new AtomicReference<>(RenderDecision.PASS);
+        AtomicInteger selections = new AtomicInteger();
+        TileEntityRenderRegistry.register(BaseTile.class, new ApiTileEntityRenderer<BaseTile>() {
+            @Override
+            public RenderDecision select(TileEntityRenderContext context, BaseTile target) {
+                selections.incrementAndGet();
+                return choice.get();
+            }
+
+            @Override
+            public void render(TileEntityRenderContext context, BaseTile target) {
+                throw new AssertionError("neither PASS nor HIDE draws");
+            }
+        });
+        assertFalse(TileEntityRenderRegistry.render(worldView(), tile, 0, 0, 0, 0, -1, 1, 0));
+        choice.set(RenderDecision.HIDE);
+        assertTrue(TileEntityRenderRegistry.render(worldView(), tile, 0, 0, 0, 0, -1, 1, 0));
+        installApi(null); // No frame query is permitted for unsupported views.
+        for (RenderView view : new RenderView[] {RenderView.PREVIEW, RenderView.OUTLINE, RenderView.OTHER}) {
+            assertFalse(TileEntityRenderRegistry.render(view, tile, 0, 0, 0, 0, -1, 1, 0));
+        }
+        assertEquals(2, selections.get());
     }
 
     @Test
@@ -106,12 +133,14 @@ class TileEntityRenderRegistryTest {
         TileEntityRenderRegistry.register(BaseTile.class, true, (context, tile) -> {});
         TileEntityRenderRegistry.register(SubTile.class, false, (context, tile) -> {});
 
+        assertTrue(TileEntityRenderRegistry.anyRegistered());
         assertTrue(TileEntityRenderRegistry.unregister(SubTile.class));
         assertFalse(TileEntityRenderRegistry.unregister(SubTile.class));
         assertTrue(TileEntityRenderRegistry.hasRenderer(SubTile.class), "the base class still handles the subclass");
         assertTrue(TileEntityRenderRegistry.isGlobalRenderer(SubTile.class));
         assertTrue(TileEntityRenderRegistry.unregister(BaseTile.class));
         assertFalse(TileEntityRenderRegistry.hasRenderer(BaseTile.class));
+        assertFalse(TileEntityRenderRegistry.anyRegistered());
     }
 
     @Test
@@ -127,11 +156,15 @@ class TileEntityRenderRegistryTest {
         BaseTile tile = new BaseTile();
         tile.setPos(new BlockPos(10, 20, 30));
 
-        assertTrue(TileEntityRenderRegistry.render(tile, 1.25, 2.5, 3.75, 0.5F, 2, 0.75F, 1));
+        RenderView view = worldView();
+        assertTrue(TileEntityRenderRegistry.render(view, tile, 1.25, 2.5, 3.75, 0.5F, 2, 0.75F, 1));
 
         TileEntityRenderContext context = seen.get();
         assertSame(api, context.api());
         assertSame(frame, context.frame());
+        assertSame(view, context.view());
+        assertEquals(RenderView.Purpose.WORLD, context.purpose());
+        assertSame(view.camera(), context.camera());
         assertSame(tile, seenTile.get());
         assertEquals(new BlockPos(10, 20, 30), context.pos());
         assertEquals(1.25, context.x());
@@ -146,7 +179,7 @@ class TileEntityRenderRegistryTest {
     @Test
     void contextBuildsCameraRelativeModelMatricesWithoutTouchingGlState() {
         FrameView frame = frameWithCamera();
-        TileEntityRenderContext context = new TileEntityRenderContext(installApi(frame), frame,
+        TileEntityRenderContext context = new TileEntityRenderContext(installApi(frame), frame, worldView(),
                 new BlockPos(1, 2, 3), 2, 3, 4, 0, -1, 1, 0);
 
         Matrix4f modelView = context.modelView();
@@ -165,7 +198,7 @@ class TileEntityRenderRegistryTest {
     @Test
     void contextWritesIntoCallerSuppliedMatrices() {
         FrameView frame = frameWithCamera();
-        TileEntityRenderContext context = new TileEntityRenderContext(installApi(frame), frame,
+        TileEntityRenderContext context = new TileEntityRenderContext(installApi(frame), frame, worldView(),
                 new BlockPos(1, 2, 3), 2, 3, 4, 0, -1, 1, 0);
         Matrix4f modelView = new Matrix4f();
         Matrix4f modelViewProjection = new Matrix4f();
@@ -180,17 +213,6 @@ class TileEntityRenderRegistryTest {
         assertEquals(11.0F, modelViewProjection.m32(), 0.0F);
         assertThrows(NullPointerException.class, () -> context.modelView(null));
         assertThrows(NullPointerException.class, () -> context.modelViewProjection(null));
-    }
-
-    @Test
-    void contextExplainsWhyWorldMatricesAreUnavailableBeforeTheCameraExists() {
-        FrameView frame = new FrameView(1, 0, 0, 0, new Rect(0, 0, 800, 600), null, null);
-        TileEntityRenderContext context = new TileEntityRenderContext(installApi(frame), frame,
-                new BlockPos(0, 0, 0), 0, 0, 0, 0, -1, 1, 0);
-
-        assertNull(context.camera());
-        IllegalStateException failure = assertThrows(IllegalStateException.class, context::modelViewProjection);
-        assertTrue(failure.getMessage().contains("no world camera"));
     }
 
     @Test
@@ -212,6 +234,7 @@ class TileEntityRenderRegistryTest {
                         case "caps":
                             return caps;
                         case "frameView":
+                            if (frame == null) throw new AssertionError("unexpected frame query");
                             return frame;
                         case "toString":
                             return "test-render-api";
@@ -225,16 +248,6 @@ class TileEntityRenderRegistryTest {
                 });
         RenderApis.install(api);
         return api;
-    }
-
-    private static FrameView frameWithCamera() {
-        // A view that translates by (10, 20, 30) and a view-projection that also scales by two, so a test can tell
-        // which of the two a context used.
-        float[] view = new Matrix4f().identity().setTranslation(10.0F, 20.0F, 30.0F).get(new float[16]);
-        float[] viewProjection = new Matrix4f().identity().scale(2.0F).setTranslation(1.0F, 2.0F, 3.0F)
-                .get(new float[16]);
-        Camera camera = new Camera(view, viewProjection, viewProjection, new float[16], 0, 0, 0, 0, 0, 0);
-        return new FrameView(1, 0, 0, 0.5F, new Rect(0, 0, 800, 600), camera, null);
     }
 
     private static class BaseTile extends TileEntity {}

@@ -20,8 +20,8 @@ import java.util.concurrent.ConcurrentMap;
  * and then quietly ignored. Lookup happens on the render thread or on chunk-build workers, so entries are held in a
  * concurrent map.</p>
  *
- * <p><b>Precedence and fallback.</b> While a {@link RenderApi} is installed, a registered API renderer handles the tile
- * entity and the legacy {@code TileEntitySpecialRenderer} is not called. An invalidated tile entity is not dispatched
+ * <p><b>Precedence and fallback.</b> In a supported world view, the registered renderer selects whether to draw the tile
+ * entity, hide it, or pass it to the legacy {@code TileEntitySpecialRenderer}. An invalidated tile entity is not dispatched
  * at all, exactly as the legacy dispatcher does not draw one.</p>
  *
  * <p><b>When a registration takes effect.</b> Which list a tile entity is drawn from is decided when its chunk is
@@ -82,7 +82,12 @@ public final class TileEntityRenderRegistry {
         return REGISTRATIONS.remove(tileEntityClass) != null;
     }
 
-    /** Whether an installed API currently handles this class or one of its superclasses. */
+    /** Whether there are any registrations, independent of the installed backend. */
+    public static boolean anyRegistered() {
+        return !REGISTRATIONS.isEmpty();
+    }
+
+    /** Whether there is an active candidate for this class or a superclass; selection happens per invocation. */
     public static boolean hasRenderer(Class<? extends TileEntity> tileEntityClass) {
         return activeRegistration(tileEntityClass) != null;
     }
@@ -106,10 +111,11 @@ public final class TileEntityRenderRegistry {
      *
      * @return true when an API renderer handled the call; false when the caller should use its legacy path
      */
-    public static <T extends TileEntity> boolean render(T tileEntity, double x, double y, double z,
+    public static <T extends TileEntity> boolean render(RenderView view, T tileEntity, double x, double y, double z,
                                                         float partialTicks, int destroyStage, float alpha,
                                                         int renderPass) {
-        if (tileEntity == null || tileEntity.isInvalid()) {
+        if (view.purpose() != RenderView.Purpose.WORLD || view.camera() == null
+                || tileEntity == null || tileEntity.isInvalid()) {
             return false;
         }
         Registration registration = activeRegistration(tileEntity.getClass());
@@ -118,16 +124,23 @@ public final class TileEntityRenderRegistry {
         }
         RenderApi api = RenderApi.get();
         FrameView frame = api.frameView();
-        TileEntityRenderContext context = new TileEntityRenderContext(api, frame, tileEntity.getPos(), x, y, z,
+        TileEntityRenderContext context = new TileEntityRenderContext(api, frame, view, tileEntity.getPos(), x, y, z,
                 partialTicks, destroyStage, alpha, renderPass);
-        render(registration, context, tileEntity);
-        return true;
+        return render(registration, context, tileEntity);
     }
 
     @SuppressWarnings("unchecked")
-    private static <T extends TileEntity> void render(Registration registration, TileEntityRenderContext context,
+    private static <T extends TileEntity> boolean render(Registration registration, TileEntityRenderContext context,
                                                        T tileEntity) {
-        ((ApiTileEntityRenderer<T>) registration.renderer()).render(context, tileEntity);
+        ApiTileEntityRenderer<T> renderer = (ApiTileEntityRenderer<T>) registration.renderer();
+        return switch (renderer.select(context, tileEntity)) {
+            case DRAW -> {
+                renderer.render(context, tileEntity);
+                yield true;
+            }
+            case HIDE -> true;
+            case PASS -> false;
+        };
     }
 
     private static void requireApi(String what) {

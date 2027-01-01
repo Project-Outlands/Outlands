@@ -24,6 +24,7 @@ import java.util.Objects;
  *
  * @param api                 the installed render API
  * @param frame               the frame snapshot at the dispatch point
+ * @param view         the world view of the current renderer invocation
  * @param entity              the entity being drawn
  * @param x                   camera-relative x of the entity
  * @param y                   camera-relative y of the entity
@@ -39,7 +40,7 @@ import java.util.Objects;
  * @param modelViewSnapshot           the transform the legacy renderer was in, as it has it
  * @param modelViewProjectionSnapshot the same transform in the render API's clip space
  */
-public record EntityLayerContext(RenderApi api, FrameView frame, EntityLivingBase entity,
+public record EntityLayerContext(RenderApi api, FrameView frame, RenderView view, EntityLivingBase entity,
                                  double x, double y, double z, float partialTicks,
                                  float limbSwing, float limbSwingAmount, float ageInTicks,
                                  float netHeadYaw, float headPitch, float scale,
@@ -47,6 +48,9 @@ public record EntityLayerContext(RenderApi api, FrameView frame, EntityLivingBas
                                  Matrix4fc modelViewSnapshot, Matrix4fc modelViewProjectionSnapshot) {
 
     public EntityLayerContext {
+        if (view.purpose() != RenderView.Purpose.WORLD || view.camera() == null) {
+            throw new IllegalArgumentException("a world render context requires an invocation camera");
+        }
         if (api == null) {
             throw new IllegalArgumentException("an entity layer context always has a render API");
         }
@@ -60,10 +64,13 @@ public record EntityLayerContext(RenderApi api, FrameView frame, EntityLivingBas
         Objects.requireNonNull(modelViewProjectionSnapshot, "modelViewProjectionSnapshot");
     }
 
-    /** The world camera of this dispatch, or null if the frame has not established one. */
-    @Nullable
+    public RenderView.Purpose purpose() {
+        return view.purpose();
+    }
+
+    /** The world camera of this invocation, which need not be the frame camera. */
     public Camera camera() {
-        return frame.camera();
+        return view.camera();
     }
 
     /** The transform the legacy renderer was in at this layer, as a fresh mutable matrix. */

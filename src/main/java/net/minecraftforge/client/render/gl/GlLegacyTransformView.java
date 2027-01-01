@@ -21,7 +21,7 @@ public final class GlLegacyTransformView implements LegacyTransformView {
     private final FloatBuffer projection = BufferUtils.createFloatBuffer(16);
 
     @Override
-    public boolean readTerrainMatrices(Matrix4f view, Matrix4f glProjection) {
+    public boolean readViewMatrices(Matrix4f view, Matrix4f glProjection) {
         modelView(view);
         read(GL11.GL_PROJECTION_MATRIX, projection);
         glProjection.set(projection);

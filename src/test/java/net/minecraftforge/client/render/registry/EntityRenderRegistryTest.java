@@ -3,11 +3,9 @@ package net.minecraftforge.client.render.registry;
 import net.minecraft.entity.Entity;
 import net.minecraft.init.Bootstrap;
 import net.minecraft.nbt.NBTTagCompound;
-import net.minecraftforge.client.render.api.Camera;
 import net.minecraftforge.client.render.api.CapabilityGroup;
 import net.minecraftforge.client.render.api.Caps;
 import net.minecraftforge.client.render.api.FrameView;
-import net.minecraftforge.client.render.api.Rect;
 import net.minecraftforge.client.render.api.RenderApi;
 import net.minecraftforge.client.render.api.RenderApis;
 import net.minecraftforge.client.render.api.UnsupportedCapability;
@@ -22,9 +20,10 @@ import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
+import static net.minecraftforge.client.render.registry.RegistryViews.frameWithCamera;
+import static net.minecraftforge.client.render.registry.RegistryViews.worldView;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -73,7 +72,7 @@ class EntityRenderRegistryTest {
 
         assertEquals(UnsupportedCapability.NO_BACKEND, refusal.backendId());
         assertFalse(EntityRenderRegistry.hasRenderer(BaseEntity.class));
-        assertFalse(EntityRenderRegistry.render(new BaseEntity(), 0, 0, 0, 0, 0));
+        assertFalse(EntityRenderRegistry.render(worldView(), new BaseEntity(), 0, 0, 0, 0, 0));
     }
 
     @Test
@@ -94,11 +93,13 @@ class EntityRenderRegistryTest {
         EntityRenderRegistry.register(BaseEntity.class, (context, entity) -> {});
         EntityRenderRegistry.register(SubEntity.class, (context, entity) -> {});
 
+        assertTrue(EntityRenderRegistry.anyRegistered());
         assertTrue(EntityRenderRegistry.unregister(SubEntity.class));
         assertFalse(EntityRenderRegistry.unregister(SubEntity.class), "there is nothing left to remove the second time");
         assertTrue(EntityRenderRegistry.hasRenderer(SubEntity.class), "the base class still handles the subclass");
         assertTrue(EntityRenderRegistry.unregister(BaseEntity.class));
         assertFalse(EntityRenderRegistry.hasRenderer(BaseEntity.class));
+        assertFalse(EntityRenderRegistry.anyRegistered());
     }
 
     @Test
@@ -114,11 +115,15 @@ class EntityRenderRegistryTest {
         BaseEntity entity = new BaseEntity();
         entity.onAddedToWorld();
 
-        assertTrue(EntityRenderRegistry.render(entity, 1.25, 2.5, 3.75, 45.0F, 0.5F));
+        RenderView view = worldView();
+        assertTrue(EntityRenderRegistry.render(view, entity, 1.25, 2.5, 3.75, 45.0F, 0.5F));
 
         EntityRenderContext context = seen.get();
         assertSame(api, context.api());
         assertSame(frame, context.frame());
+        assertSame(view, context.view());
+        assertEquals(RenderView.Purpose.WORLD, context.purpose());
+        assertSame(view.camera(), context.camera());
         assertSame(entity, context.entity());
         assertSame(entity, seenEntity.get());
         assertEquals(1.25, context.x());
@@ -129,24 +134,57 @@ class EntityRenderRegistryTest {
     }
 
     @Test
-    void temporaryPreviewEntitiesUseTheLegacyPath() {
+    void worldMembershipDoesNotClassifyTheInvocation() {
         installApi(frameWithCamera());
         AtomicInteger calls = new AtomicInteger();
         EntityRenderRegistry.register(BaseEntity.class, (context, entity) -> calls.incrementAndGet());
-        BaseEntity preview = new BaseEntity();
-
-        assertFalse(EntityRenderRegistry.render(preview, 0, 0, 0, 0, 1));
-        assertEquals(0, calls.get());
-
-        preview.onAddedToWorld();
-        assertTrue(EntityRenderRegistry.render(preview, 0, 0, 0, 0, 1));
+        BaseEntity entity = new BaseEntity();
+        assertTrue(EntityRenderRegistry.render(worldView(), entity, 0, 0, 0, 0, 1));
+        entity.onAddedToWorld();
+        installApi(null); // No frame query is permitted for unsupported views.
+        for (RenderView view : new RenderView[] {RenderView.PREVIEW, RenderView.OUTLINE, RenderView.OTHER}) {
+            assertFalse(EntityRenderRegistry.render(view, entity, 0, 0, 0, 0, 1));
+        }
         assertEquals(1, calls.get());
+    }
+
+    @Test
+    void onlyPassPermitsALegacyDrawAndAnExceptionNeverRetries() {
+        installApi(frameWithCamera());
+        BaseEntity entity = new BaseEntity();
+        RenderView view = worldView();
+        AtomicReference<RenderDecision> choice = new AtomicReference<>(RenderDecision.PASS);
+        AtomicInteger draws = new AtomicInteger();
+        EntityRenderRegistry.register(BaseEntity.class, new ApiEntityRenderer<BaseEntity>() {
+            @Override
+            public RenderDecision select(EntityRenderContext context, BaseEntity target) {
+                if (choice.get() == null) throw new IllegalStateException("select");
+                return choice.get();
+            }
+
+            @Override
+            public void render(EntityRenderContext context, BaseEntity target) {
+                draws.incrementAndGet();
+                throw new IllegalStateException("draw");
+            }
+        });
+        assertFalse(EntityRenderRegistry.render(view, entity, 0, 0, 0, 0, 1));
+        choice.set(RenderDecision.HIDE);
+        assertTrue(EntityRenderRegistry.render(view, entity, 0, 0, 0, 0, 1));
+        choice.set(null);
+        assertEquals("select", assertThrows(IllegalStateException.class,
+                () -> EntityRenderRegistry.render(view, entity, 0, 0, 0, 0, 1)).getMessage());
+        assertEquals(0, draws.get());
+        choice.set(RenderDecision.DRAW);
+        assertEquals("draw", assertThrows(IllegalStateException.class,
+                () -> EntityRenderRegistry.render(view, entity, 0, 0, 0, 0, 1)).getMessage());
+        assertEquals(1, draws.get());
     }
 
     @Test
     void contextBuildsCameraRelativeModelMatricesWithoutTouchingGlState() {
         FrameView frame = frameWithCamera();
-        EntityRenderContext context = new EntityRenderContext(installApi(frame), frame,
+        EntityRenderContext context = new EntityRenderContext(installApi(frame), frame, worldView(),
                 new BaseEntity(), 2, 3, 4, 0, 0);
 
         Matrix4f modelView = context.modelView();
@@ -165,7 +203,7 @@ class EntityRenderRegistryTest {
     @Test
     void contextWritesIntoCallerSuppliedMatrices() {
         FrameView frame = frameWithCamera();
-        EntityRenderContext context = new EntityRenderContext(installApi(frame), frame,
+        EntityRenderContext context = new EntityRenderContext(installApi(frame), frame, worldView(),
                 new BaseEntity(), 2, 3, 4, 0, 0);
         Matrix4f modelView = new Matrix4f();
         Matrix4f modelViewProjection = new Matrix4f();
@@ -180,17 +218,6 @@ class EntityRenderRegistryTest {
         assertEquals(11.0F, modelViewProjection.m32(), 0.0F);
         assertThrows(NullPointerException.class, () -> context.modelView(null));
         assertThrows(NullPointerException.class, () -> context.modelViewProjection(null));
-    }
-
-    @Test
-    void contextExplainsWhyWorldMatricesAreUnavailableBeforeTheCameraExists() {
-        FrameView frame = new FrameView(1, 0, 0, 0, new Rect(0, 0, 800, 600), null, null);
-        EntityRenderContext context = new EntityRenderContext(installApi(frame), frame,
-                new BaseEntity(), 0, 0, 0, 0, 0);
-
-        assertNull(context.camera());
-        IllegalStateException failure = assertThrows(IllegalStateException.class, context::modelViewProjection);
-        assertTrue(failure.getMessage().contains("no world camera"));
     }
 
     @Test
@@ -214,6 +241,7 @@ class EntityRenderRegistryTest {
                         case "caps":
                             return caps;
                         case "frameView":
+                            if (frame == null) throw new AssertionError("unexpected frame query");
                             return frame;
                         case "toString":
                             return "test-render-api";
@@ -227,16 +255,6 @@ class EntityRenderRegistryTest {
                 });
         RenderApis.install(api);
         return api;
-    }
-
-    private static FrameView frameWithCamera() {
-        // A view that translates by (10, 20, 30) and a view-projection that also scales by two, so a test can tell
-        // which of the two a context used.
-        float[] view = new Matrix4f().identity().setTranslation(10.0F, 20.0F, 30.0F).get(new float[16]);
-        float[] viewProjection = new Matrix4f().identity().scale(2.0F).setTranslation(1.0F, 2.0F, 3.0F)
-                .get(new float[16]);
-        Camera camera = new Camera(view, viewProjection, viewProjection, new float[16], 0, 0, 0, 0, 0, 0);
-        return new FrameView(1, 0, 0, 0.5F, new Rect(0, 0, 800, 600), camera, null);
     }
 
     private static class BaseEntity extends Entity {

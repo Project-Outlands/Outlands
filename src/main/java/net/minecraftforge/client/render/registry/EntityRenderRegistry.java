@@ -22,13 +22,13 @@ import java.util.concurrent.ConcurrentMap;
  * the capability model asks of it anyway. Lookup happens on the render thread, so entries are held in a concurrent
  * map.</p>
  *
- * <p><b>Precedence and fallback.</b> While a {@link RenderApi} is installed, a registered API renderer handles the
- * entity's main draw and the legacy {@code Render#doRender} call is skipped. The dispatcher still performs the legacy
+ * <p><b>Precedence and fallback.</b> In a supported world view, the registered renderer selects whether to draw the
+ * body, hide it, or pass it to the legacy renderer. The dispatcher still performs the legacy
  * shadow, fire and debug passes.</p>
  *
  * <p><b>Where the dispatcher reaches it.</b> The patched {@code RenderManager} consults this registry for every world
  * entity, including classes that have no legacy renderer at all - an API renderer is then the only renderer there is.
- * Temporary entities used for GUI previews, icons or particles are left to the legacy path.</p>
+ * Outlines, previews and other views are left to the legacy path regardless of world membership.</p>
  *
  * <p>Lookup follows superclasses, matching the vanilla dispatcher: a renderer registered for a base entity class
  * handles its subclasses unless a subclass registers a more specific renderer.</p>
@@ -73,7 +73,12 @@ public final class EntityRenderRegistry {
         return REGISTRATIONS.remove(entityClass) != null;
     }
 
-    /** Whether an installed API currently handles this class or one of its superclasses. */
+    /** Whether there are any registrations, independent of the installed backend. */
+    public static boolean anyRegistered() {
+        return !REGISTRATIONS.isEmpty();
+    }
+
+    /** Whether there is an active candidate for this class or a superclass; selection happens per invocation. */
     public static boolean hasRenderer(Class<? extends Entity> entityClass) {
         return activeRegistration(entityClass) != null;
     }
@@ -81,17 +86,14 @@ public final class EntityRenderRegistry {
     /**
      * Dispatches one world entity to its active API renderer.
      *
-     * <p>Temporary entities used for GUI previews, icons or particles are deliberately left to the legacy
-     * renderer. Those callers reuse {@code RenderManager} with local coordinates and are not world renders.</p>
-     *
      * <p><b>Render thread only.</b> The context reads the frame, and a backend's record calls are render-thread only;
      * a caller on a worker gets whatever the backend's own guard says rather than a half-updated frame.</p>
      *
      * @return true when an API renderer handled the call; false when the caller should use its legacy path
      */
-    public static <T extends Entity> boolean render(T entity, double x, double y, double z, float yaw,
+    public static <T extends Entity> boolean render(RenderView view, T entity, double x, double y, double z, float yaw,
                                                     float partialTicks) {
-        if (entity == null || !entity.isAddedToWorld()) {
+        if (view.purpose() != RenderView.Purpose.WORLD || view.camera() == null || entity == null) {
             return false;
         }
         Registration registration = activeRegistration(entity.getClass());
@@ -100,14 +102,21 @@ public final class EntityRenderRegistry {
         }
         RenderApi api = RenderApi.get();
         FrameView frame = api.frameView();
-        EntityRenderContext context = new EntityRenderContext(api, frame, entity, x, y, z, yaw, partialTicks);
-        render(registration, context, entity);
-        return true;
+        EntityRenderContext context = new EntityRenderContext(api, frame, view, entity, x, y, z, yaw, partialTicks);
+        return render(registration, context, entity);
     }
 
     @SuppressWarnings("unchecked")
-    private static <T extends Entity> void render(Registration registration, EntityRenderContext context, T entity) {
-        ((ApiEntityRenderer<T>) registration.renderer()).render(context, entity);
+    private static <T extends Entity> boolean render(Registration registration, EntityRenderContext context, T entity) {
+        ApiEntityRenderer<T> renderer = (ApiEntityRenderer<T>) registration.renderer();
+        return switch (renderer.select(context, entity)) {
+            case DRAW -> {
+                renderer.render(context, entity);
+                yield true;
+            }
+            case HIDE -> true;
+            case PASS -> false;
+        };
     }
 
     private static void requireApi(String what) {

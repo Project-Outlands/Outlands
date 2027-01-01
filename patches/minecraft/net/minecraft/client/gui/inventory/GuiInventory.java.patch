@@ -1,0 +1,24 @@
+--- before/net/minecraft/client/gui/inventory/GuiInventory.java
++++ after/net/minecraft/client/gui/inventory/GuiInventory.java
+@@ -17,6 +17,9 @@
+ import net.minecraft.inventory.ClickType;
+ import net.minecraft.inventory.ContainerPlayer;
+ import net.minecraft.inventory.Slot;
++import net.minecraftforge.client.render.registry.RenderCall;
++import net.minecraftforge.client.render.registry.RenderCall.Entry;
++import net.minecraftforge.client.render.registry.RenderView;
+ import net.minecraftforge.fml.relauncher.Side;
+ import net.minecraftforge.fml.relauncher.SideOnly;
+ 
+@@ -137,7 +140,10 @@
+         RenderManager rendermanager = Minecraft.getMinecraft().getRenderManager();
+         rendermanager.setPlayerViewY(180.0F);
+         rendermanager.setRenderShadow(false);
+-        rendermanager.renderEntity(ent, 0.0, 0.0, 0.0, 0.0F, 1.0F, false);
++        try (RenderCall call = RenderCall.expect(Entry.ENTITY_BODY, rendermanager, ent, RenderView.PREVIEW))
++        {
++            rendermanager.renderEntity(ent, 0.0, 0.0, 0.0, 0.0F, 1.0F, false);
++        }
+         rendermanager.setRenderShadow(true);
+         ent.renderYawOffset = f;
+         ent.rotationYaw = f1;

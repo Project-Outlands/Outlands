@@ -83,6 +83,11 @@ final class FrameViewTracker {
         if (!needsCamera()) {
             return;
         }
+        camera = cameraFromGl(originX, originY, originZ, view, projection);
+    }
+
+    /** Make an immutable camera for one call without setting or advancing the frame camera. */
+    static Camera cameraFromGl(double originX, double originY, double originZ, Matrix4fc view, Matrix4fc projection) {
         // Copies, because the state these come from reuses its matrices: the camera outlives the call that made it
         // and is still the previous frame's camera in the next frame.
         Matrix4f viewCopy = new Matrix4f(view);
@@ -112,7 +117,7 @@ final class FrameViewTracker {
             positionZ += inverseView.m32();
         }
 
-        camera = new Camera(viewCopy.get(new float[16]), projectionCopy.get(new float[16]),
+        return new Camera(viewCopy.get(new float[16]), projectionCopy.get(new float[16]),
                 viewProjection.get(new float[16]), inverse.get(new float[16]),
                 originX, originY, originZ, positionX, positionY, positionZ);
     }

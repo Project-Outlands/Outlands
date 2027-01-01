@@ -18,6 +18,15 @@ import net.minecraft.item.ItemStack;
 public interface ApiEntityLayer {
 
     /**
+     * Selects this invocation before drawing. Do not submit draw commands here; only {@code render} draws.
+     * On an appended layer, both HIDE and PASS skip only this layer.
+     * Exceptions propagate; they do not request a legacy retry.
+     */
+    default RenderDecision select(EntityLayerContext context, EntityLivingBase entity, ItemStack stack) {
+        return RenderDecision.DRAW;
+    }
+
+    /**
      * Draws one layer for one entity.
      *
      * @param context the explicit render context for this dispatch

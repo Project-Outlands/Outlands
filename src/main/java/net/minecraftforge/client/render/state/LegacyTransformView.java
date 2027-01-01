@@ -50,11 +50,11 @@ public interface LegacyTransformView {
     Matrix4f modelViewProjection(Matrix4f destination);
 
     /**
-     * Reads the two raw terrain matrices into caller-owned scratch space (projection in GL clip space).
-     * Called at most once per established frame camera. Return false if unavailable or if the backend
-     * supplies its camera directly from frame state. This is a read, not a frame advance.
+     * Reads the current view and raw GL projection together into caller-owned scratch space. Used once
+     * for the first terrain camera, and once per eligible world entity batch. Return false if this
+     * backend cannot supply the active matrices. This read never advances a frame.
      */
-    default boolean readTerrainMatrices(Matrix4f view, Matrix4f projection) { return false; }
+    default boolean readViewMatrices(Matrix4f view, Matrix4f projection) { return false; }
 
     /** Returns whether a view has been installed. */
     static boolean isAvailable(@Nullable LegacyTransformView view) {

@@ -68,7 +68,7 @@ public class ClientRegistry
     /**
      * Registers a tile entity renderer that draws through the portable render API.
      *
-     * <p>The API renderer takes precedence over a legacy special renderer while a render API is installed. Registering
+     * <p>In a known world view, an installed API renderer can draw, hide or pass to a legacy special renderer. Registering
      * while no API is installed is refused by name rather than accepted and quietly ignored; a mod that wants the
      * legacy renderer to keep running there asks {@code RenderApi.get().caps()} first.</p>
      *
@@ -88,7 +88,7 @@ public class ClientRegistry
     /**
      * Registers an entity renderer that draws through the portable render API.
      *
-     * <p>The API renderer takes precedence over the legacy entity renderer while a render API is installed; the legacy
+     * <p>In a known world view, an installed API renderer can draw, hide or pass the body to the legacy renderer. The legacy
      * shadow, fire and debug passes still run. Registering while no API is installed is refused by name rather than
      * accepted and quietly ignored. An entity class with no legacy renderer is dispatched here too, so an API
      * renderer can be the only renderer an entity has.</p>
@@ -140,8 +140,8 @@ public class ClientRegistry
     /**
      * Registers a layer that draws this item, through the portable render API, while it is worn in an armor slot.
      *
-     * <p>While a render API is installed the layer draws the slot and the item's legacy armor model is not asked
-     * for. Registering while no API is installed is refused by name rather than accepted and quietly ignored.</p>
+     * <p>In a known world view the layer can draw the slot, hide it or pass to the legacy armor piece, for any
+     * living wearer. Registering while no API is installed is refused by name rather than accepted and quietly ignored.</p>
      *
      * @param item  the item whose legacy armor model and texture this layer replaces
      * @param layer the layer to call
@@ -165,7 +165,8 @@ public class ClientRegistry
 
     /**
      * Registers a layer drawn through the portable render API after every layer the renderer has, on entities of
-     * this class and its subclasses.
+     * this class and its subclasses. In a known world view each appended layer selects independently; skipping a
+     * layer does not suppress the body or any other layer.
      *
      * @param entityClass the entity class to register for
      * @param layer       the layer to call

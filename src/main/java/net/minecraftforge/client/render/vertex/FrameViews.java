@@ -1,11 +1,13 @@
 package net.minecraftforge.client.render.vertex;
 
 import net.minecraft.entity.Entity;
+import net.minecraftforge.client.render.api.Camera;
 import net.minecraftforge.client.render.api.FrameView;
 import net.minecraftforge.client.render.state.RenderState;
 
 import org.joml.Matrix4f;
 import org.joml.Matrix4fc;
+import org.jspecify.annotations.Nullable;
 
 import java.util.function.Supplier;
 
@@ -41,12 +43,19 @@ public final class FrameViews {
 
     /** Called at terrain-layer entry. Do not query the matrix stacks again for later layers or secondary views. */
     public static void captureTerrainCamera(Entity viewer, double partialTicks) {
-        if (TRACKER.needsCamera() && RenderState.legacyTransform().readTerrainMatrices(TERRAIN_VIEW, TERRAIN_PROJECTION)) {
+        if (TRACKER.needsCamera() && RenderState.legacyTransform().readViewMatrices(TERRAIN_VIEW, TERRAIN_PROJECTION)) {
             camera(viewer.lastTickPosX + (viewer.posX - viewer.lastTickPosX) * partialTicks,
                     viewer.lastTickPosY + (viewer.posY - viewer.lastTickPosY) * partialTicks,
                     viewer.lastTickPosZ + (viewer.posZ - viewer.lastTickPosZ) * partialTicks,
                     TERRAIN_VIEW, TERRAIN_PROJECTION);
         }
+    }
+
+    /** Samples the actual entry matrices of a known world draw. Separate from the first terrain camera:
+     * this never updates the frame clock or its current/previous camera. Render thread only. */
+    public static @Nullable Camera captureWorldCamera(double originX, double originY, double originZ) {
+        if (!RenderState.legacyTransform().readViewMatrices(TERRAIN_VIEW, TERRAIN_PROJECTION)) return null;
+        return FrameViewTracker.cameraFromGl(originX, originY, originZ, TERRAIN_VIEW, TERRAIN_PROJECTION);
     }
 
     /**

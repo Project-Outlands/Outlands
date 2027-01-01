@@ -4,7 +4,6 @@ import net.minecraft.entity.EntityLivingBase;
 import net.minecraft.inventory.EntityEquipmentSlot;
 import net.minecraft.item.Item;
 import net.minecraft.item.ItemStack;
-import net.minecraftforge.client.render.api.Camera;
 import net.minecraftforge.client.render.api.CapabilityGroup;
 import net.minecraftforge.client.render.api.FrameView;
 import net.minecraftforge.client.render.api.RenderApi;
@@ -29,9 +28,8 @@ import java.util.concurrent.CopyOnWriteArrayList;
  * <b>requires an installed API</b>: registering while no backend offers one is refused by name, rather than accepted
  * and then quietly ignored. Lookup happens on the render thread, so entries are held in concurrent collections.</p>
  *
- * <p><b>Precedence and fallback.</b> While a {@link RenderApi} is installed, an armor layer registered for an item
- * draws that item's slot and the legacy armor piece is skipped; the renderer keeps asking for it and is answered
- * by this registry before it binds a texture or builds a model. Appended layers run after every layer the renderer
+ * <p><b>Precedence and fallback.</b> In a supported world view, an armor layer selects whether to draw the item's
+ * slot, hide it, or leave it to the legacy armor piece. Appended layers run after every layer the renderer
  * has, most specific class first. A layer needs the transform the legacy renderer is in: where the backend cannot
  * report one, nothing is dispatched and the legacy layer keeps drawing.</p>
  *
@@ -45,6 +43,11 @@ public final class EntityLayerRegistry {
             new ConcurrentHashMap<>();
 
     private EntityLayerRegistry() {}
+
+    /** Whether there are any registrations, independent of the installed backend. */
+    public static boolean anyRegistered() {
+        return !ARMOR.isEmpty() || !APPENDED.isEmpty();
+    }
 
     /**
      * Registers the layer that draws this item while it is worn in an armor slot.
@@ -74,7 +77,7 @@ public final class EntityLayerRegistry {
         return ARMOR.remove(item) != null;
     }
 
-    /** Whether an installed API currently draws this item in its armor slot. */
+    /** Whether there is an armor candidate for this item with the current API; selection happens per slot. */
     public static boolean hasArmor(Item item) {
         return item != null && RenderApis.isInstalled() && ARMOR.containsKey(item);
     }
@@ -89,7 +92,7 @@ public final class EntityLayerRegistry {
      * @throws IllegalArgumentException if the class is not a living entity class, or this layer is already
      *                                  registered for it
      */
-    public static void registerAppended(Class<? extends EntityLivingBase> entityClass, ApiEntityLayer layer) {
+    public static synchronized void registerAppended(Class<? extends EntityLivingBase> entityClass, ApiEntityLayer layer) {
         Objects.requireNonNull(entityClass, "entityClass");
         Objects.requireNonNull(layer, "layer");
         if (!EntityLivingBase.class.isAssignableFrom(entityClass)) {
@@ -109,11 +112,17 @@ public final class EntityLayerRegistry {
      *
      * @return whether there was one
      */
-    public static boolean unregisterAppended(Class<? extends EntityLivingBase> entityClass, ApiEntityLayer layer) {
+    public static synchronized boolean unregisterAppended(Class<? extends EntityLivingBase> entityClass, ApiEntityLayer layer) {
         Objects.requireNonNull(entityClass, "entityClass");
         Objects.requireNonNull(layer, "layer");
         List<ApiEntityLayer> layers = APPENDED.get(entityClass);
-        return layers != null && layers.remove(layer);
+        if (layers == null || !layers.remove(layer)) {
+            return false;
+        }
+        if (layers.isEmpty()) {
+            APPENDED.remove(entityClass);
+        }
+        return true;
     }
 
     /** Whether an installed API currently has appended layers for this class or one of its superclasses. */
@@ -131,20 +140,30 @@ public final class EntityLayerRegistry {
     public static boolean renderArmor(EntityLivingBase entity, ItemStack stack, EntityEquipmentSlot slot,
                                       float limbSwing, float limbSwingAmount, float partialTicks, float ageInTicks,
                                       float netHeadYaw, float headPitch, float scale) {
-        if (entity == null || stack == null || stack.isEmpty() || !RenderApis.isInstalled()) {
+        if (entity == null || ARMOR.isEmpty() || stack == null) {
+            return false;
+        }
+        RenderView view = RenderView.forLayer(entity);
+        if (view.purpose() != RenderView.Purpose.WORLD || view.camera() == null || stack.isEmpty() || !RenderApis.isInstalled()) {
             return false;
         }
         ApiEntityLayer layer = ARMOR.get(stack.getItem());
         if (layer == null) {
             return false;
         }
-        EntityLayerContext context = context(entity, slot, limbSwing, limbSwingAmount, partialTicks, ageInTicks,
+        EntityLayerContext context = context(view, entity, slot, limbSwing, limbSwingAmount, partialTicks, ageInTicks,
                 netHeadYaw, headPitch, scale);
         if (context == null) {
             return false;
         }
-        layer.render(context, entity, stack);
-        return true;
+        return switch (layer.select(context, entity, stack)) {
+            case DRAW -> {
+                layer.render(context, entity, stack);
+                yield true;
+            }
+            case HIDE -> true;
+            case PASS -> false;
+        };
     }
 
     /**
@@ -152,27 +171,38 @@ public final class EntityLayerRegistry {
      *
      * <p><b>Render thread only.</b> The context reads the frame and the backend's transform.</p>
      *
-     * @return true when at least one API layer ran; false when the caller has nothing to wait for
+     * @return whether at least one appended layer drew; this never decides ownership of the body
      */
     public static boolean renderAppended(EntityLivingBase entity, float limbSwing, float limbSwingAmount,
                                          float partialTicks, float ageInTicks, float netHeadYaw, float headPitch,
                                          float scale) {
-        if (entity == null || !RenderApis.isInstalled()) {
+        if (entity == null || APPENDED.isEmpty()) {
+            return false;
+        }
+        RenderView view = RenderView.forLayer(entity);
+        if (view.purpose() != RenderView.Purpose.WORLD || view.camera() == null || !RenderApis.isInstalled()) {
             return false;
         }
         List<ApiEntityLayer> layers = activeAppended(entity.getClass());
         if (layers.isEmpty()) {
             return false;
         }
-        EntityLayerContext context = context(entity, null, limbSwing, limbSwingAmount, partialTicks, ageInTicks,
+        EntityLayerContext context = context(view, entity, null, limbSwing, limbSwingAmount, partialTicks, ageInTicks,
                 netHeadYaw, headPitch, scale);
         if (context == null) {
             return false;
         }
+        boolean drew = false;
         for (ApiEntityLayer layer : layers) {
-            layer.render(context, entity, ItemStack.EMPTY);
+            switch (layer.select(context, entity, ItemStack.EMPTY)) {
+                case DRAW -> {
+                    layer.render(context, entity, ItemStack.EMPTY);
+                    drew = true;
+                }
+                case HIDE, PASS -> { /* Skip only this layer. */ }
+            }
         }
-        return true;
+        return drew;
     }
 
     /**
@@ -180,7 +210,7 @@ public final class EntityLayerRegistry {
      * A layer drawn without that transform would float at the origin, so the legacy layer keeps its slot instead.
      */
     @Nullable
-    private static EntityLayerContext context(EntityLivingBase entity, @Nullable EntityEquipmentSlot slot,
+    private static EntityLayerContext context(RenderView view, EntityLivingBase entity, @Nullable EntityEquipmentSlot slot,
                                               float limbSwing, float limbSwingAmount, float partialTicks,
                                               float ageInTicks, float netHeadYaw, float headPitch, float scale) {
         LegacyTransformView transform = RenderState.legacyTransform();
@@ -189,21 +219,12 @@ public final class EntityLayerRegistry {
         }
         RenderApi api = RenderApi.get();
         FrameView frame = api.frameView();
-        double x = 0;
-        double y = 0;
-        double z = 0;
-        Camera camera = frame.camera();
-        if (camera != null) {
-            float[] relative = camera.relative(
-                    entity.lastTickPosX + (entity.posX - entity.lastTickPosX) * partialTicks,
-                    entity.lastTickPosY + (entity.posY - entity.lastTickPosY) * partialTicks,
-                    entity.lastTickPosZ + (entity.posZ - entity.lastTickPosZ) * partialTicks);
-            x = relative[0];
-            y = relative[1];
-            z = relative[2];
-        }
-        return new EntityLayerContext(api, frame, entity, x, y, z, partialTicks, limbSwing, limbSwingAmount,
-                ageInTicks, netHeadYaw, headPitch, scale, slot,
+        float[] relative = view.camera().relative(
+                entity.lastTickPosX + (entity.posX - entity.lastTickPosX) * partialTicks,
+                entity.lastTickPosY + (entity.posY - entity.lastTickPosY) * partialTicks,
+                entity.lastTickPosZ + (entity.posZ - entity.lastTickPosZ) * partialTicks);
+        return new EntityLayerContext(api, frame, view, entity, relative[0], relative[1], relative[2], partialTicks,
+                limbSwing, limbSwingAmount, ageInTicks, netHeadYaw, headPitch, scale, slot,
                 transform.modelView(new Matrix4f()), transform.modelViewProjection(new Matrix4f()));
     }
 

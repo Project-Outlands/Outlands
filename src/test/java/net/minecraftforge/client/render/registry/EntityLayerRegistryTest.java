@@ -7,11 +7,9 @@ import net.minecraft.item.Item;
 import net.minecraft.item.ItemStack;
 import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.util.EnumHandSide;
-import net.minecraftforge.client.render.api.Camera;
 import net.minecraftforge.client.render.api.CapabilityGroup;
 import net.minecraftforge.client.render.api.Caps;
 import net.minecraftforge.client.render.api.FrameView;
-import net.minecraftforge.client.render.api.Rect;
 import net.minecraftforge.client.render.api.RenderApi;
 import net.minecraftforge.client.render.api.RenderApis;
 import net.minecraftforge.client.render.api.UnsupportedCapability;
@@ -29,6 +27,8 @@ import java.util.List;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
 
+import static net.minecraftforge.client.render.registry.RegistryViews.frameWithCamera;
+import static net.minecraftforge.client.render.registry.RegistryViews.worldView;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -74,7 +74,7 @@ class EntityLayerRegistryTest {
         assertFalse(EntityLayerRegistry.hasAppended(TestLiving.class));
         assertFalse(EntityLayerRegistry.renderArmor(new TestLiving(), new ItemStack(new Item()),
                 EntityEquipmentSlot.FEET, 0, 0, 0, 0, 0, 0, 0));
-        assertFalse(EntityLayerRegistry.renderAppended(new TestLiving(), 0, 0, 0, 0, 0, 0, 0));
+        assertFalse(renderAppendedInWorld(new TestLiving()));
     }
 
     @Test
@@ -101,15 +101,17 @@ class EntityLayerRegistryTest {
 
         assertTrue(EntityLayerRegistry.hasArmor(boots));
         assertFalse(EntityLayerRegistry.hasArmor(helmet));
-        assertTrue(EntityLayerRegistry.renderArmor(wearer, new ItemStack(boots), EntityEquipmentSlot.FEET,
-                0, 0, 0, 0, 0, 0, 0));
-        assertFalse(EntityLayerRegistry.renderArmor(wearer, new ItemStack(helmet), EntityEquipmentSlot.HEAD,
-                0, 0, 0, 0, 0, 0, 0), "another item's slot belongs to its legacy armor piece");
-        assertFalse(EntityLayerRegistry.renderArmor(wearer, ItemStack.EMPTY, EntityEquipmentSlot.FEET,
-                0, 0, 0, 0, 0, 0, 0));
-        assertFalse(EntityLayerRegistry.renderArmor(null, new ItemStack(boots), EntityEquipmentSlot.FEET,
-                0, 0, 0, 0, 0, 0, 0));
-        assertEquals(1, drawn.size());
+        try (RenderView.LayerScope ignored = RenderView.layers(wearer, worldView())) {
+            assertTrue(EntityLayerRegistry.renderArmor(wearer, new ItemStack(boots), EntityEquipmentSlot.FEET,
+                    0, 0, 0, 0, 0, 0, 0));
+            assertFalse(EntityLayerRegistry.renderArmor(wearer, new ItemStack(helmet), EntityEquipmentSlot.HEAD,
+                    0, 0, 0, 0, 0, 0, 0), "another item's slot belongs to its legacy armor piece");
+            assertFalse(EntityLayerRegistry.renderArmor(wearer, ItemStack.EMPTY, EntityEquipmentSlot.FEET,
+                    0, 0, 0, 0, 0, 0, 0));
+            assertFalse(EntityLayerRegistry.renderArmor(null, new ItemStack(boots), EntityEquipmentSlot.FEET,
+                    0, 0, 0, 0, 0, 0, 0));
+            assertEquals(1, drawn.size());
+        }
         assertSame(boots, drawn.get(0).getItem());
 
         assertThrows(IllegalArgumentException.class,
@@ -143,19 +145,24 @@ class EntityLayerRegistryTest {
         entity.posZ = 7;
         ItemStack stack = new ItemStack(boots);
 
-        assertTrue(EntityLayerRegistry.renderArmor(entity, stack, EntityEquipmentSlot.FEET,
-                1.0F, 2.0F, 0.5F, 3.0F, 4.0F, 5.0F, 0.0625F));
+        RenderView view = worldView();
+        try (RenderView.LayerScope ignored = RenderView.layers(entity, view)) {
+            assertTrue(EntityLayerRegistry.renderArmor(entity, stack, EntityEquipmentSlot.FEET,
+                    1.0F, 2.0F, 0.5F, 3.0F, 4.0F, 5.0F, 0.0625F));
+        }
 
         EntityLayerContext context = seen.get();
         assertSame(api, context.api());
         assertSame(frame, context.frame());
+        assertSame(view, context.view());
+        assertSame(view.camera(), context.camera());
         assertSame(entity, context.entity());
         assertSame(entity, seenEntity.get());
         assertSame(stack, seenStack.get());
         assertEquals(EntityEquipmentSlot.FEET, context.slot());
-        assertEquals(1.5, context.x(), 1.0e-6, "the camera-relative position is interpolated by the partial ticks");
-        assertEquals(4.0, context.y(), 1.0e-6);
-        assertEquals(7.0, context.z(), 1.0e-6);
+        assertEquals(-18.5, context.x(), 1.0e-6, "the camera-relative position is interpolated by the partial ticks");
+        assertEquals(-26.0, context.y(), 1.0e-6);
+        assertEquals(-33.0, context.z(), 1.0e-6);
         assertEquals(0.5F, context.partialTicks());
         assertEquals(1.0F, context.limbSwing());
         assertEquals(2.0F, context.limbSwingAmount());
@@ -176,15 +183,15 @@ class EntityLayerRegistryTest {
         EntityLayerRegistry.registerAppended(SubLiving.class, sub);
 
         assertTrue(EntityLayerRegistry.hasAppended(TestLiving.class));
-        assertTrue(EntityLayerRegistry.renderAppended(new SubLiving(), 0, 0, 0, 0, 0, 0, 0));
+        assertTrue(renderAppendedInWorld(new SubLiving()));
         assertEquals(List.of("sub", "base"), order);
 
         order.clear();
-        assertTrue(EntityLayerRegistry.renderAppended(new TestLiving(), 0, 0, 0, 0, 0, 0, 0));
+        assertTrue(renderAppendedInWorld(new TestLiving()));
         assertEquals(List.of("base"), order);
 
         order.clear();
-        assertFalse(EntityLayerRegistry.renderAppended(new OtherLiving(), 0, 0, 0, 0, 0, 0, 0));
+        assertFalse(renderAppendedInWorld(new OtherLiving()));
         assertTrue(order.isEmpty());
     }
 
@@ -198,9 +205,11 @@ class EntityLayerRegistryTest {
         assertThrows(IllegalArgumentException.class,
                 () -> EntityLayerRegistry.registerAppended(TestLiving.class, layer));
 
+        assertTrue(EntityLayerRegistry.anyRegistered());
         assertTrue(EntityLayerRegistry.unregisterAppended(TestLiving.class, layer));
+        assertFalse(EntityLayerRegistry.anyRegistered());
         assertFalse(EntityLayerRegistry.unregisterAppended(TestLiving.class, layer));
-        assertFalse(EntityLayerRegistry.renderAppended(new SubLiving(), 0, 0, 0, 0, 0, 0, 0),
+        assertFalse(renderAppendedInWorld(new SubLiving()),
                 "a layer removed from the base class no longer reaches its subclasses");
     }
 
@@ -215,10 +224,13 @@ class EntityLayerRegistryTest {
             throw new AssertionError("a layer without a transform would be drawn at the origin");
         });
 
+        TestLiving entity = new TestLiving();
         assertTrue(EntityLayerRegistry.hasArmor(boots));
-        assertFalse(EntityLayerRegistry.renderArmor(new TestLiving(), new ItemStack(boots), EntityEquipmentSlot.FEET,
-                0, 0, 0, 0, 0, 0, 0));
-        assertFalse(EntityLayerRegistry.renderAppended(new TestLiving(), 0, 0, 0, 0, 0, 0, 0));
+        try (RenderView.LayerScope ignored = RenderView.layers(entity, worldView())) {
+            assertFalse(EntityLayerRegistry.renderArmor(entity, new ItemStack(boots), EntityEquipmentSlot.FEET,
+                    0, 0, 0, 0, 0, 0, 0));
+        }
+        assertFalse(renderAppendedInWorld(new TestLiving()));
     }
 
     @Test
@@ -229,7 +241,7 @@ class EntityLayerRegistryTest {
         AtomicReference<EntityLayerContext> seen = new AtomicReference<>();
         EntityLayerRegistry.registerAppended(TestLiving.class, (context, entity, stack) -> seen.set(context));
 
-        assertTrue(EntityLayerRegistry.renderAppended(new TestLiving(), 0, 0, 0, 0, 0, 0, 0));
+        assertTrue(renderAppendedInWorld(new TestLiving()));
 
         EntityLayerContext context = seen.get();
         assertNull(context.slot(), "an appended layer replaces no slot");
@@ -253,6 +265,50 @@ class EntityLayerRegistryTest {
     }
 
     @Test
+    void nonPlayerArmorCanPassOrHideButNeitherDecisionConsumesOtherAppendedLayers() {
+        installApi(frameWithCamera());
+        installTransform();
+        TestLiving wearer = new TestLiving();
+        Item boots = new Item();
+        ItemStack stack = new ItemStack(boots);
+        AtomicReference<RenderDecision> choice = new AtomicReference<>(RenderDecision.PASS);
+        ApiEntityLayer layer = new ApiEntityLayer() {
+            @Override
+            public RenderDecision select(EntityLayerContext context, EntityLivingBase entity, ItemStack item) {
+                assertSame(wearer, entity);
+                return choice.get();
+            }
+
+            @Override
+            public void render(EntityLayerContext context, EntityLivingBase entity, ItemStack item) {
+                throw new AssertionError("PASS and HIDE never draw");
+            }
+        };
+        EntityLayerRegistry.registerArmor(boots, layer);
+        EntityLayerRegistry.registerAppended(TestLiving.class, layer);
+        try (RenderView.LayerScope ignored = RenderView.layers(wearer, worldView())) {
+            for (RenderDecision skip : List.of(RenderDecision.PASS, RenderDecision.HIDE)) {
+                choice.set(skip);
+                assertEquals(skip == RenderDecision.HIDE, EntityLayerRegistry.renderArmor(wearer, stack,
+                        EntityEquipmentSlot.FEET, 0, 0, 0, 0, 0, 0, 0));
+                assertFalse(EntityLayerRegistry.renderAppended(wearer, 0, 0, 0, 0, 0, 0, 0));
+            }
+            List<EntityLivingBase> draws = new ArrayList<>();
+            EntityLayerRegistry.registerAppended(TestLiving.class, (c, e, s) -> draws.add(e));
+            assertTrue(EntityLayerRegistry.renderAppended(wearer, 0, 0, 0, 0, 0, 0, 0));
+            assertEquals(List.of(wearer), draws);
+        }
+        installApi(null);
+        for (RenderView view : List.of(RenderView.PREVIEW, RenderView.OUTLINE, RenderView.OTHER)) {
+            try (RenderView.LayerScope ignored = RenderView.layers(wearer, view)) {
+                assertFalse(EntityLayerRegistry.renderArmor(wearer, stack, EntityEquipmentSlot.FEET,
+                        0, 0, 0, 0, 0, 0, 0));
+                assertFalse(EntityLayerRegistry.renderAppended(wearer, 0, 0, 0, 0, 0, 0, 0));
+            }
+        }
+    }
+
+    @Test
     void registrationRejectsNullsAndNonLivingClasses() {
         installApi(frameWithCamera());
 
@@ -263,6 +319,12 @@ class EntityLayerRegistryTest {
         assertThrows(NullPointerException.class, () -> EntityLayerRegistry.registerAppended(TestLiving.class, null));
         assertThrows(IllegalArgumentException.class,
                 () -> EntityLayerRegistry.registerAppended((Class) String.class, (c, e, s) -> {}));
+    }
+
+    private static boolean renderAppendedInWorld(EntityLivingBase entity) {
+        try (RenderView.LayerScope ignored = RenderView.layers(entity, worldView())) {
+            return EntityLayerRegistry.renderAppended(entity, 0, 0, 0, 0, 0, 0, 0);
+        }
     }
 
     private static void installTransform() {
@@ -290,6 +352,7 @@ class EntityLayerRegistryTest {
                         case "caps":
                             return caps;
                         case "frameView":
+                            if (frame == null) throw new AssertionError("unexpected frame query");
                             return frame;
                         case "toString":
                             return "test-render-api";
@@ -303,14 +366,6 @@ class EntityLayerRegistryTest {
                 });
         RenderApis.install(api);
         return api;
-    }
-
-    private static FrameView frameWithCamera() {
-        float[] view = new Matrix4f().identity().setTranslation(10.0F, 20.0F, 30.0F).get(new float[16]);
-        float[] viewProjection = new Matrix4f().identity().scale(2.0F).setTranslation(1.0F, 2.0F, 3.0F)
-                .get(new float[16]);
-        Camera camera = new Camera(view, viewProjection, viewProjection, new float[16], 0, 0, 0, 0, 0, 0);
-        return new FrameView(1, 0, 0, 0.5F, new Rect(0, 0, 800, 600), camera, null);
     }
 
     /** The parts every living entity in this test needs; the classes below differ only in who they extend. */
