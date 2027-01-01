@@ -735,7 +735,9 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
             GL11.glDisable(GL11.GL_CULL_FACE);
         } else {
             GL11.glEnable(GL11.GL_CULL_FACE);
-            GL11.glFrontFace(flipY ? GL11.GL_CW : GL11.GL_CCW);
+            // A front face in Y-down API coordinates has negative signed area. The shader
+            // reflects Y for native targets (GL CCW), but leaves top-first API images alone (GL CW).
+            GL11.glFrontFace(flipY ? GL11.GL_CCW : GL11.GL_CW);
             GL11.glCullFace(call.cull() == Cull.FRONT ? GL11.GL_FRONT : GL11.GL_BACK);
         }
 

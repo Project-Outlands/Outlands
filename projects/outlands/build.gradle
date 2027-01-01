@@ -270,6 +270,17 @@ def mcpVersion = props.mcp_version
 def macFirstThreadArgs = System.getProperty('os.name').toLowerCase(Locale.ROOT).contains('mac')
     ? ['-XstartOnFirstThread'] : []
 
+// Opt-in: unit tests and packaging do not require a window system or GL driver.
+tasks.register('glPixelChecks', JavaExec) {
+    group = 'verification'
+    description = 'Read back pixels from an SDL OpenGL compatibility context (--args=2.1 or --args=4.6)'
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'net.minecraftforge.client.render.gl.GlPixelChecks'
+    jvmArgs macFirstThreadArgs + ['--enable-native-access=ALL-UNNAMED']
+    workingDir = layout.buildDirectory.dir('gl-pixel-checks').get().asFile
+    doFirst { workingDir.mkdirs() }
+}
+
 // The asset index id comes from the version json inside the mcp metadata zip
 def assetIndex = providers.provider {
     def zip = new ZipFile(mcpBase.metadata.get())

@@ -76,6 +76,14 @@ afterwards, untouched by `clean` - and only the client run depends on it.
 | `-PassetsRepo=<url>` | Object host, defaults to `https://resources.download.minecraft.net/` |
 | `-PassetsConnections=<n>` | Parallel downloads, default 8 |
 
+### GL pixel checks
+
+After `setup`, run `./gradlew :outlands:glPixelChecks --args=4.6` for a real OpenGL compatibility context. This
+opt-in check reads pixels from the window and a named render target; `test` and `build` need no GL driver. On
+a headless Linux host with Mesa, set `SDL_VIDEO_DRIVER=offscreen EGL_PLATFORM=surfaceless LIBGL_ALWAYS_SOFTWARE=1`.
+To exercise the minimum context on Mesa, also set `MESA_GL_VERSION_OVERRIDE=2.1 MESA_GLSL_VERSION_OVERRIDE=120`
+and pass `--args=2.1`. A missing or different context fails the check rather than skipping it.
+
 ## Repository layout
 
 | Path | Contents |

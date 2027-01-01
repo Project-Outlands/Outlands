@@ -1,0 +1,142 @@
+package net.minecraftforge.client.render.gl;
+
+import net.minecraft.client.renderer.vertex.DefaultVertexFormats;
+import net.minecraftforge.client.render.api.Blend;
+import net.minecraftforge.client.render.api.Cull;
+import net.minecraftforge.client.render.api.Depth;
+import net.minecraftforge.client.render.api.DrawCall;
+import net.minecraftforge.client.render.api.IndexType;
+import net.minecraftforge.client.render.api.Mesh;
+import net.minecraftforge.client.render.api.MeshDesc;
+import net.minecraftforge.client.render.api.Pass;
+import net.minecraftforge.client.render.api.PassDesc;
+import net.minecraftforge.client.render.api.Program;
+import net.minecraftforge.client.render.api.ProgramDesc;
+import net.minecraftforge.client.render.api.RenderApi;
+import net.minecraftforge.client.render.api.Stage;
+import net.minecraftforge.client.render.api.Target;
+import net.minecraftforge.client.render.api.TargetDesc;
+import net.minecraftforge.client.render.api.Texture;
+import net.minecraftforge.client.render.api.TextureDesc;
+import net.minecraftforge.client.render.api.TextureFormat;
+import net.minecraftforge.client.render.api.Topology;
+import net.minecraftforge.client.render.vertex.ClipSpaces;
+import net.minecraftforge.client.render.vertex.FrameViews;
+import net.minecraftforge.client.render.vertex.VertexLayout;
+import net.minecraftforge.common.ForgeEarlyConfig;
+import org.joml.Matrix4f;
+import org.lwjgl.opengl.Display;
+import org.lwjgl.opengl.DisplayMode;
+import org.lwjgl.opengl.GL;
+import top.outlands.foundation.boot.MainThreadExecutor;
+
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.FutureTask;
+
+import static org.lwjgl.opengl.GL11.*;
+
+/** Opt-in real-driver tests. Run with :outlands:glPixelChecks, not the ordinary unit test task. */
+public final class GlPixelChecks {
+    private static final int SIZE = 32;
+    private static final int BLACK = 0x000000, WHITE = 0xFFFFFF;
+
+    public static void main(String[] args) throws Exception {
+        String profile = args.length == 0 ? "4.6" : args[0];
+        if (args.length > 1 || !(profile.equals("4.6") || profile.equals("2.1"))) {
+            throw new IllegalArgumentException("Expected a GL compatibility version: 2.1 or 4.6");
+        }
+        // SDL creates the window on the first thread. Propagate failures on the render thread to Gradle.
+        FutureTask<Void> checks = new FutureTask<>(() -> run(profile), null);
+        MainThreadExecutor.start("gl-pixel-checks", checks);
+        checks.get();
+    }
+
+    private static void run(String profile) {
+        boolean legacy = profile.equals("2.1");
+        ForgeEarlyConfig.openglVersionMajor = legacy ? 2 : 4;
+        ForgeEarlyConfig.openglVersionMinor = legacy ? 1 : 6;
+        ForgeEarlyConfig.openglCompatProfile = true;
+        Display.setDisplayMode(new DisplayMode(SIZE, SIZE));
+        Display.create();
+        try {
+            String version = glGetString(GL_VERSION);
+            System.out.println("GL pixel checks: " + version + " / " + glGetString(GL_RENDERER));
+            if (version == null || !version.startsWith(profile) || GL.getCapabilities().forwardCompatible) {
+                throw new AssertionError("Expected a " + profile + " compatibility context, got " + version);
+            }
+            glViewport(0, 0, SIZE, SIZE);
+            FrameViews.beginFrame(SIZE, SIZE);
+            RenderApi api = RenderApi.get();
+            List<String> failures = new ArrayList<>();
+            try (Texture color = api.texture(TextureDesc.of(SIZE, SIZE, TextureFormat.RGBA8_UNORM));
+                 Target target = api.target(TargetDesc.color(color))) {
+                for (PassDesc desc : List.of(PassDesc.current(), PassDesc.clearing(target, color, 0, 0, 0, 1, null))) {
+                    try (Pass pass = api.pass(desc)) {
+                        winding(api, pass, failures);
+                    }
+                }
+            }
+            int error = glGetError();
+            if (error != GL_NO_ERROR) failures.add("GL error 0x" + Integer.toHexString(error));
+            if (!failures.isEmpty()) throw new AssertionError(String.join("\n", failures));
+            System.out.println("PASS front-face pixels: fullscreen and model on window and named target");
+        } finally {
+            Display.destroy();
+        }
+    }
+
+    private static void winding(RenderApi api, Pass pass, List<String> failures) {
+        VertexLayout positions = VertexLayout.of(DefaultVertexFormats.POSITION);
+        VertexLayout model = VertexLayout.of(DefaultVertexFormats.OLDMODEL_POSITION_TEX_NORMAL);
+        String vertex = "#version 150\nin vec3 position;\nvoid main() { gl_Position = vec4(position, 1.0); }";
+        String fragment = "#version 150\nout vec4 fragColor;\nvoid main() { fragColor = vec4(1.0); }";
+        try (Program program = api.program(new ProgramDesc(Map.of(Stage.VERTEX, vertex, Stage.FRAGMENT, fragment), positions));
+             Mesh unused = api.mesh(new MeshDesc(positions, IndexType.NONE, Topology.TRIANGLES));
+             Mesh faces = api.mesh(new MeshDesc(model, IndexType.NONE, Topology.TRIANGLES));
+             Texture white = api.texture(TextureDesc.of(1, 1, TextureFormat.RGBA8_UNORM))) {
+            String where = pass.desc().target() == null ? "window" : "named target";
+            clear();
+            api.fullscreenPass(pass, DrawCall.of(program, null, unused).noDepth());
+            expectPair(where + " fullscreen BACK", WHITE, WHITE, failures);
+
+            // In the model's GL (Y-up) coordinates the left triangle is CCW, the right CW.
+            // Use the same GL-to-API clip conversion as a model drawn with the terrain camera.
+            ByteBuffer vertices = ByteBuffer.allocateDirect(6 * model.stride()).order(ByteOrder.nativeOrder());
+            for (float[] xy : new float[][] {{-1, -1}, {0, -1}, {-.5f, 1}, {0, -1}, {.5f, 1}, {1, -1}}) {
+                vertices.putFloat(xy[0]).putFloat(xy[1]).putFloat(0).putFloat(0).putFloat(0)
+                        .put((byte) 0).put((byte) 0).put((byte) 127).put((byte) 0);
+            }
+            faces.upload(vertices.flip(), null);
+            white.upload(ByteBuffer.allocateDirect(4).putInt(-1).flip(), 0);
+            for (Cull cull : Cull.values()) {
+                clear();
+                api.modelRender().draw(pass, faces, white, ClipSpaces.GL_TO_API, new Matrix4f(), WHITE,
+                        Blend.REPLACE, Depth.OFF, 1, cull);
+                expectPair(where + " model " + cull, cull == Cull.FRONT ? BLACK : WHITE,
+                        cull == Cull.BACK ? BLACK : WHITE, failures);
+            }
+        }
+    }
+
+    private static void clear() {
+        glClearColor(0, 0, 0, 1);
+        glClear(GL_COLOR_BUFFER_BIT);
+    }
+
+    private static void expectPair(String label, int left, int right, List<String> failures) {
+        int a = rgb(SIZE / 4), b = rgb(3 * SIZE / 4);
+        if (a != left || b != right) {
+            failures.add("%s: expected RGB %06x/%06x, got %06x/%06x".formatted(label, left, right, a, b));
+        }
+    }
+
+    private static int rgb(int x) {
+        ByteBuffer pixel = ByteBuffer.allocateDirect(4);
+        glReadPixels(x, SIZE / 2, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, pixel);
+        return pixel.getInt(0) >>> 8; // read RGBA bytes, ignore the window's optional alpha channel
+    }
+}
