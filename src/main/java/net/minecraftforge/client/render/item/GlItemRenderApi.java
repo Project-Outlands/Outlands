@@ -11,7 +11,6 @@ import net.minecraft.client.renderer.vertex.DefaultVertexFormats;
 import net.minecraft.client.renderer.vertex.VertexFormat;
 import net.minecraft.client.resources.IResourceManager;
 import net.minecraft.client.resources.IResourceManagerReloadListener;
-import net.minecraft.client.resources.IReloadableResourceManager;
 import net.minecraft.entity.EntityLivingBase;
 import net.minecraft.item.Item;
 import net.minecraft.item.ItemStack;
@@ -36,6 +35,7 @@ import net.minecraftforge.client.render.api.Texture;
 import net.minecraftforge.client.render.api.Topology;
 import net.minecraftforge.client.render.api.Uniforms;
 import net.minecraftforge.client.render.vertex.VertexLayout;
+import net.minecraftforge.client.resource.ResourceReloadVersion;
 import org.apache.commons.lang3.tuple.Pair;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -78,7 +78,8 @@ public final class GlItemRenderApi implements ItemRenderApi, IResourceManagerRel
     private final ItemMeshCache cache = new ItemMeshCache();
     private Program program;
     private Texture texture;
-    private boolean registered;
+    private ResourceReloadVersion reloads;
+    private boolean closed;
 
     public GlItemRenderApi(RenderApi api) {
         this.api = api;
@@ -86,7 +87,7 @@ public final class GlItemRenderApi implements ItemRenderApi, IResourceManagerRel
 
     @Override
     public boolean isAvailable() {
-        return api.caps().supports(CapabilityGroup.ITEM_EFFECT);
+        return !closed && api.caps().supports(CapabilityGroup.ITEM_EFFECT);
     }
 
     @Override
@@ -311,24 +312,32 @@ public final class GlItemRenderApi implements ItemRenderApi, IResourceManagerRel
     }
 
     private void ensureRegistered() {
-        if (registered) return;
-        synchronized (this) {
-            if (registered) return;
-            if (Minecraft.getMinecraft().getResourceManager() instanceof IReloadableResourceManager manager) {
-                manager.registerReloadListener(this);
-            }
-            registered = true;
+        if (reloads == null) {
+            reloads = ResourceReloadVersion.track(Minecraft.getMinecraft().getResourceManager());
+            reloads.addListener(this);
         }
     }
 
     @Override
     public void onResourceManagerReload(IResourceManager manager) {
+        // Baked models/UVs can change; the atlas handle resolves the new image at the same location.
         cache.close();
     }
 
-    /** Releases the cached meshes. Called when the render API is closed, while the GL context still exists. */
+    /** Releases only this effect's acquisitions while the GL context still exists. */
     public void close() {
+        if (closed) return;
+        closed = true;
+        if (reloads != null) reloads.removeListener(this);
         cache.close();
+        if (texture != null) {
+            texture.close();
+            texture = null;
+        }
+        if (program != null) {
+            program.close();
+            program = null;
+        }
     }
 
     private record ItemKey(Item item, int metadata, @Nullable String tag,

@@ -14,7 +14,7 @@ import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** Ownership rules of the layer: what it closes, and what it must leave to the backend. */
+/** Ownership of layer handles, as distinct from Minecraft's underlying images. */
 class GuiLayerTest {
     private static final ResourceLocation PANEL = new ResourceLocation("test", "panel");
 
@@ -27,7 +27,7 @@ class GuiLayerTest {
     }
 
     @Test
-    void closingALayerLeavesBorrowedTexturesToTheBackend() {
+    void closingOneLayerReleasesOnlyItsHandles() {
         RecordingRenderApi api = api();
         GuiLayer layer = new GuiLayer(api);
         GuiImage borrowed = layer.vanilla(PANEL);
@@ -35,20 +35,24 @@ class GuiLayerTest {
         RecordingRenderApi.RecordingTexture borrowedTexture = textureOf(borrowed);
         RecordingRenderApi.RecordingTexture whiteTexture = textureOf(white);
 
-        layer.close();
-
-        // The backend caches one wrapper per location for every layer, so closing it here would break every other
-        // borrower; only the layer's own white image is layer-owned.
-        assertEquals(0, borrowedTexture.closes);
-        assertEquals(1, whiteTexture.closes);
-
-        GuiLayer other = new GuiLayer(api);
-        assertSame(borrowedTexture, other.vanilla(PANEL).texture());
-        assertEquals(0, borrowedTexture.closes);
+        try (GuiLayer other = new GuiLayer(api)) {
+            RecordingRenderApi.RecordingTexture otherView = textureOf(other.vanilla(PANEL));
+            assertNotSame(borrowedTexture, otherView);
+            borrowed.close(); // a caller does not own the layer's handle
+            assertEquals(0, borrowedTexture.closes);
+            layer.close();
+            layer.close();
+            assertEquals(1, borrowedTexture.closes);
+            assertEquals(1, whiteTexture.closes);
+            assertEquals(1, api.programs.getFirst().closes);
+            assertEquals(0, otherView.closes);
+            assertEquals(0, api.programs.getLast().closes);
+        }
+        assertEquals(1, api.programs.getLast().closes);
     }
 
     @Test
-    void reloadingDropsBorrowedWrappersWithoutClosingThem() {
+    void retainedImagesKeepTheirLiveViewAcrossReload() {
         RecordingRenderApi api = api();
         GuiLayer layer = new GuiLayer(api);
         GuiImage first = layer.vanilla(PANEL);
@@ -58,10 +62,12 @@ class GuiLayerTest {
 
         assertEquals(0, borrowedTexture.closes);
         GuiImage second = layer.vanilla(PANEL);
-        assertNotSame(first, second);
+        assertSame(first, second);
         assertSame(borrowedTexture, second.texture());
-        assertEquals(256, second.width());
-        assertEquals(256, second.height());
+        assertEquals(1, api.textures.size(), "reload needs no new lease");
+        layer.close();
+        layer.onResourceManagerReload(null);
+        assertEquals(1, borrowedTexture.closes);
     }
 
     @Test
@@ -130,7 +136,11 @@ class GuiLayerTest {
             GuiLayer replaced = GuiLayer.shared();
             assertNotSame(layer, replaced);
             assertSame(second, replaced.api());
-            replaced.close();
+            assertEquals(1, first.programs.getFirst().closes);
+            GuiLayer.closeShared(first);
+            assertEquals(0, second.programs.getFirst().closes);
+            GuiLayer.closeShared(second);
+            assertEquals(1, second.programs.getFirst().closes);
         } finally {
             RenderApis.uninstall();
         }

@@ -100,7 +100,7 @@ public final class GuiImage implements AutoCloseable {
 
     /**
      * The current width in pixels. Read from the texture on every call, because a borrowed vanilla texture can be
-     * re-stitched or reloaded behind this wrapper's back and the backend re-derives its description on bind.
+     * re-stitched or reloaded without changing its native name. Query on the render thread for live metadata.
      */
     public int width() {
         return texture.desc().width();
@@ -111,7 +111,7 @@ public final class GuiImage implements AutoCloseable {
         return texture.desc().height();
     }
 
-    /** Closes an owned image. Borrowed vanilla textures and the layer's shared white image are not closed here. */
+    /** Closes the handle only for caller-owned images. A layer, or the caller of {@link #of}, owns its own handle. */
     @Override
     public void close() {
         if (closed) return;

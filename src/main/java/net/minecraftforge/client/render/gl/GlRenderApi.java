@@ -468,6 +468,7 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
         }
         closed = true;
         itemRender.close();
+        modelRender.close();
         for (GlPass pass : List.copyOf(openPasses)) {
             pass.close();
         }

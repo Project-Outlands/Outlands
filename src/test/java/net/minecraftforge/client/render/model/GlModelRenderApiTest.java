@@ -198,6 +198,11 @@ class GlModelRenderApiTest {
         assertEquals(Cull.NONE, api.draws.get(1).call().cull());
         assertEquals(0.0f, (float) api.draws.get(1).uniforms().get("uUnlit"));
         assertEquals(1, api.programs.size());
+        models.close();
+        models.close();
+        assertEquals(1, api.programs.getFirst().closes);
+        assertEquals(0, api.meshes.getFirst().closes, "caller owns the baked mesh");
+        assertEquals(0, api.textures.getFirst().closes, "caller owns the texture handle");
     }
 
     @Test

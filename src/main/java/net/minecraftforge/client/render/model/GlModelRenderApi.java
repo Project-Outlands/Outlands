@@ -27,8 +27,8 @@ import java.util.function.Predicate;
  * GL implementation of the built-in model effect. The shader is an implementation detail of this backend.
  *
  * <p><b>Nothing is cached.</b> A baked mesh belongs to the caller, which bakes once and closes it when its model goes
- * away, so there is no cache here to go stale on a resource reload. The program is the backend's, cached by source
- * like every other program.</p>
+ * away, so there is no mesh cache here to go stale on a resource reload. The effect keeps its program handle
+ * until shutdown; it never owns the mesh or texture passed to a draw.</p>
  *
  * <p><b>Lighting.</b> A lit draw multiplies by {@code 0.65 + 0.35 * max(dot(n, l), 0)} with a fixed light direction
  * rather than by the lightmap, and alpha below 0.1 is discarded. Both are this shader's simplifications, not part of
@@ -38,6 +38,7 @@ public final class GlModelRenderApi implements ModelRenderApi {
 
     private final RenderApi api;
     private Program program;
+    private boolean closed;
 
     public GlModelRenderApi(RenderApi api) {
         this.api = api;
@@ -45,7 +46,7 @@ public final class GlModelRenderApi implements ModelRenderApi {
 
     @Override
     public boolean isAvailable() {
-        return api.caps().supports(CapabilityGroup.MODEL_EFFECT);
+        return !closed && api.caps().supports(CapabilityGroup.MODEL_EFFECT);
     }
 
     @Override
@@ -67,6 +68,7 @@ public final class GlModelRenderApi implements ModelRenderApi {
     @Override
     public void draw(Pass pass, Mesh mesh, Texture texture, Matrix4fc viewProjection, Matrix4fc model, int tint,
                      Blend blend, Depth depth, float unlit, Cull cull) {
+        ensureOpen();
         Uniforms uniforms = api.uniforms()
                 .mat4("uViewProj", viewProjection)
                 .mat4("uModel", model)
@@ -77,6 +79,7 @@ public final class GlModelRenderApi implements ModelRenderApi {
     }
 
     private Mesh mesh(ByteBuffer vertices) {
+        ensureOpen();
         Mesh mesh = api.mesh(new MeshDesc(ModelBaker.LAYOUT, IndexType.NONE, Topology.TRIANGLES));
         mesh.upload(vertices, null);
         return mesh;
@@ -85,6 +88,20 @@ public final class GlModelRenderApi implements ModelRenderApi {
     private Program program() {
         if (program == null) program = createProgram();
         return program;
+    }
+
+    /** Releases only the built-in effect's own handle, not caller-owned baked meshes or images. */
+    public void close() {
+        if (closed) return;
+        closed = true;
+        if (program != null) {
+            program.close();
+            program = null;
+        }
+    }
+
+    private void ensureOpen() {
+        if (closed) throw new IllegalStateException("the model effect is closed");
     }
 
     private Program createProgram() {

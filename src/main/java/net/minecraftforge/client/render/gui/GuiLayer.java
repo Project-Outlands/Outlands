@@ -4,7 +4,6 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.vertex.DefaultVertexFormats;
 import net.minecraft.client.resources.IResourceManager;
 import net.minecraft.client.resources.IResourceManagerReloadListener;
-import net.minecraft.client.resources.IReloadableResourceManager;
 import net.minecraft.util.ResourceLocation;
 import net.minecraftforge.client.render.api.CapabilityGroup;
 import net.minecraftforge.client.render.api.IndexType;
@@ -20,6 +19,7 @@ import net.minecraftforge.client.render.api.TextureFormat;
 import net.minecraftforge.client.render.api.Topology;
 import net.minecraftforge.client.render.api.UnsupportedCapability;
 import net.minecraftforge.client.render.vertex.VertexLayout;
+import net.minecraftforge.client.resource.ResourceReloadVersion;
 
 import java.nio.ByteBuffer;
 import java.util.EnumMap;
@@ -35,7 +35,7 @@ import java.util.Map;
  * <p>Screens normally share one layer through {@link #shared()}; {@link #create()} is for the rare caller that needs
  * one of its own and is willing to close it.</p>
  */
-public final class GuiLayer implements IResourceManagerReloadListener {
+public final class GuiLayer implements IResourceManagerReloadListener, AutoCloseable {
     private final RenderApi api;
     private final VertexLayout layout = VertexLayout.of(DefaultVertexFormats.POSITION_TEX_COLOR);
     private final Program program;
@@ -44,6 +44,7 @@ public final class GuiLayer implements IResourceManagerReloadListener {
     private GuiImage white;
     private GuiText text;
     private GuiSpatial spatial;
+    private ResourceReloadVersion reloads;
     private boolean closed;
 
     private static GuiLayer shared;
@@ -57,16 +58,13 @@ public final class GuiLayer implements IResourceManagerReloadListener {
      * Creates an isolated layer on the installed backend. Only {@code CORE} is required.
      *
      * <p>The caller owns it and must {@link #close()} it. Almost every mod wants {@link #shared()} instead: a layer
-     * holds no per-screen state, so one layer per screen buys nothing and costs a white image plus a reload-listener
-     * registration for every screen that is opened.</p>
+     * holds no per-screen state. Create, use and close GUI layers on the render thread.</p>
      */
     public static GuiLayer create() {
         if (!RenderApis.isInstalled()) throw UnsupportedCapability.noBackend("the GUI layer");
         RenderApi api = RenderApi.get();
         api.caps().require(CapabilityGroup.CORE, "the GUI layer");
-        GuiLayer layer = new GuiLayer(api);
-        layer.registerReloadListener();
-        return layer;
+        return createRegistered(api);
     }
 
     /**
@@ -83,12 +81,16 @@ public final class GuiLayer implements IResourceManagerReloadListener {
         synchronized (GuiLayer.class) {
             GuiLayer layer = shared;
             if (layer == null || layer.closed || layer.api != api) {
-                layer = new GuiLayer(api);
-                layer.registerReloadListener();
-                shared = layer;
+                if (layer != null) layer.close();
+                shared = layer = createRegistered(api);
             }
             return layer;
         }
+    }
+
+    /** Engine shutdown hook. Release the shared layer while its backend can still retire resources. */
+    public static synchronized void closeShared(RenderApi api) {
+        if (shared != null && shared.api == api) shared.close();
     }
 
     /** Safe to query during mod preInit. */
@@ -149,7 +151,11 @@ public final class GuiLayer implements IResourceManagerReloadListener {
         return counters;
     }
 
-    /** Borrows a vanilla texture. Requires {@code VANILLA_TEXTURES}. */
+    /**
+     * A layer-owned view that follows resource reloads until this layer closes. Both the image and its texture
+     * handle may be used in retained quad blocks; do not close the layer's handle. To own a separate view use
+     * {@link RenderApi#importTexture(ResourceLocation)}. Requires {@code VANILLA_TEXTURES}.
+     */
     public GuiImage vanilla(ResourceLocation location) {
         ensureOpen();
         api.caps().require(CapabilityGroup.VANILLA_TEXTURES, "GUI vanilla image " + location);
@@ -196,29 +202,28 @@ public final class GuiLayer implements IResourceManagerReloadListener {
     }
 
     @Override
-    public void onResourceManagerReload(IResourceManager manager) {
-        synchronized (vanillaImages) {
-            // Drop the wrappers so the next borrow starts from the backend's current view of the texture. The
-            // textures themselves are not closed: the backend caches one wrapper per location for every layer and
-            // re-resolves the id on bind, so closing them here would hand the next borrower - this layer or another
-            // one - a closed texture.
-            vanillaImages.clear();
-        }
-        synchronized (this) {
-            if (text != null) text.onResourceManagerReload();
-        }
+    public synchronized void onResourceManagerReload(IResourceManager manager) {
+        // Text geometry depends on font metrics. In contrast, vanilla image handles follow the manager and
+        // must stay usable by caller-owned GuiQuadBlocks that may not be rebuilt just because a pack changed.
+        if (!closed && text != null) text.onResourceManagerReload();
     }
 
     /**
-     * Releases what the layer owns: the shared white image, and its references to borrowed vanilla textures.
+     * Releases this layer's program, text cache, white image and borrowed texture handles.
      *
      * <p>Vanilla images remain owned by the texture manager. Images created through {@link #owned(int, int)}
      * remain caller-owned. Do not depend on the identity of handles cached by this layer or another.</p>
      */
+    @Override
     public void close() {
         if (closed) return;
         closed = true;
+        synchronized (GuiLayer.class) {
+            if (shared == this) shared = null;
+        }
+        if (reloads != null) reloads.removeListener(this);
         synchronized (vanillaImages) {
+            for (GuiImage image : vanillaImages.values()) image.texture().close();
             vanillaImages.clear();
         }
         synchronized (this) {
@@ -231,16 +236,25 @@ public final class GuiLayer implements IResourceManagerReloadListener {
                 text = null;
             }
         }
+        program.close();
     }
 
     private void ensureOpen() {
         if (closed) throw new IllegalStateException("GuiLayer is closed");
     }
 
-    private void registerReloadListener() {
-        Minecraft mc = Minecraft.getMinecraft();
-        if (mc != null && mc.getResourceManager() instanceof IReloadableResourceManager manager) {
-            manager.registerReloadListener(this);
+    private static GuiLayer createRegistered(RenderApi api) {
+        GuiLayer layer = new GuiLayer(api);
+        try {
+            Minecraft mc = Minecraft.getMinecraft();
+            if (mc != null && mc.getResourceManager() != null) {
+                layer.reloads = ResourceReloadVersion.track(mc.getResourceManager());
+                layer.reloads.addListener(layer);
+            }
+            return layer;
+        } catch (RuntimeException | Error failure) {
+            layer.close();
+            throw failure;
         }
     }
 

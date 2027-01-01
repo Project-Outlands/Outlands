@@ -4,6 +4,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraftforge.client.render.api.RenderApis;
 import net.minecraftforge.client.render.gl.GlLegacyTransformView;
 import net.minecraftforge.client.render.gl.GlRenderApi;
+import net.minecraftforge.client.render.gui.GuiLayer;
 import net.minecraftforge.client.render.state.LegacyTransformView;
 import net.minecraftforge.client.render.state.RenderState;
 import net.minecraftforge.client.render.vertex.FrameViews;
@@ -73,9 +74,13 @@ public final class GlRenderBackend implements RenderBackend {
         if (api == null) {
             return;
         }
-        RenderApis.uninstall();
-        RenderState.clearLegacyTransform();
-        api.close();
-        api = null;
+        try {
+            GuiLayer.closeShared(api);
+        } finally {
+            RenderApis.uninstall();
+            RenderState.clearLegacyTransform();
+            api.close();
+            api = null;
+        }
     }
 }

@@ -84,13 +84,10 @@ public final class RecordingRenderApi implements RenderApi {
 
     @Override
     public Texture importTexture(ResourceLocation location) {
-        // Mirrors the GL backend: one wrapper per location, and a closed one is replaced rather than handed out.
-        return imported.compute(location, (ignored, existing) -> {
-            if (existing != null && !existing.closed) return existing;
-            RecordingTexture texture = new RecordingTexture(TextureDesc.of(256, 256, TextureFormat.RGBA8_UNORM));
-            textures.add(texture);
-            return texture;
-        });
+        RecordingTexture view = new RecordingTexture(TextureDesc.of(256, 256, TextureFormat.RGBA8_UNORM));
+        imported.put(location, view); // last acquisition, for assertions on the recorded draws
+        textures.add(view);
+        return view;
     }
 
     @Override public Sampler sampler(SamplerDesc desc) { throw new UnsupportedOperationException(); }
