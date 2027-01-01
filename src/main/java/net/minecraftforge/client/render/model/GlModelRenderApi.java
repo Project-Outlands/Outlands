@@ -60,18 +60,18 @@ public final class GlModelRenderApi implements ModelRenderApi {
     }
 
     @Override
-    public void draw(Pass pass, Mesh mesh, Texture texture, Matrix4fc viewProjection, Matrix4fc model, int tint,
+    public void draw(Pass pass, Mesh mesh, Texture texture, Matrix4fc meshToClip, Matrix4fc normalToLight, int tint,
                      Blend blend, Depth depth, float unlit) {
-        draw(pass, mesh, texture, viewProjection, model, tint, blend, depth, unlit, Cull.BACK);
+        draw(pass, mesh, texture, meshToClip, normalToLight, tint, blend, depth, unlit, Cull.BACK);
     }
 
     @Override
-    public void draw(Pass pass, Mesh mesh, Texture texture, Matrix4fc viewProjection, Matrix4fc model, int tint,
+    public void draw(Pass pass, Mesh mesh, Texture texture, Matrix4fc meshToClip, Matrix4fc normalToLight, int tint,
                      Blend blend, Depth depth, float unlit, Cull cull) {
         ensureOpen();
         Uniforms uniforms = api.uniforms()
-                .mat4("uViewProj", viewProjection)
-                .mat4("uModel", model)
+                .mat4("uMeshToClip", meshToClip)
+                .mat4("uNormalToLight", normalToLight)
                 .vec3("uTint", ((tint >>> 16) & 0xFF) / 255.0f, ((tint >>> 8) & 0xFF) / 255.0f, (tint & 0xFF) / 255.0f)
                 .f32("uUnlit", unlit)
                 .texture("image", texture, null);
@@ -111,14 +111,14 @@ public final class GlModelRenderApi implements ModelRenderApi {
                 in vec3 position;
                 in vec2 uv0;
                 in vec3 normal;
-                uniform mat4 uViewProj;
-                uniform mat4 uModel;
+                uniform mat4 uMeshToClip;
+                uniform mat4 uNormalToLight;
                 out vec2 vUv;
                 out vec3 vNormal;
                 void main() {
-                  gl_Position = uViewProj * vec4(position, 1.0);
+                  gl_Position = uMeshToClip * vec4(position, 1.0);
                   vUv = uv0;
-                  vNormal = (uModel * vec4(normal, 0.0)).xyz;
+                  vNormal = (uNormalToLight * vec4(normal, 0.0)).xyz;
                 }
                 """);
         sources.put(Stage.FRAGMENT, """

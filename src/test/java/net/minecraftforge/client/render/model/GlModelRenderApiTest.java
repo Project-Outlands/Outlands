@@ -180,8 +180,8 @@ class GlModelRenderApiTest {
         assertEquals(Depth.READ_WRITE, call.depth());
         assertEquals(Cull.BACK, call.cull());
         assertFalse(call.scissor());
-        assertArrayEquals(viewProjection.get(new float[16]), (float[]) draw.uniforms().get("uViewProj"));
-        assertArrayEquals(model.get(new float[16]), (float[]) draw.uniforms().get("uModel"));
+        assertArrayEquals(viewProjection.get(new float[16]), (float[]) draw.uniforms().get("uMeshToClip"));
+        assertArrayEquals(model.get(new float[16]), (float[]) draw.uniforms().get("uNormalToLight"));
         assertArrayEquals(new float[] {0x66 / 255.0f, 0xDD / 255.0f, 0x55 / 255.0f},
                 (float[]) draw.uniforms().get("uTint"));
         assertEquals(1.0f, (float) draw.uniforms().get("uUnlit"));

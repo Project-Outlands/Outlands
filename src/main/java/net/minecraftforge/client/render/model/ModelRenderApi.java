@@ -96,15 +96,20 @@ public interface ModelRenderApi {
     /**
      * Draws a baked mesh, lit by the effect's fixed directional term, with back faces culled.
      *
-     * @param viewProjection the matrix taking a mesh vertex to clip space
-     * @param model          the matrix taking a mesh normal to the space the light is defined in
+     * These matrices have independent purposes. For a moving part, compose its local transform into
+     * <em>both</em> the complete position transform and the normal transform. Unlike the item effect,
+     * this effect does not multiply the matrices together.
+     *
+     * @param meshToClip complete transform from baked mesh positions to portable clip space
+     * @param normalToLight transform for normal directions only (w = 0); use the inverse transpose of the
+     *                      linear mesh-to-light transform for non-uniform scales, never the projection
      * @param tint           {@code 0xRRGGBB} multiplied into the texture
      * @param unlit          zero for the lit draw, one to skip the light
      */
-    void draw(Pass pass, Mesh mesh, Texture texture, Matrix4fc viewProjection, Matrix4fc model, int tint,
+    void draw(Pass pass, Mesh mesh, Texture texture, Matrix4fc meshToClip, Matrix4fc normalToLight, int tint,
               Blend blend, Depth depth, float unlit);
 
     /** The same, with the caller's cull mode. */
-    void draw(Pass pass, Mesh mesh, Texture texture, Matrix4fc viewProjection, Matrix4fc model, int tint,
+    void draw(Pass pass, Mesh mesh, Texture texture, Matrix4fc meshToClip, Matrix4fc normalToLight, int tint,
               Blend blend, Depth depth, float unlit, Cull cull);
 }
