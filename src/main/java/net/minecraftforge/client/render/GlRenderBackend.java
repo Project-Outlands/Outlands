@@ -40,11 +40,13 @@ public final class GlRenderBackend implements RenderBackend {
         if (api != null || !Display.hasGLContext()) {
             return;
         }
-        if (!GlRenderApi.isSupported()) {
-            LOGGER.warn("GL render API is unavailable: OpenGL 3.0 or ARB_vertex_array_object is required");
+        try {
+            api = new GlRenderApi();
+        } catch (UnsupportedOperationException unsupported) {
+            // The context belongs to vanilla. Missing features disable only the optional API, not the window.
+            LOGGER.warn("GL render API unavailable; keeping vanilla rendering: {}", unsupported.getMessage());
             return;
         }
-        api = new GlRenderApi();
         FrameViews.partialTicksFrom(() -> Minecraft.getMinecraft().getRenderPartialTicks());
         RenderApis.install(api);
         // Hooks that run inside a legacy renderer - entity layers, held items, the first-person arm - read the

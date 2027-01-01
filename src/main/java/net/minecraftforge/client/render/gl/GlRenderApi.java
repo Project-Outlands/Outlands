@@ -61,10 +61,9 @@ import org.apache.logging.log4j.Logger;
 import org.joml.Matrix4fc;
 import org.jspecify.annotations.Nullable;
 import org.lwjgl.BufferUtils;
-import org.lwjgl.opengl.ARBDrawBuffers;
 import org.lwjgl.opengl.ARBFramebufferObject;
 import org.lwjgl.opengl.ARBVertexArrayObject;
-import org.lwjgl.opengl.ContextCapabilities;
+import org.lwjgl.opengl.GL;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL12;
 import org.lwjgl.opengl.GL13;
@@ -74,7 +73,7 @@ import org.lwjgl.opengl.GL20;
 import org.lwjgl.opengl.GL21;
 import org.lwjgl.opengl.GL30;
 import org.lwjgl.opengl.GL32;
-import org.lwjgl.opengl.GLContext;
+import org.lwjgl.opengl.GLCapabilities;
 
 import java.nio.ByteBuffer;
 import java.nio.FloatBuffer;
@@ -112,7 +111,10 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
     private final int maxTextureUnits;
     private final int maxClipPlanes;
     private final boolean depthClampSupported;
-    private long enabledVertexAttributes;
+    private final boolean framebufferSrgbSupported;
+    private final boolean r8Supported;
+    private final int maxVertexAttributes;
+    private int enabledVertexAttributes;
     private final IntBuffer viewportQuery = BufferUtils.createIntBuffer(4);
     private final Map<ProgramKey, GlProgram> programs = new ConcurrentHashMap<>();
     private final GlItemRenderApi itemRender = new GlItemRenderApi(this);
@@ -128,12 +130,15 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
     private volatile boolean closed;
 
     public GlRenderApi() {
-        ContextCapabilities gl = GLContext.getCapabilities();
-        if (!gl.OpenGL30 && !gl.GL_ARB_vertex_array_object) {
-            throw new UnsupportedOperationException("the GL render API requires OpenGL 3.0 or ARB_vertex_array_object");
-        }
-        vao = ARBVertexArrayObject.glGenVertexArrays();
+        this(requireContext()); // Check before initializing effects or allocating any GPU resources.
+    }
+
+    private GlRenderApi(GLCapabilities gl) {
+        // Resource descriptors can be checked on workers, where no GL context is current.
+        framebufferSrgbSupported = gl.OpenGL30 || gl.GL_ARB_framebuffer_sRGB || gl.GL_EXT_framebuffer_sRGB;
+        r8Supported = gl.OpenGL30 || gl.GL_ARB_texture_rg;
         maxTextureUnits = Math.max(1, GL11.glGetInteger(GL20.GL_MAX_TEXTURE_IMAGE_UNITS));
+        maxVertexAttributes = GL11.glGetInteger(GL20.GL_MAX_VERTEX_ATTRIBS);
         maxClipPlanes = Math.max(0, GL11.glGetInteger(GL11.GL_MAX_CLIP_PLANES));
         depthClampSupported = gl.OpenGL32 || gl.GL_ARB_depth_clamp;
         int maxTextureSize = GL11.glGetInteger(GL11.GL_MAX_TEXTURE_SIZE);
@@ -146,14 +151,56 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
             groups.add(CapabilityGroup.LINE_WIDTH);
         }
         caps = Caps.of(backendId, groups, 1, maxTextureSize, 0, maxLineWidth);
+        vao = ARBVertexArrayObject.glGenVertexArrays();
+        if (vao == 0) {
+            throw new UnsupportedOperationException("the driver could not allocate a vertex array object");
+        }
         RenderStages.listener(this);
         LOGGER.info("GL render API: {} (max texture {}, max line width {})", caps.groups(), maxTextureSize,
                 maxLineWidth);
     }
 
+    /** Checks the current native context, not a requested profile or the legacy shim's advertised extensions. */
     public static boolean isSupported() {
-        ContextCapabilities gl = GLContext.getCapabilities();
-        return gl.OpenGL30 || gl.GL_ARB_vertex_array_object;
+        return unavailableReason(currentContext()) == null;
+    }
+
+    private static @Nullable GLCapabilities currentContext() {
+        try {
+            return GL.getCapabilities();
+        } catch (IllegalStateException noContext) {
+            return null;
+        }
+    }
+
+    private static GLCapabilities requireContext() {
+        GLCapabilities gl = currentContext();
+        String reason = unavailableReason(gl);
+        if (reason != null) throw new UnsupportedOperationException(reason);
+        return gl;
+    }
+
+    private static @Nullable String unavailableReason(@Nullable GLCapabilities gl) {
+        if (gl == null) return "no current OpenGL context";
+        // LWJGL also sets this for core profiles and GL 3.1 without ARB_compatibility. The draw scopes use
+        // glPushAttrib/glPushClientAttrib, and camera capture needs the fixed-function matrix stacks.
+        if (gl.forwardCompatible) {
+            return "OpenGL compatibility context required (matrix and attribute stacks)";
+        }
+        // LWJGL checks each version's entry points independently, not cumulatively.
+        if (!gl.OpenGL21) return "OpenGL 2.1 required (GLSL 1.20)";
+        if (!gl.OpenGL20) return "OpenGL 2.0 shader entry points required";
+        if (!gl.OpenGL11 || !gl.OpenGL12 || !gl.OpenGL13 || !gl.OpenGL14 || !gl.OpenGL15) {
+            return "OpenGL 1.1 through 1.5 compatibility entry points required";
+        }
+        if (!gl.OpenGL30 && !gl.GL_ARB_vertex_array_object) {
+            return "OpenGL 3.0 or GL_ARB_vertex_array_object required";
+        }
+        // EXT_framebuffer_object alone has different entry points and no independent READ/DRAW bindings.
+        if (!gl.OpenGL30 && !gl.GL_ARB_framebuffer_object) {
+            return "OpenGL 3.0 or GL_ARB_framebuffer_object required";
+        }
+        return null;
     }
 
     @Override
@@ -163,6 +210,7 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
 
     @Override
     public FrameView frameView() {
+        ensureRenderThread("reading the frame");
         return FrameViews.current();
     }
 
@@ -176,11 +224,7 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
         if (desc.format() == TextureFormat.RGBA16_SFLOAT) {
             throw UnsupportedCapability.of(CapabilityGroup.HDR_TARGET, backendId, "a floating-point colour texture");
         }
-        if (desc.format() == TextureFormat.RGBA8_SRGB && !supportsSrgb()) {
-            throw new UnsupportedOperationException("render backend '" + backendId
-                    + "' cannot create sRGB textures on this GL context");
-        }
-        if (desc.format() == TextureFormat.R8_UNORM && !supportsR8()) {
+        if (desc.format() == TextureFormat.R8_UNORM && !r8Supported) {
             throw new UnsupportedOperationException("render backend '" + backendId
                     + "' cannot create single-channel R8 textures on this GL context");
         }
@@ -189,15 +233,7 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
                     + " exceeds the GL backend limit " + caps.maxTextureSize());
         }
         GlTextureUploads.validateSampler(desc);
-        SamplerDesc sampler = desc.sampler();
-        boolean nonPowerOfTwo = !isPowerOfTwo(desc.width()) || !isPowerOfTwo(desc.height());
-        boolean needsRepeat = sampler.wrapS() != SamplerDesc.Wrap.CLAMP || sampler.wrapT() != SamplerDesc.Wrap.CLAMP;
-        boolean needsMips = sampler.mips() != null && sampler.mips().max() > 0;
-        if (nonPowerOfTwo && (needsRepeat || needsMips) && !supportsNonPowerOfTwo()) {
-            throw new UnsupportedOperationException("render backend '" + backendId + "' cannot wrap or mip a "
-                    + desc.width() + "x" + desc.height() + " texture: this GL context has no"
-                    + " ARB_texture_non_power_of_two, so a non-power-of-two texture has to clamp and use no mips");
-        }
+        // NPOT textures and sRGB sampling are core in GL 2.0 and 2.1 respectively. sRGB writes are separate.
         return new GlTexture(this, desc);
     }
 
@@ -236,7 +272,7 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
         if (color.desc().format() == TextureFormat.DEPTH32) {
             throw new IllegalArgumentException("a depth texture cannot be a colour attachment");
         }
-        if (color.desc().format() == TextureFormat.RGBA8_SRGB && !supportsFramebufferSrgb()) {
+        if (color.desc().format() == TextureFormat.RGBA8_SRGB && !framebufferSrgbSupported) {
             throw new UnsupportedOperationException("render backend '" + backendId + "' cannot render into an sRGB"
                     + " attachment on this GL context: it has no framebuffer-sRGB extension, so the values would be"
                     + " stored unencoded");
@@ -268,6 +304,7 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
     @Override
     public Program program(ProgramDesc desc) {
         ensureOpen();
+        checkLayout(desc.layout());
         ProgramKey key = new ProgramKey(desc.sources(), desc.layout());
         // One program per source and layout, shared by every mod that asks for it. A closed one is replaced in place,
         // so the replacement is cached as well and the API can still delete it at shutdown.
@@ -283,7 +320,16 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
     @Override
     public Mesh mesh(MeshDesc desc) {
         ensureOpen();
+        checkLayout(desc.layout());
         return new GlMesh(this, desc);
+    }
+
+    private void checkLayout(VertexLayout layout) {
+        int count = layout.shaderAttributes().size();
+        if (count == 0 || count > maxVertexAttributes) {
+            throw new IllegalArgumentException("GL vertex layout has " + count + " attributes; expected 1.."
+                    + maxVertexAttributes);
+        }
     }
 
     @Override
@@ -696,37 +742,6 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
         deletions.add(deletion);
     }
 
-    private static boolean supportsSrgb() {
-        ContextCapabilities caps = GLContext.getCapabilities();
-        return caps.OpenGL30 || caps.GL_EXT_texture_sRGB;
-    }
-
-    /**
-     * Whether this context can encode sRGB on write.
-     *
-     * <p>A different extension from sRGB <em>textures</em>: a context may sample sRGB images without being able to
-     * render into one, and enabling {@code GL_FRAMEBUFFER_SRGB} there is an invalid enum that silently leaves the
-     * attachment storing unencoded values.</p>
-     */
-    private static boolean supportsFramebufferSrgb() {
-        ContextCapabilities caps = GLContext.getCapabilities();
-        return caps.OpenGL30 || caps.GL_ARB_framebuffer_sRGB || caps.GL_EXT_framebuffer_sRGB;
-    }
-
-    private static boolean supportsNonPowerOfTwo() {
-        ContextCapabilities caps = GLContext.getCapabilities();
-        return caps.OpenGL30 || caps.GL_ARB_texture_non_power_of_two;
-    }
-
-    private static boolean isPowerOfTwo(int value) {
-        return value > 0 && (value & (value - 1)) == 0;
-    }
-
-    private static boolean supportsR8() {
-        ContextCapabilities caps = GLContext.getCapabilities();
-        return caps.OpenGL30 || caps.GL_ARB_texture_rg;
-    }
-
     private static int compare(Depth.Compare compare) {
         if (compare == null) {
             return GL11.GL_ALWAYS;
@@ -812,11 +827,8 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
         float[] positions = {-1.0F, -1.0F, 0.0F, -1.0F, 3.0F, 0.0F, 3.0F, -1.0F, 0.0F};
         float[] uvs = {0.0F, 0.0F, 0.0F, 2.0F, 2.0F, 0.0F};
         for (int vertex = 0; vertex < 3; vertex++) {
-            for (VertexLayout.Attribute attribute : layout.attributesArray()) {
+            for (VertexLayout.Attribute attribute : layout.shaderAttributes()) {
                 int at = vertex * stride + attribute.offset();
-                if (!attribute.isAttribute()) {
-                    continue;
-                }
                 switch (attribute.usage()) {
                     case POSITION -> writeFloats(vertices, at, attribute,
                             positions[vertex * 3], positions[vertex * 3 + 1], positions[vertex * 3 + 2], 1.0F);
@@ -1324,7 +1336,7 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
 
         private int internalFormat() {
             return switch (desc.format()) {
-                case RGBA8_UNORM -> GL11.GL_RGBA;
+                case RGBA8_UNORM -> GL11.GL_RGBA8;
                 case RGBA8_SRGB -> GL21.GL_SRGB8_ALPHA8;
                 case RGBA16_SFLOAT -> GL30.GL_RGBA16F;
                 case R8_UNORM -> GL30.GL_R8;
@@ -1416,7 +1428,7 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
             } finally {
                 ARBFramebufferObject.glBindRenderbuffer(ARBFramebufferObject.GL_RENDERBUFFER, previousRenderbuffer);
             }
-            ARBDrawBuffers.glDrawBuffersARB(new int[] {ARBFramebufferObject.GL_COLOR_ATTACHMENT0});
+            GL11.glDrawBuffer(ARBFramebufferObject.GL_COLOR_ATTACHMENT0);
             int status = ARBFramebufferObject.glCheckFramebufferStatus(ARBFramebufferObject.GL_FRAMEBUFFER);
             if (status != ARBFramebufferObject.GL_FRAMEBUFFER_COMPLETE) {
                 int framebuffer = fbo;
@@ -1490,11 +1502,10 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
                 program = GL20.glCreateProgram();
                 GL20.glAttachShader(program, vertex);
                 GL20.glAttachShader(program, fragment);
-                for (VertexLayout.Attribute attribute : desc.layout().attributesArray()) {
-                    if (attribute.isAttribute()) {
-                        GL20.glBindAttribLocation(program, VertexLayout.glAttributeLocation(attribute),
-                                VertexLayout.attributeName(attribute));
-                    }
+                // Assign dense GL slots in layout order, skipping padding. GlMesh uses the same immutable list.
+                List<VertexLayout.Attribute> inputs = desc.layout().shaderAttributes();
+                for (int slot = 0; slot < inputs.size(); slot++) {
+                    GL20.glBindAttribLocation(program, slot, VertexLayout.attributeName(inputs.get(slot)));
                 }
                 GL20.glLinkProgram(program);
                 if (GL20.glGetProgrami(program, GL20.GL_LINK_STATUS) == GL11.GL_FALSE) {
@@ -1698,25 +1709,16 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
                 if (desc.indices() != IndexType.NONE) {
                     GL15.glBindBuffer(GL15.GL_ELEMENT_ARRAY_BUFFER, indexBuffer);
                 }
-                long attributeMask = desc.layout().glAttributeMask();
-                long staleAttributes = api.enabledVertexAttributes & ~attributeMask;
-                while (staleAttributes != 0) {
-                    int location = Long.numberOfTrailingZeros(staleAttributes);
-                    GL20.glDisableVertexAttribArray(location);
-                    staleAttributes &= staleAttributes - 1;
+                List<VertexLayout.Attribute> inputs = desc.layout().shaderAttributes();
+                for (int slot = inputs.size(); slot < api.enabledVertexAttributes; slot++) {
+                    GL20.glDisableVertexAttribArray(slot);
                 }
-                api.enabledVertexAttributes = attributeMask;
-                for (VertexLayout.Attribute attribute : desc.layout().attributesArray()) {
-                    if (!attribute.isAttribute()) {
-                        continue;
-                    }
-                    int size = attribute.count();
-                    int type = attribute.type().getGlConstant();
-                    int stride = desc.layout().stride();
-                    long offset = attribute.offset();
-                    int location = VertexLayout.glAttributeLocation(attribute);
-                    GL20.glEnableVertexAttribArray(location);
-                    GL20.glVertexAttribPointer(location, size, type, attribute.normalized(), stride, offset);
+                api.enabledVertexAttributes = inputs.size();
+                for (int slot = 0; slot < inputs.size(); slot++) {
+                    VertexLayout.Attribute attribute = inputs.get(slot);
+                    GL20.glEnableVertexAttribArray(slot);
+                    GL20.glVertexAttribPointer(slot, attribute.count(), attribute.type().getGlConstant(),
+                            attribute.normalized(), desc.layout().stride(), (long) attribute.offset());
                 }
 
                 int mode = primitive(desc.topology());
@@ -1895,7 +1897,7 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
             private void begin() {
                 previousFbo = GL11.glGetInteger(ARBFramebufferObject.GL_FRAMEBUFFER_BINDING);
                 previousActiveTexture = GL11.glGetInteger(GL13.GL_ACTIVE_TEXTURE);
-                previousSrgb = supportsFramebufferSrgb() && GL11.glIsEnabled(GL30.GL_FRAMEBUFFER_SRGB);
+                previousSrgb = framebufferSrgbSupported && GL11.glIsEnabled(GL30.GL_FRAMEBUFFER_SRGB);
                 GL11.glGetIntegerv(GL11.GL_VIEWPORT, previousViewport);
                 GL11.glPushAttrib(ALL_ATTRIB_BITS);
                 pushed = true;
@@ -1903,7 +1905,7 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
                     target.ensureCreated(units);
                     GL11.glDisable(GL11.GL_SCISSOR_TEST);
                     ARBFramebufferObject.glBindFramebuffer(ARBFramebufferObject.GL_FRAMEBUFFER, target.fbo);
-                    if (supportsFramebufferSrgb()) {
+                    if (framebufferSrgbSupported) {
                         if (target.color.desc.format() == TextureFormat.RGBA8_SRGB) {
                             GL11.glEnable(GL30.GL_FRAMEBUFFER_SRGB);
                         } else {
@@ -1924,7 +1926,7 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
                 units.restore();
                 GL13.glActiveTexture(previousActiveTexture);
                 ARBFramebufferObject.glBindFramebuffer(ARBFramebufferObject.GL_FRAMEBUFFER, previousFbo);
-                if (supportsFramebufferSrgb()) {
+                if (framebufferSrgbSupported) {
                     if (previousSrgb) {
                         GL11.glEnable(GL30.GL_FRAMEBUFFER_SRGB);
                     } else {
