@@ -305,7 +305,12 @@ public class FMLCommonHandler
 
     public boolean handleServerStarting(MinecraftServer server)
     {
-        return Loader.instance().serverStarting(server);
+        boolean ok = Loader.instance().serverStarting(server);
+        if (ok)
+        {
+            net.minecraftforge.common.command.ServerCommandBridge.initializeServer(server);
+        }
+        return ok;
     }
 
     public void handleServerStarted()

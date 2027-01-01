@@ -268,3 +268,11 @@
                  toWorldIn.spawnEntity(entityIn);
                  toWorldIn.updateEntityWithOptionalForce(entityIn, false);
              }
+@@ -867,6 +942,7 @@
+             }
+ 
+             player.connection.sendPacket(new SPacketEntityStatus(player, b0));
++            net.minecraftforge.common.command.ServerCommandBridge.syncPlayerCommands(player);
+         }
+     }
+ 

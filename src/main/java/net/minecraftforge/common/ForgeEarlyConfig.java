@@ -66,9 +66,29 @@ public final class ForgeEarlyConfig
     public static boolean inputCtrlAltText = false;
     public static boolean inputAltGrEscapeCodes = false;
     public static boolean inputKeybindAllMatching = true;
+    public static final String[] DEFAULT_COMMAND_HISTORY_IGNORED_COMMANDS = new String[] {
+            "l", "login", "log",
+            "reg", "register",
+            "cp", "changepass", "changepassword", "passwd", "password",
+            "auth", "authme", "2fa", "totp",
+            "msg", "tell", "w", "whisper", "r", "reply", "pm", "dm", "mail"
+    };
+
     public static boolean commandCompletion = false;
     /** Render backend id, or {@code auto} to probe the registered candidates. */
     public static String renderBackend = "auto";
+    public static boolean commandGhostText = true;
+    public static GhostTextMode commandGhostTextMode = GhostTextMode.COMMANDS_ONLY;
+    public static GhostAcceptKey commandGhostAcceptKey = GhostAcceptKey.RIGHT;
+    public static boolean commandFuzzyMatching = true;
+    public static boolean commandSegmentFolding = true;
+    public static boolean commandHistoryPrivacyFilter = true;
+    public static String[] commandHistoryIgnoredCommands = DEFAULT_COMMAND_HISTORY_IGNORED_COMMANDS.clone();
+    public static boolean commandHistoryShared = false;
+    public static boolean commandHistoryPersist = true;
+    public static SuggestionStyle commandSuggestionStyle = SuggestionStyle.MODERN;
+    public static int commandMaxVisibleSuggestions = 10;
+    public static int commandSuggestionOpacity = 80;
 
     public static boolean ignoreScanCache = false;
     public static ModScanDepth modScanDepth = ModScanDepth.FLAT;
@@ -86,6 +106,30 @@ public final class ForgeEarlyConfig
     public static String[] loadingPluginBlacklist = DEFAULT_LOADING_PLUGIN_BLACKLIST.clone();
 
     public static ModernWindowsStyles modernWindowsStyles = new ModernWindowsStyles();
+
+    /** When inline ghost autosuggestions are active in chat. */
+    public enum GhostTextMode
+    {
+        OFF,
+        COMMANDS_ONLY,
+        ALWAYS
+    }
+
+    /** Which key accepts inline ghost autosuggestions. */
+    public enum GhostAcceptKey
+    {
+        RIGHT,
+        TAB,
+        BOTH
+    }
+
+    /** Visual density preset for the command suggestion popup. */
+    public enum SuggestionStyle
+    {
+        MODERN,
+        COMPACT,
+        CLASSIC
+    }
 
     /** How deeply the mods directory is searched for jars. */
     public enum ModScanDepth
@@ -294,6 +338,110 @@ public final class ForgeEarlyConfig
             renderBackend = "auto";
             p.setValue("auto");
         }
+        order.add(p.getName());
+
+        p = cfg.get(CATEGORY, "commandGhostText", true, comment(
+                "Show Fish/Zsh-style inline ghost text predictions at the end of the input field.",
+                "Press the configured commandGhostAcceptKey at the end of the line to accept."));
+        p.setLanguageKey("forge.configgui.early." + p.getName());
+        commandGhostText = p.getBoolean(true);
+        order.add(p.getName());
+
+        p = cfg.get(CATEGORY, "commandGhostTextMode", "COMMANDS_ONLY", comment(
+                "Scope of inline ghost autosuggestions in chat: OFF, COMMANDS_ONLY, or ALWAYS.",
+                "COMMANDS_ONLY (default) predicts only for commands starting with '/'; ALWAYS also predicts regular chat messages from history."));
+        p.setValidValues(new String[] { "OFF", "COMMANDS_ONLY", "ALWAYS" });
+        p.setLanguageKey("forge.configgui.early." + p.getName());
+        try
+        {
+            commandGhostTextMode = GhostTextMode.valueOf(p.getString().trim().toUpperCase(Locale.ENGLISH));
+        }
+        catch (IllegalArgumentException e)
+        {
+            commandGhostTextMode = GhostTextMode.COMMANDS_ONLY;
+        }
+        order.add(p.getName());
+
+        p = cfg.get(CATEGORY, "commandGhostAcceptKey", "RIGHT", comment(
+                "Key used to accept inline ghost autosuggestions at the end of the line: RIGHT, TAB, or BOTH.",
+                "RIGHT (default) uses Right Arrow (Ctrl+Right for one word); TAB accepts ghost text when no menu item is selected."));
+        p.setValidValues(new String[] { "RIGHT", "TAB", "BOTH" });
+        p.setLanguageKey("forge.configgui.early." + p.getName());
+        try
+        {
+            commandGhostAcceptKey = GhostAcceptKey.valueOf(p.getString().trim().toUpperCase(Locale.ENGLISH));
+        }
+        catch (IllegalArgumentException e)
+        {
+            commandGhostAcceptKey = GhostAcceptKey.RIGHT;
+        }
+        order.add(p.getName());
+
+        p = cfg.get(CATEGORY, "commandFuzzyMatching", true, comment(
+                "Allow Zsh-style substring, word-boundary and acronym matching (e.g. 'dsw' -> 'minecraft:diamond_sword').",
+                "Disable to use strict prefix matching only (useful in very large modpacks)."));
+        p.setLanguageKey("forge.configgui.early." + p.getName());
+        commandFuzzyMatching = p.getBoolean(true);
+        order.add(p.getName());
+
+        p = cfg.get(CATEGORY, "commandSegmentFolding", true, comment(
+                "Fold long hierarchical resource IDs (separated by '/' or '.') segment-by-segment when many entries match.",
+                "Press Tab to expand one level at a time, similar to Zsh path completion."));
+        p.setLanguageKey("forge.configgui.early." + p.getName());
+        commandSegmentFolding = p.getBoolean(true);
+        order.add(p.getName());
+
+        p = cfg.get(CATEGORY, "commandHistoryPrivacyFilter", true, comment(
+                "Exclude commands listed in commandHistoryIgnoredCommands from command history and ghost predictions."));
+        p.setLanguageKey("forge.configgui.early." + p.getName());
+        commandHistoryPrivacyFilter = p.getBoolean(true);
+        order.add(p.getName());
+
+        p = cfg.get(CATEGORY, "commandHistoryIgnoredCommands", DEFAULT_COMMAND_HISTORY_IGNORED_COMMANDS, comment(
+                "Command names (without leading '/') excluded from history and ghost predictions when commandHistoryPrivacyFilter is enabled.",
+                "Remove entries (e.g. msg, tell) if you want to keep them in history, or add server-specific auth commands."));
+        p.setLanguageKey("forge.configgui.early." + p.getName());
+        commandHistoryIgnoredCommands = p.getStringList();
+        order.add(p.getName());
+
+        p = cfg.get(CATEGORY, "commandHistoryShared", false, comment(
+                "Share command completion history across different worlds and multiplayer servers.",
+                "When false (default), each world/server keeps an isolated history scope."));
+        p.setLanguageKey("forge.configgui.early." + p.getName());
+        commandHistoryShared = p.getBoolean(false);
+        order.add(p.getName());
+
+        p = cfg.get(CATEGORY, "commandHistoryPersist", true, comment(
+                "Persist non-sensitive command history to disk across game restarts."));
+        p.setLanguageKey("forge.configgui.early." + p.getName());
+        commandHistoryPersist = p.getBoolean(true);
+        order.add(p.getName());
+
+        p = cfg.get(CATEGORY, "commandSuggestionStyle", "MODERN", comment(
+                "Visual style of the command suggestion popup: MODERN, COMPACT, or CLASSIC.",
+                "MODERN shows tooltips and highlight bars; COMPACT uses tighter rows without tooltips; CLASSIC mimics vanilla Brigadier."));
+        p.setValidValues(new String[] { "MODERN", "COMPACT", "CLASSIC" });
+        p.setLanguageKey("forge.configgui.early." + p.getName());
+        try
+        {
+            commandSuggestionStyle = SuggestionStyle.valueOf(p.getString().trim().toUpperCase(Locale.ENGLISH));
+        }
+        catch (IllegalArgumentException e)
+        {
+            commandSuggestionStyle = SuggestionStyle.MODERN;
+        }
+        order.add(p.getName());
+
+        p = cfg.get(CATEGORY, "commandMaxVisibleSuggestions", 10, comment(
+                "Maximum number of visible rows in the command suggestion popup (3-20)."), 3, 20);
+        p.setLanguageKey("forge.configgui.early." + p.getName());
+        commandMaxVisibleSuggestions = Math.clamp(p.getInt(10), 3, 20);
+        order.add(p.getName());
+
+        p = cfg.get(CATEGORY, "commandSuggestionOpacity", 80, comment(
+                "Background opacity percentage of the command suggestion popup (0-100)."), 0, 100);
+        p.setLanguageKey("forge.configgui.early." + p.getName());
+        commandSuggestionOpacity = Math.clamp(p.getInt(80), 0, 100);
         order.add(p.getName());
 
         p = cfg.get(CATEGORY, "ignoreScanCache", false,

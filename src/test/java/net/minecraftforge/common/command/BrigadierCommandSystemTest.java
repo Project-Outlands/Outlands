@@ -1,0 +1,733 @@
+package net.minecraftforge.common.command;
+
+import com.mojang.brigadier.CommandDispatcher;
+import com.mojang.brigadier.LiteralMessage;
+import com.mojang.brigadier.arguments.IntegerArgumentType;
+import com.mojang.brigadier.arguments.StringArgumentType;
+import com.mojang.brigadier.suggestion.Suggestion;
+import com.mojang.brigadier.suggestion.Suggestions;
+import com.mojang.brigadier.tree.RootCommandNode;
+import io.netty.buffer.Unpooled;
+import net.minecraft.command.CommandBase;
+import net.minecraft.command.ICommand;
+import net.minecraft.command.ICommandSender;
+import net.minecraft.network.PacketBuffer;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.util.math.BlockPos;
+import net.minecraft.util.math.Vec2f;
+import net.minecraft.util.math.Vec3d;
+import net.minecraft.util.text.ITextComponent;
+import net.minecraftforge.client.chat.suggestion.CommandHistory;
+import net.minecraftforge.client.chat.suggestion.ManCommand;
+import net.minecraftforge.common.ForgeEarlyConfig;
+import net.minecraftforge.common.command.argument.BlockPosArgument;
+import net.minecraftforge.common.command.argument.EntityArgument;
+import net.minecraftforge.common.command.argument.EnumArgument;
+import net.minecraftforge.common.command.argument.NBTCompoundTagArgument;
+import net.minecraftforge.common.command.argument.ResourceLocationArgument;
+import net.minecraftforge.common.command.argument.StructuredNbtSchemaRegistry;
+import net.minecraftforge.common.command.network.CommandTreeCodec;
+import net.minecraftforge.event.RegisterCommandSchemasEvent;
+import net.minecraftforge.server.command.CommandTreeBase;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import javax.annotation.Nullable;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicInteger;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+class BrigadierCommandSystemTest
+{
+    enum TestMode { ALPHA, BETA, GAMMA }
+
+    private static CommandSource dummySource(int permLevel, List<String> capturedMessages)
+    {
+        ICommandSender sender = new ICommandSender()
+        {
+            @Override public String getName() { return "Tester"; }
+            @Override public boolean canUseCommand(int perm, String cmd) { return permLevel >= perm; }
+            @Override public net.minecraft.world.World getEntityWorld() { return null; }
+            @Override public MinecraftServer getServer() { return null; }
+            @Override public void sendMessage(ITextComponent component) { capturedMessages.add(component.getUnformattedText()); }
+        };
+        return new CommandSource(sender, null, null, Vec3d.ZERO, Vec2f.ZERO, null, permLevel, false);
+    }
+
+    @Test
+    void smartMatchRankingFollowsZshOrder()
+    {
+        int exactPrefix = ISuggestionProvider.matchScore("mine", "minecraft:diamond_sword");
+        int nsPathPrefix = ISuggestionProvider.matchScore("diam", "minecraft:diamond_sword");
+        int wordBoundary = ISuggestionProvider.matchScore("sword", "minecraft:diamond_sword");
+        int substring = ISuggestionProvider.matchScore("mond", "minecraft:diamond_sword");
+        int subsequence = ISuggestionProvider.matchScore("dsw", "minecraft:diamond_sword");
+        int noMatch = ISuggestionProvider.matchScore("xyz", "minecraft:diamond_sword");
+
+        assertEquals(0, exactPrefix);
+        assertEquals(1, nsPathPrefix);
+        assertEquals(2, wordBoundary);
+        assertEquals(3, substring);
+        assertEquals(4, subsequence);
+        assertEquals(-1, noMatch);
+    }
+
+    @Test
+    void nativeBrigadierCommandExecutesAndValidates()
+    {
+        BrigadierCommandManager manager = new BrigadierCommandManager();
+        AtomicInteger sum = new AtomicInteger();
+
+        manager.getDispatcher().register(
+                Commands.literal("add")
+                        .then(Commands.argument("a", IntegerArgumentType.integer(0, 100))
+                                .then(Commands.argument("b", IntegerArgumentType.integer(0, 100))
+                                        .executes(ctx -> {
+                                            int val = IntegerArgumentType.getInteger(ctx, "a")
+                                                    + IntegerArgumentType.getInteger(ctx, "b");
+                                            sum.set(val);
+                                            return val;
+                                        })))
+        );
+
+        List<String> msgs = new ArrayList<>();
+        CommandSource src = dummySource(4, msgs);
+        int result = manager.executeNative(src.getSender(), null, "/add 12 30");
+        assertEquals(42, result);
+        assertEquals(42, sum.get());
+
+        // Invalid range triggers friendly failure message
+        int bad = manager.executeNative(src.getSender(), null, "/add 999 1");
+        assertEquals(0, bad);
+        assertFalse(msgs.isEmpty());
+    }
+
+    @Test
+    void schemaBindingAndLegacyFallbackWorkWithoutTakingOverExecution()
+    {
+        BrigadierCommandManager manager = new BrigadierCommandManager();
+
+        ICommand legacyModCmd = new CommandBase()
+        {
+            @Override public String getName() { return "thaum"; }
+            @Override public String getUsage(ICommandSender sender) { return "/thaum ..."; }
+            @Override public void execute(MinecraftServer server, ICommandSender sender, String[] args) {}
+            @Override
+            public List<String> getTabCompletions(MinecraftServer server, ICommandSender sender, String[] args, @Nullable BlockPos pos)
+            {
+                if (args.length == 2 && "legacy".equals(args[0]))
+                {
+                    return List.of("aspect_ignis", "aspect_aqua");
+                }
+                return List.of();
+            }
+        };
+
+        RegisterCommandSchemasEvent schemaEvent = new RegisterCommandSchemasEvent();
+        // Describe an installed command
+        schemaEvent.describe("thaum", root -> root
+                .then(Commands.literal("research")
+                        .then(Commands.argument("mode", EnumArgument.enumArgument(TestMode.class))))
+                .fallbackToLegacy());
+        // Describe a non-existent soft-dep mod command (must be ignored safely)
+        schemaEvent.describe("not_installed_mod", root -> root.then(Commands.literal("ping")));
+
+        // Add a DECORATE completion provider attaching tooltips
+        schemaEvent.contribute(new ICommandCompletionProvider()
+        {
+            @Override public Set<String> targetCommands() { return Set.of("thaum"); }
+            @Override public Mode mode() { return Mode.DECORATE; }
+            @Override
+            public CompletableFuture<Suggestions> suggest(CompletionContext ctx)
+            {
+                List<Suggestion> decorated = new ArrayList<>();
+                for (Suggestion s : ctx.existingSuggestions().getList())
+                {
+                    decorated.add(new Suggestion(s.getRange(), s.getText(), new LiteralMessage("mod-tip:" + s.getText())));
+                }
+                return CompletableFuture.completedFuture(new Suggestions(ctx.existingSuggestions().getRange(), decorated));
+            }
+        });
+
+        manager.applySchemasAndProviders(schemaEvent.getSchemas(), schemaEvent.getProviders());
+        manager.initializeServer(null, Map.of("thaum", legacyModCmd), Commands.EnvironmentType.ALL);
+        manager.applySchemasAndProviders(schemaEvent.getSchemas(), schemaEvent.getProviders());
+        manager.onLegacyCommandRegistered(legacyModCmd, null);
+
+        // Schema-only binding must NOT claim native execution
+        assertFalse(manager.isNativeBrigadierCommand("thaum"));
+        assertNull(manager.getDispatcher().getRoot().getChild("not_installed_mod"));
+
+        CommandSource src = dummySource(4, new ArrayList<>());
+        Suggestions enumSugg = manager.getSuggestions(src, "/thaum research ", "/thaum research ".length(), null).join();
+        List<String> texts = enumSugg.getList().stream().map(Suggestion::getText).toList();
+        assertTrue(texts.containsAll(List.of("alpha", "beta", "gamma")), "Expected enum suggestions, got: " + texts);
+        assertTrue(enumSugg.getList().stream().allMatch(s -> s.getTooltip() != null && s.getTooltip().getString().startsWith("mod-tip:")));
+
+        // Unmodeled branch falls back to legacy getTabCompletions
+        Suggestions legacySugg = manager.getSuggestions(src, "/thaum legacy ", "/thaum legacy ".length(), null).join();
+        List<String> legacyTexts = legacySugg.getList().stream().map(Suggestion::getText).toList();
+        assertTrue(legacyTexts.containsAll(List.of("aspect_ignis", "aspect_aqua")), "Expected legacy fallback, got: " + legacyTexts);
+    }
+
+    @Test
+    void commandTreeBaseAutoExpandsSubcommands()
+    {
+        BrigadierCommandManager manager = new BrigadierCommandManager();
+        CommandTreeBase tree = new CommandTreeBase()
+        {
+            @Override public String getName() { return "mytool"; }
+            @Override public String getUsage(ICommandSender sender) { return "/mytool"; }
+        };
+        tree.addSubcommand(new CommandBase()
+        {
+            @Override public String getName() { return "tps"; }
+            @Override public String getUsage(ICommandSender sender) { return "/mytool tps"; }
+            @Override public void execute(MinecraftServer server, ICommandSender sender, String[] args) {}
+        });
+        tree.addSubcommand(new CommandBase()
+        {
+            @Override public String getName() { return "entities"; }
+            @Override public String getUsage(ICommandSender sender) { return "/mytool entities"; }
+            @Override public void execute(MinecraftServer server, ICommandSender sender, String[] args) {}
+        });
+
+        manager.initializeServer(null, Map.of("mytool", tree), Commands.EnvironmentType.ALL);
+        CommandSource src = dummySource(4, new ArrayList<>());
+        Suggestions sugg = manager.getSuggestions(src, "/mytool ", "/mytool ".length(), null).join();
+        List<String> texts = sugg.getList().stream().map(Suggestion::getText).toList();
+        assertTrue(texts.containsAll(List.of("tps", "entities")), "Expected auto-expanded subcommands, got: " + texts);
+    }
+
+    @Test
+    void commandTreeCodecRoundTripPreservesNodesArgumentsAndRedirects()
+    {
+        CommandDispatcher<CommandSource> serverDispatcher = new CommandDispatcher<>();
+        var primary = serverDispatcher.register(
+                Commands.literal("spawn")
+                        .then(Commands.argument("target", EntityArgument.players())
+                                .then(Commands.argument("pos", BlockPosArgument.blockPos())
+                                        .then(Commands.argument("count", IntegerArgumentType.integer(1, 64))
+                                                .then(Commands.argument("mode", EnumArgument.enumArgument(TestMode.class))
+                                                        .executes(ctx -> 1)))))
+        );
+        serverDispatcher.register(Commands.literal("sp").redirect(primary));
+
+        PacketBuffer buf = new PacketBuffer(Unpooled.buffer());
+        try
+        {
+            CommandTreeCodec.write(buf, serverDispatcher.getRoot());
+            RootCommandNode<ISuggestionProvider> decoded = CommandTreeCodec.read(buf, Commands.CommandBuildContext.client());
+
+            assertNotNull(decoded.getChild("spawn"));
+            assertNotNull(decoded.getChild("sp"));
+            assertSame(decoded.getChild("spawn"), decoded.getChild("sp").getRedirect());
+
+            CommandDispatcher<ISuggestionProvider> clientDispatcher = new CommandDispatcher<>(decoded);
+            ISuggestionProvider clientProvider = dummySource(4, new ArrayList<>());
+            Suggestions enumSuggestions = clientDispatcher
+                    .getCompletionSuggestions(clientDispatcher.parse("sp @p ~ ~ ~ 10 ", clientProvider))
+                    .join();
+            List<String> modes = enumSuggestions.getList().stream().map(Suggestion::getText).toList();
+            assertTrue(modes.containsAll(List.of("alpha", "beta", "gamma")), "Decoded redirect+enum suggestions: " + modes);
+        }
+        finally
+        {
+            buf.release();
+        }
+    }
+
+    @Test
+    void commandHistoryProvidesZshAutosuggestionsAndReverseSearch()
+    {
+        CommandHistory history = CommandHistory.getInstance();
+        history.clear();
+        history.record("/gamemode creative");
+        history.record("/give @p minecraft:diamond_sword 1");
+        history.record("/give @p minecraft:apple 16");
+        history.record("/give @p minecraft:diamond_sword 1");
+
+        // Most recent matching prefix wins for autosuggestion
+        assertEquals("e @p minecraft:diamond_sword 1", history.findAutosuggestionSuffix("/giv", false));
+
+        // Reverse fuzzy search finds diamond_sword via abbreviation
+        List<CommandHistory.HistoryEntry> found = history.search("dsw", 5);
+        assertFalse(found.isEmpty());
+        assertEquals("/give @p minecraft:diamond_sword 1", found.get(0).command());
+        assertEquals(2, found.get(0).useCount());
+
+        // Frecency boost reflects repeated usage
+        assertTrue(history.frecencyBoost("minecraft:diamond_sword") > history.frecencyBoost("minecraft:apple"));
+        history.clearAllScopes();
+    }
+
+    @Test
+    void historyPrivacyFilterBlocksSensitiveCommandsAndIsolatesScopes()
+    {
+        CommandHistory history = CommandHistory.getInstance();
+        history.clearAllScopes();
+        boolean prevPrivacy = ForgeEarlyConfig.commandHistoryPrivacyFilter;
+        boolean prevShared = ForgeEarlyConfig.commandHistoryShared;
+        String[] prevIgnored = ForgeEarlyConfig.commandHistoryIgnoredCommands;
+        try
+        {
+            ForgeEarlyConfig.commandHistoryPrivacyFilter = true;
+            ForgeEarlyConfig.commandHistoryShared = false;
+            ForgeEarlyConfig.commandHistoryIgnoredCommands = ForgeEarlyConfig.DEFAULT_COMMAND_HISTORY_IGNORED_COMMANDS.clone();
+
+            history.setActiveScope("server:survival.example.com");
+            history.record("/login superSecret123");
+            history.record("/register pass pass");
+            history.record("/msg Alice secret note");
+            history.record("/minecraft:tell Bob hello");
+            history.record("/tp @s 0 64 0");
+
+            // Only non-sensitive command should be recorded
+            assertEquals(1, history.getEntries().size());
+            assertEquals("/tp @s 0 64 0", history.getEntries().get(0).command());
+            assertNull(history.findAutosuggestionSuffix("/log", false));
+
+            // Customizing the ignored list allows archiving /msg while blocking custom /pin
+            ForgeEarlyConfig.commandHistoryIgnoredCommands = new String[] {"login", "pin"};
+            history.record("/pin 9876");
+            history.record("/msg Alice keep this");
+            assertEquals(2, history.getEntries().size());
+            assertEquals("/msg Alice keep this", history.getEntries().get(0).command());
+
+            // Switching to another world/server isolates history
+            history.setActiveScope("singleplayer:TestWorld");
+            assertTrue(history.getEntries().isEmpty());
+            history.record("/gamemode creative");
+            assertEquals(1, history.getEntries().size());
+
+            // Switching back restores server scope
+            history.setActiveScope("server:survival.example.com");
+            assertEquals(2, history.getEntries().size());
+            assertEquals("/msg Alice keep this", history.getEntries().get(0).command());
+        }
+        finally
+        {
+            ForgeEarlyConfig.commandHistoryPrivacyFilter = prevPrivacy;
+            ForgeEarlyConfig.commandHistoryShared = prevShared;
+            ForgeEarlyConfig.commandHistoryIgnoredCommands = prevIgnored;
+            history.clearAllScopes();
+        }
+    }
+
+    @Test
+    void fuzzyMatchingToggleRespectsStrictPrefixMode()
+    {
+        boolean prev = ForgeEarlyConfig.commandFuzzyMatching;
+        try
+        {
+            ForgeEarlyConfig.commandFuzzyMatching = false;
+            assertEquals(0, ISuggestionProvider.matchScore("mine", "minecraft:diamond_sword"));
+            assertEquals(1, ISuggestionProvider.matchScore("diam", "minecraft:diamond_sword"));
+            assertEquals(-1, ISuggestionProvider.matchScore("sword", "minecraft:diamond_sword"));
+            assertEquals(-1, ISuggestionProvider.matchScore("dsw", "minecraft:diamond_sword"));
+        }
+        finally
+        {
+            ForgeEarlyConfig.commandFuzzyMatching = prev;
+        }
+    }
+
+    @Test
+    void blockPosArgumentSuggestsTargetedBlockCoordinates()
+    {
+        CommandDispatcher<ISuggestionProvider> dispatcher = new CommandDispatcher<>();
+        dispatcher.register(
+                com.mojang.brigadier.builder.LiteralArgumentBuilder.<ISuggestionProvider>literal("setblock")
+                        .then(com.mojang.brigadier.builder.RequiredArgumentBuilder.<ISuggestionProvider, BlockPosArgument.Coordinates>argument("pos", BlockPosArgument.blockPos()))
+        );
+        ISuggestionProvider provider = new CommandSource(
+                dummySource(4, new ArrayList<>()).getSender(),
+                null, null, Vec3d.ZERO, Vec2f.ZERO, null, 4, false
+        )
+        {
+            @Override
+            public BlockPos getTargetedBlockPos()
+            {
+                return new BlockPos(10, 64, -5);
+            }
+        };
+
+        Suggestions sugg = dispatcher.getCompletionSuggestions(dispatcher.parse("setblock ", provider)).join();
+        List<String> texts = sugg.getList().stream().map(Suggestion::getText).toList();
+        assertTrue(texts.contains("10 64 -5"), "Expected targeted block coordinates, got: " + texts);
+        assertTrue(texts.contains("~ ~ ~"), "Expected relative coordinates, got: " + texts);
+    }
+
+    @Test
+    void manCommandFormatsUsageTreeAliasesAndSuggestsSubcommands()
+    {
+        CommandDispatcher<ISuggestionProvider> dispatcher = new CommandDispatcher<>();
+        var timeNode = dispatcher.register(
+                com.mojang.brigadier.builder.LiteralArgumentBuilder.<ISuggestionProvider>literal("time")
+                        .then(com.mojang.brigadier.builder.LiteralArgumentBuilder.<ISuggestionProvider>literal("set")
+                                .then(com.mojang.brigadier.builder.LiteralArgumentBuilder.<ISuggestionProvider>literal("day"))
+                                .then(com.mojang.brigadier.builder.RequiredArgumentBuilder.<ISuggestionProvider, Integer>argument("value", IntegerArgumentType.integer(0))))
+                        .then(com.mojang.brigadier.builder.LiteralArgumentBuilder.<ISuggestionProvider>literal("query")
+                                .then(com.mojang.brigadier.builder.LiteralArgumentBuilder.<ISuggestionProvider>literal("daytime")))
+        );
+        dispatcher.register(com.mojang.brigadier.builder.LiteralArgumentBuilder.<ISuggestionProvider>literal("t").redirect(timeNode));
+
+        ISuggestionProvider provider = dummySource(4, new ArrayList<>());
+
+        // Overview lists commands
+        List<String> overview = ManCommand.formatOverview(dispatcher);
+        assertTrue(overview.stream().anyMatch(l -> l.contains("/time")));
+
+        // Full command manual shows branches
+        List<String> timeMan = ManCommand.formatManual(dispatcher, provider, "time");
+        assertTrue(timeMan.stream().anyMatch(l -> l.contains("MAN: /time")));
+        assertTrue(timeMan.stream().anyMatch(l -> l.contains("set") && l.contains("day")));
+        assertTrue(timeMan.stream().anyMatch(l -> l.contains("query") && l.contains("daytime")));
+
+        // Alias resolves redirect and displays alias header
+        List<String> aliasMan = ManCommand.formatManual(dispatcher, provider, "t");
+        assertTrue(aliasMan.stream().anyMatch(l -> l.contains("Alias of: /time")));
+
+        // Subcommand drill-down
+        List<String> subMan = ManCommand.formatManual(dispatcher, provider, "time set");
+        assertTrue(subMan.stream().anyMatch(l -> l.contains("MAN: /time set")));
+        assertTrue(subMan.stream().anyMatch(l -> l.contains("<value>")));
+
+        // Tab completion for /man path
+        Suggestions rootSugg = ManCommand.suggestPathInDispatcher(
+                dispatcher,
+                new com.mojang.brigadier.suggestion.SuggestionsBuilder("man ", 4)
+        ).join();
+        assertTrue(rootSugg.getList().stream().map(Suggestion::getText).toList().containsAll(List.of("time", "t")));
+
+        Suggestions subSugg = ManCommand.suggestPathInDispatcher(
+                dispatcher,
+                new com.mojang.brigadier.suggestion.SuggestionsBuilder("man time ", 4)
+        ).join();
+        assertTrue(subSugg.getList().stream().map(Suggestion::getText).toList().containsAll(List.of("set", "query")));
+    }
+
+    @Test
+    void entitySelectorSuggestsInnerAttributesAndDeduplicatesUsedKeys()
+    {
+        CommandDispatcher<ISuggestionProvider> dispatcher = new CommandDispatcher<>();
+        dispatcher.register(
+                com.mojang.brigadier.builder.LiteralArgumentBuilder.<ISuggestionProvider>literal("kill")
+                        .then(com.mojang.brigadier.builder.RequiredArgumentBuilder.<ISuggestionProvider, EntityArgument.SelectorInput>argument("target", EntityArgument.entities()))
+        );
+        ISuggestionProvider provider = dummySource(4, new ArrayList<>());
+
+        // After '@e[', suggests attribute keys including type=, r=, m=, tag=
+        Suggestions keys = dispatcher.getCompletionSuggestions(dispatcher.parse("kill @e[", provider)).join();
+        List<String> keyTexts = keys.getList().stream().map(Suggestion::getText).toList();
+        assertTrue(keyTexts.containsAll(List.of("type=", "r=", "m=", "tag=")), "Got: " + keyTexts);
+
+        // After 'type=zombie,tag=boss,', 'type=' is deduplicated out while repeatable 'tag=' remains
+        Suggestions nextKeys = dispatcher.getCompletionSuggestions(dispatcher.parse("kill @e[type=zombie,tag=boss,", provider)).join();
+        List<String> nextKeyTexts = nextKeys.getList().stream().map(Suggestion::getText).toList();
+        assertFalse(nextKeyTexts.contains("type="), "Already-used key 'type=' should be omitted");
+        assertTrue(nextKeyTexts.contains("tag="), "Repeatable key 'tag=' should remain available");
+        assertTrue(nextKeyTexts.contains("r="), "Unused key 'r=' should be suggested");
+
+        // After 'm=', suggests game modes
+        Suggestions modes = dispatcher.getCompletionSuggestions(dispatcher.parse("kill @e[m=", provider)).join();
+        List<String> modeTexts = modes.getList().stream().map(Suggestion::getText).toList();
+        assertTrue(modeTexts.containsAll(List.of("survival", "creative", "adventure", "spectator")), "Got: " + modeTexts);
+    }
+
+    @Test
+    void resourceSuggestionFoldsHierarchicalPathsSegmentBySegment()
+    {
+        boolean prev = ForgeEarlyConfig.commandSegmentFolding;
+        try
+        {
+            ForgeEarlyConfig.commandSegmentFolding = true;
+            List<net.minecraft.util.ResourceLocation> resources = new ArrayList<>();
+            for (int i = 1; i <= 8; i++)
+            {
+                resources.add(new net.minecraft.util.ResourceLocation("mypack", "skills/combat/move_" + i));
+                resources.add(new net.minecraft.util.ResourceLocation("mypack", "skills/magic/spell_" + i));
+            }
+            resources.add(new net.minecraft.util.ResourceLocation("minecraft", "block.stone.break"));
+            resources.add(new net.minecraft.util.ResourceLocation("minecraft", "block.stone.place"));
+
+            // Top-level folds into path segments instead of dumping all 18 full IDs
+            Suggestions folded = ISuggestionProvider.suggestResource(
+                    resources,
+                    new com.mojang.brigadier.suggestion.SuggestionsBuilder("playsound ", 10)
+            ).join();
+            List<String> foldedTexts = folded.getList().stream().map(Suggestion::getText).toList();
+            assertTrue(foldedTexts.contains("mypack:skills/"), "Expected folded segment 'mypack:skills/', got: " + foldedTexts);
+            assertTrue(foldedTexts.contains("minecraft:block."), "Expected folded segment 'minecraft:block.', got: " + foldedTexts);
+            assertTrue(foldedTexts.size() < resources.size());
+
+            // Expanding 'mypack:skills/' reveals the next segment level
+            Suggestions nextLevel = ISuggestionProvider.suggestResource(
+                    resources,
+                    new com.mojang.brigadier.suggestion.SuggestionsBuilder("playsound mypack:skills/", 10)
+            ).join();
+            List<String> nextTexts = nextLevel.getList().stream().map(Suggestion::getText).toList();
+            assertTrue(nextTexts.containsAll(List.of("mypack:skills/combat/", "mypack:skills/magic/")), "Got: " + nextTexts);
+        }
+        finally
+        {
+            ForgeEarlyConfig.commandSegmentFolding = prev;
+        }
+    }
+
+    @Test
+    void structuredNbtArgumentSuggestsNestedKeysValuesAndModSchemas()
+    {
+        net.minecraft.util.ResourceLocation customSword = new net.minecraft.util.ResourceLocation("mymod", "mana_blade");
+        StructuredNbtSchemaRegistry.registerScopedField(
+                customSword,
+                StructuredNbtSchemaRegistry.NbtFieldSpec.of("ManaCharge", StructuredNbtSchemaRegistry.FieldType.INTEGER, "Stored mana", List.of("100", "500"))
+        );
+
+        CommandDispatcher<ISuggestionProvider> dispatcher = new CommandDispatcher<>();
+        dispatcher.register(
+                com.mojang.brigadier.builder.LiteralArgumentBuilder.<ISuggestionProvider>literal("give")
+                        .then(com.mojang.brigadier.builder.RequiredArgumentBuilder.<ISuggestionProvider, net.minecraft.util.ResourceLocation>argument("item", ResourceLocationArgument.id())
+                                .then(com.mojang.brigadier.builder.RequiredArgumentBuilder.<ISuggestionProvider, net.minecraft.nbt.NBTTagCompound>argument("nbt", NBTCompoundTagArgument.compoundTag())))
+        );
+        ISuggestionProvider provider = dummySource(4, new ArrayList<>());
+
+        // Root compound suggests vanilla + scoped mod fields
+        Suggestions rootSugg = dispatcher.getCompletionSuggestions(dispatcher.parse("give mymod:mana_blade {", provider)).join();
+        List<String> rootTexts = rootSugg.getList().stream().map(Suggestion::getText).toList();
+        assertTrue(rootTexts.contains("display:{}"), "Got: " + rootTexts);
+        assertTrue(rootTexts.contains("Unbreakable:"), "Got: " + rootTexts);
+        assertTrue(rootTexts.contains("ManaCharge:"), "Scoped mod NBT field should be suggested, got: " + rootTexts);
+
+        // Boolean value completion after ':'
+        Suggestions boolVals = dispatcher.getCompletionSuggestions(dispatcher.parse("give mymod:mana_blade {Unbreakable:", provider)).join();
+        assertTrue(boolVals.getList().stream().map(Suggestion::getText).toList().containsAll(List.of("1b", "0b")));
+
+        // Nested display compound keys
+        Suggestions nested = dispatcher.getCompletionSuggestions(dispatcher.parse("give mymod:mana_blade {display:{", provider)).join();
+        List<String> nestedTexts = nested.getList().stream().map(Suggestion::getText).toList();
+        assertTrue(nestedTexts.containsAll(List.of("Name:", "Lore:[]", "color:")), "Got: " + nestedTexts);
+    }
+
+    @Test
+    void commandHistoryPersistsAcrossRestartsExcludingSensitiveCommands(@TempDir Path tempDir)
+    {
+        CommandHistory history = CommandHistory.getInstance();
+        boolean prevPersist = ForgeEarlyConfig.commandHistoryPersist;
+        boolean prevPrivacy = ForgeEarlyConfig.commandHistoryPrivacyFilter;
+        boolean prevShared = ForgeEarlyConfig.commandHistoryShared;
+        Path file = tempDir.resolve("history.json");
+        try
+        {
+            ForgeEarlyConfig.commandHistoryPersist = true;
+            ForgeEarlyConfig.commandHistoryPrivacyFilter = true;
+            ForgeEarlyConfig.commandHistoryShared = false;
+
+            history.clearAllScopes();
+            history.setStoragePath(file);
+            history.setActiveScope("singleplayer:Alpha");
+            history.record("/login secret");
+            history.record("/gamemode creative");
+            history.record("/gamemode creative");
+
+            // Simulate restart: wipe memory and reload from disk
+            history.setStoragePath(null);
+            history.clearAllScopes();
+            history.setStoragePath(file);
+            history.setActiveScope("singleplayer:Alpha");
+
+            assertEquals(1, history.getEntries().size());
+            assertEquals("/gamemode creative", history.getEntries().get(0).command());
+            assertEquals(2, history.getEntries().get(0).useCount());
+
+            // Non-command chat autosuggestion helper works for ALWAYS mode
+            history.recordChatMessage("hello everyone");
+            assertEquals(" everyone", history.findChatAutosuggestionSuffix("hello"));
+        }
+        finally
+        {
+            history.setStoragePath(null);
+            history.clearAllScopes();
+            ForgeEarlyConfig.commandHistoryPersist = prevPersist;
+            ForgeEarlyConfig.commandHistoryPrivacyFilter = prevPrivacy;
+            ForgeEarlyConfig.commandHistoryShared = prevShared;
+        }
+    }
+
+    @Test
+    void clearingHistoryIsPersisted(@TempDir Path tempDir) throws Exception
+    {
+        CommandHistory history = CommandHistory.getInstance();
+        boolean prevPersist = ForgeEarlyConfig.commandHistoryPersist;
+        boolean prevPrivacy = ForgeEarlyConfig.commandHistoryPrivacyFilter;
+        boolean prevShared = ForgeEarlyConfig.commandHistoryShared;
+        Path file = tempDir.resolve("history-clear.json");
+        try
+        {
+            ForgeEarlyConfig.commandHistoryPersist = true;
+            ForgeEarlyConfig.commandHistoryPrivacyFilter = true;
+            ForgeEarlyConfig.commandHistoryShared = false;
+            history.setStoragePath(null);
+            history.clearAllScopes();
+            history.setStoragePath(file);
+            history.setActiveScope("singleplayer:ClearTest");
+            history.record("/gamemode creative");
+            assertTrue(Files.readString(file).contains("gamemode creative"));
+
+            history.clear();
+            assertFalse(Files.readString(file).contains("gamemode creative"));
+            history.record("/time set day");
+            history.clearAllScopes();
+            assertFalse(Files.readString(file).contains("time set day"));
+
+            history.setStoragePath(null);
+            history.setStoragePath(file);
+            history.setActiveScope("singleplayer:ClearTest");
+            assertTrue(history.getEntries().isEmpty());
+        }
+        finally
+        {
+            history.setStoragePath(null);
+            history.clearAllScopes();
+            ForgeEarlyConfig.commandHistoryPersist = prevPersist;
+            ForgeEarlyConfig.commandHistoryPrivacyFilter = prevPrivacy;
+            ForgeEarlyConfig.commandHistoryShared = prevShared;
+        }
+    }
+
+    @Test
+    void loadingSensitiveHistoryAlsoRemovesItFromDisk(@TempDir Path tempDir) throws Exception
+    {
+        CommandHistory history = CommandHistory.getInstance();
+        boolean prevPersist = ForgeEarlyConfig.commandHistoryPersist;
+        boolean prevPrivacy = ForgeEarlyConfig.commandHistoryPrivacyFilter;
+        boolean prevShared = ForgeEarlyConfig.commandHistoryShared;
+        Path file = tempDir.resolve("history-privacy.json");
+        try
+        {
+            ForgeEarlyConfig.commandHistoryPersist = true;
+            ForgeEarlyConfig.commandHistoryPrivacyFilter = false;
+            ForgeEarlyConfig.commandHistoryShared = false;
+            history.setStoragePath(null);
+            history.clearAllScopes();
+            Files.writeString(file, "{\"singleplayer:PrivacyTest\":["
+                    + "{\"command\":\"/login secret\",\"useCount\":1,\"lastUsedSeq\":1},"
+                    + "{\"command\":\"/gamemode creative\",\"useCount\":1,\"lastUsedSeq\":2}]}");
+            ForgeEarlyConfig.commandHistoryPrivacyFilter = true;
+            history.setStoragePath(file);
+            String persisted = Files.readString(file);
+            assertFalse(persisted.contains("secret"));
+            assertTrue(persisted.contains("gamemode creative"));
+            history.setActiveScope("singleplayer:PrivacyTest");
+            assertEquals(List.of("/gamemode creative"),
+                    history.getEntries().stream().map(CommandHistory.HistoryEntry::command).toList());
+        }
+        finally
+        {
+            history.setStoragePath(null);
+            history.clearAllScopes();
+            ForgeEarlyConfig.commandHistoryPersist = prevPersist;
+            ForgeEarlyConfig.commandHistoryPrivacyFilter = prevPrivacy;
+            ForgeEarlyConfig.commandHistoryShared = prevShared;
+        }
+    }
+
+    @Test
+    void jsonCommandSchemaLoaderParsesDirectoryAndProvidesCompletions(@TempDir Path tempDir) throws Exception
+    {
+        String json = """
+                {
+                  "command": "custommod",
+                  "fallbackToLegacy": true,
+                  "children": [
+                    {
+                      "type": "literal",
+                      "name": "aspect",
+                      "children": [
+                        {
+                          "type": "argument",
+                          "name": "name",
+                          "argumentType": "word",
+                          "suggestions": [
+                            { "text": "aer", "tooltip": "Air aspect" },
+                            { "text": "ignis", "tooltip": "Fire aspect" }
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "type": "literal",
+                      "name": "level",
+                      "children": [
+                        {
+                          "type": "argument",
+                          "name": "value",
+                          "argumentType": "integer",
+                          "min": 1,
+                          "max": 10
+                        }
+                      ]
+                    }
+                  ]
+                }
+                """;
+        java.nio.file.Files.writeString(tempDir.resolve("custommod.json"), json, java.nio.charset.StandardCharsets.UTF_8);
+
+        RegisterCommandSchemasEvent event = new RegisterCommandSchemasEvent();
+        int loaded = JsonCommandSchemaLoader.loadFromDirectory(tempDir, event);
+        assertEquals(1, loaded);
+
+        BrigadierCommandManager manager = new BrigadierCommandManager();
+        ICommand legacy = new CommandBase()
+        {
+            @Override public String getName() { return "custommod"; }
+            @Override public String getUsage(ICommandSender sender) { return "/custommod"; }
+            @Override public void execute(MinecraftServer server, ICommandSender sender, String[] args) {}
+        };
+        manager.initializeServer(null, Map.of("custommod", legacy), Commands.EnvironmentType.ALL);
+        manager.applySchemasAndProviders(event.getSchemas(), event.getProviders());
+        manager.onLegacyCommandRegistered(legacy, null);
+
+        CommandSource src = dummySource(4, new ArrayList<>());
+        Suggestions sub = manager.getSuggestions(src, "/custommod ", "/custommod ".length(), null).join();
+        assertTrue(sub.getList().stream().map(Suggestion::getText).toList().containsAll(List.of("aspect", "level")));
+
+        Suggestions aspects = manager.getSuggestions(src, "/custommod aspect ", "/custommod aspect ".length(), null).join();
+        assertEquals(2, aspects.getList().size());
+        assertTrue(aspects.getList().stream().anyMatch(s -> "ignis".equals(s.getText())
+                && s.getTooltip() != null && "Fire aspect".equals(s.getTooltip().getString())));
+    }
+
+    @Test
+    void remoteSuggestionDebouncerCoalescesRapidBurst() throws Exception
+    {
+        net.minecraftforge.client.chat.suggestion.ClientCommandManager.Debouncer debouncer =
+                new net.minecraftforge.client.chat.suggestion.ClientCommandManager.Debouncer(40L);
+        AtomicInteger executions = new AtomicInteger();
+        java.util.concurrent.atomic.AtomicReference<String> lastValue = new java.util.concurrent.atomic.AtomicReference<>();
+        java.util.concurrent.CountDownLatch latch = new java.util.concurrent.CountDownLatch(1);
+
+        for (int i = 1; i <= 5; i++)
+        {
+            final String val = "req-" + i;
+            debouncer.submit(() -> {
+                executions.incrementAndGet();
+                lastValue.set(val);
+                latch.countDown();
+            });
+            Thread.sleep(5);
+        }
+
+        assertTrue(latch.await(2, java.util.concurrent.TimeUnit.SECONDS));
+        Thread.sleep(60);
+        assertEquals(1, executions.get(), "Rapid burst should coalesce into a single debounced dispatch");
+        assertEquals("req-5", lastValue.get());
+    }
+}

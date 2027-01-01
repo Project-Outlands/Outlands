@@ -19,6 +19,11 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 
+/**
+ * @deprecated Superseded by {@link CommandCompletionController}, {@link CommandCompletionSession},
+ * and {@link DefaultCommandCompletionUi}. Retained for binary compatibility.
+ */
+@Deprecated
 @SideOnly(Side.CLIENT)
 public class SuggestionList {
 

@@ -8,162 +8,122 @@
  import net.minecraftforge.fml.relauncher.Side;
  import net.minecraftforge.fml.relauncher.SideOnly;
  import org.apache.logging.log4j.LogManager;
-@@ -26,6 +27,8 @@
+@@ -26,6 +27,7 @@
      private TabCompleter tabCompleter;
      protected GuiTextField inputField;
      private String defaultInputFieldText = "";
-+    private net.minecraftforge.client.chat.suggestion.SuggestionList suggestionList;
-+    private net.minecraftforge.client.chat.suggestion.SuggestionUpdater suggestionUpdater;
++    private net.minecraftforge.client.chat.suggestion.CommandCompletionController completionController;
  
      public GuiChat()
      {
-@@ -48,6 +51,13 @@
+@@ -48,6 +50,18 @@
          this.inputField.setText(this.defaultInputFieldText);
          this.inputField.setCanLoseFocus(false);
          this.tabCompleter = new GuiChat.ChatTabCompleter(this.inputField);
-+        this.suggestionList = new net.minecraftforge.client.chat.suggestion.SuggestionList(this.inputField, false);
-+        this.suggestionUpdater = new net.minecraftforge.client.chat.suggestion.SuggestionUpdater(this.suggestionList, this.tabCompleter, this.inputField, false);
-+        this.inputField.setGuiResponder(this.suggestionUpdater);
-+        if (this.defaultInputFieldText != null)
++        this.completionController = null;
++    }
++
++    /** Chat replacements may install their real field after vanilla initGui has returned. */
++    private net.minecraftforge.client.chat.suggestion.CommandCompletionController getCompletionController()
++    {
++        if (this.completionController == null || !this.completionController.isBoundTo(this.inputField))
 +        {
-+            this.suggestionUpdater.setEntryValue(0, this.defaultInputFieldText);
++            this.completionController = new net.minecraftforge.client.chat.suggestion.CommandCompletionController(this.inputField, this.tabCompleter, false, null);
++            this.completionController.refresh();
 +        }
++        return this.completionController;
      }
  
      @Override
-@@ -70,6 +80,15 @@
+@@ -68,6 +82,11 @@
+     {
+         this.tabCompleter.resetRequested();
  
++        if (this.getCompletionController().handleKeyTyped(typedChar, keyCode))
++        {
++            return;
++        }
++
          if (keyCode == 15)
          {
-+            if (this.suggestionList.isVisible())
-+            {
-+                String selected = this.suggestionList.getSelected();
-+                if (selected == null) {
-+                    selected = this.suggestionList.getFirst();
-+                }
-+                this.suggestionList.applySuggestion(this.inputField, selected);
-+                return;
-+            }
              this.tabCompleter.complete();
-         }
-         else
-@@ -79,10 +98,22 @@
- 
-         if (keyCode == 1)
-         {
-+            // Outlands: first esc only dismisses the suggestion dropdown and leaves chat open
-+            if (this.suggestionList.isVisible())
-+            {
-+                this.suggestionList.hide();
-+                return;
-+            }
-             this.mc.displayGuiScreen(null);
-         }
-         else if (keyCode == 28 || keyCode == 156)
-         {
-+            String selected = this.suggestionList.getSelected();
-+            if (selected != null)
-+            {
-+                this.suggestionList.applySuggestion(this.inputField, selected);
-+                return;
-+            }
-             String s = this.inputField.getText().trim();
+@@ -87,6 +106,7 @@
  
              if (!s.isEmpty())
-@@ -94,10 +125,21 @@
-         }
-         else if (keyCode == 200)
-         {
-+            if (this.suggestionList.isVisible())
-+            {
-+                // Outlands: list grows upward, so Up moves to the next (visually higher) suggestion
-+                this.suggestionList.selectNext();
-+                return;
-+            }
-             this.getSentHistory(-1);
-         }
-         else if (keyCode == 208)
-         {
-+            if (this.suggestionList.isVisible())
-+            {
-+                this.suggestionList.selectPrev();
-+                return;
-+            }
-             this.getSentHistory(1);
-         }
-         else if (keyCode == 201)
-@@ -111,6 +153,8 @@
+             {
++                this.getCompletionController().onCommandSubmitted(s);
+                 this.sendChatMessage(s);
+             }
+ 
+@@ -111,6 +131,8 @@
          else
          {
              this.inputField.textboxKeyTyped(typedChar, keyCode);
 +            // Outlands: cursor-move keys change the cursor without firing the GuiResponder - refresh here
-+            this.suggestionUpdater.refresh();
++            this.getCompletionController().refresh();
          }
      }
  
-@@ -132,6 +176,13 @@
+@@ -132,6 +154,12 @@
                  i = -1;
              }
  
 +            int mouseX = Mouse.getEventX() * this.width / this.mc.displayWidth;
 +            int mouseY = this.height - Mouse.getEventY() * this.height / this.mc.displayHeight - 1;
-+            if (this.suggestionList.isMouseOver(mouseX, mouseY))
++            if (this.getCompletionController().handleMouseWheel(mouseX, mouseY, i))
 +            {
-+                this.suggestionList.scroll(i);
 +                return;
 +            }
              if (!isShiftKeyDown())
              {
                  i *= 7;
-@@ -146,6 +197,12 @@
+@@ -146,6 +174,10 @@
      {
          if (mouseButton == 0)
          {
-+            String clicked = this.suggestionList.mouseClicked(mouseX, mouseY);
-+            if (clicked != null)
++            if (this.getCompletionController().handleMouseClicked(mouseX, mouseY, mouseButton))
 +            {
-+                this.suggestionList.applySuggestion(this.inputField, clicked);
 +                return;
 +            }
              ITextComponent itextcomponent = this.mc.ingameGUI.getChatGUI().getChatComponent(Mouse.getX(), Mouse.getY());
  
              if (itextcomponent != null && this.handleComponentClick(itextcomponent))
-@@ -155,6 +212,8 @@
+@@ -155,6 +187,8 @@
          }
  
          this.inputField.mouseClicked(mouseX, mouseY, mouseButton);
 +        // Outlands: click repositions the cursor without firing the GuiResponder - refresh to follow it
-+        this.suggestionUpdater.refresh();
++        this.getCompletionController().refresh();
          super.mouseClicked(mouseX, mouseY, mouseButton);
      }
  
-@@ -201,7 +260,9 @@
+@@ -201,7 +235,9 @@
      public void drawScreen(int mouseX, int mouseY, float partialTicks)
      {
          drawRect(2, this.height - 14, this.width - 2, this.height - 2, Integer.MIN_VALUE);
-+        this.suggestionList.drawGhostText(this.inputField, this.fontRenderer);
++        this.getCompletionController().drawGhostText(this.fontRenderer);
          this.inputField.drawTextBox();
-+        this.suggestionList.drawCommandColor(this.inputField, this.fontRenderer);
++        this.getCompletionController().drawSyntaxHighlight(this.fontRenderer);
          ITextComponent itextcomponent = this.mc.ingameGUI.getChatGUI().getChatComponent(Mouse.getX(), Mouse.getY());
  
          if (itextcomponent != null && itextcomponent.getStyle().getHoverEvent() != null)
-@@ -209,6 +270,7 @@
+@@ -209,6 +245,7 @@
              this.handleComponentHover(itextcomponent, mouseX, mouseY);
          }
  
-+        this.suggestionList.render(mouseX, mouseY);
++        this.getCompletionController().renderOverlay(this.fontRenderer, mouseX, mouseY);
          super.drawScreen(mouseX, mouseY, partialTicks);
      }
  
-@@ -222,6 +284,7 @@
+@@ -222,6 +259,7 @@
      public void setCompletions(String... newCompletions)
      {
          this.tabCompleter.setCompletions(newCompletions);
-+        this.suggestionUpdater.onServerCompletions(newCompletions);
++        this.getCompletionController().onServerCompletions(newCompletions);
      }
  
      @SideOnly(Side.CLIENT)
-@@ -239,7 +302,7 @@
+@@ -239,7 +277,7 @@
              {
                  super.complete();
  
