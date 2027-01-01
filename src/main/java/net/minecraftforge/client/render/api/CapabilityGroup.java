@@ -8,10 +8,6 @@ package net.minecraftforge.client.render.api;
  * multi-target would have to answer a level, and either answer would mislead half its callers. Groups let a mod ask
  * about the one thing it needs, and let the answer differ per group.</p>
  *
- * <p><b>Where the list comes from.</b> Each entry is something a real mod was observed to need, or something the
- * document's reference effects need (see {@code docs/render-api.md} §6 and §9.4). The list is not a promise that a
- * backend will grow them: a backend that cannot do one refuses it, and that is the end of the matter.</p>
- *
  * <p><b>{@link #CORE} has to stay small.</b> It is the only group every backend must be able to implement exactly, so
  * anything that one of the three cannot do belongs in its own group. Adding to it is how this vocabulary would become
  * unimplementable.</p>
@@ -19,14 +15,13 @@ package net.minecraftforge.client.render.api;
 public enum CapabilityGroup {
 
     /**
-     * Targets, programs, meshes, passes, uniforms by name, blend/depth/cull, alpha test, scissor, and recorded order.
+     * Ordered passes and explicit draw state (blend, depth, cull, scissor and write masks). Alpha testing uses
+     * fragment {@code discard}. A required combination is non-indexed triangles in {@code POSITION_TEX_COLOR},
+     * the {@link ProgramDesc} shader subset, named uniforms, a sampled 2D {@link TextureFormat#RGBA8_UNORM}
+     * image and a single colour target that a later pass can sample. This includes full and rectangular uploads
+     * at any physical mip level of an owned 2D RGBA8 UNORM texture, not automatic mip generation.
      *
-     * <p>The one group a backend may not answer "yes" to on the strength of a plan: everything here has to work.</p>
-     *
-     * <p><b>Alpha test is not state here.</b> In a shader-based API the same rule is {@code discard} in the fragment
-     * stage - which is where all three backends end up implementing it anyway, and what the document's §5 table says.
-     * It is listed in this group because the capability has to be stated somewhere; the API does not carry a threshold
-     * and a comparison for a mod to send.</p>
+     * <p>Other layouts, formats and shader constructs are not implied. Device limits still apply.</p>
      */
     CORE,
 

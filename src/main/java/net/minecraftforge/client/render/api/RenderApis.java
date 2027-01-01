@@ -174,7 +174,7 @@ public final class RenderApis {
     /**
      * The uniform set handed out when nothing is installed: it accepts every write and sends none.
      *
-     * <p>A fresh one per call, because the contract is one instance per draw. It exists so that filling values is
+     * <p>A fresh one per call, as on an installed backend. It exists so that filling values is
      * never what fails; the refusal names the draw instead.</p>
      */
     private static final class InertUniforms implements Uniforms {

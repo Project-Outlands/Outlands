@@ -16,15 +16,17 @@ import java.util.Objects;
  * {@code albedo} in the shader. Binding it anywhere else would split "what the draw reads" into two places, and the
  * second place would be the one that goes stale.</p>
  *
- * <p><b>One instance per draw.</b> A {@code Uniforms} accumulates writes until a draw consumes it; reusing one across
- * two draws would send both the same values. The API hands out a fresh one from {@link RenderApi#uniforms()}.</p>
+ * <p><b>Render thread only.</b> A draw takes the current values and bindings without clearing them. Reuse
+ * this object after submission; {@link #clear()} starts afresh. Unset numbers default to zero and unset samplers
+ * to white, never to values from an earlier draw. Undeclared names are errors; a declared uniform optimized
+ * away by the compiler has no effect.</p>
  */
 public interface Uniforms {
 
     /** Binds a texture to the sampler of this name; a null sampler means the texture's own defaults. */
     Uniforms texture(String name, Texture texture, @Nullable Sampler sampler);
 
-    /** A {@code mat4}, as 16 floats in column-major order - the order GL and both backends already use. */
+    /** Copies a {@code mat4} from 16 floats in column-major order. */
     Uniforms mat4(String name, float[] value);
 
     /**

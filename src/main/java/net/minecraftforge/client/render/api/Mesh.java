@@ -5,14 +5,9 @@ import java.nio.ByteBuffer;
 /**
  * Geometry the API owns: a vertex buffer and, optionally, an index buffer.
  *
- * <p><b>Uploaded whole, then drawn many times.</b> A mesh is not a per-frame stream: something that rebuilds its
- * geometry every frame (a particle system, a trail) is a different shape and belongs with storage buffers and compute.
- * Keeping the two apart is what lets a backend place a mesh once - in an arena, at an offset it never has to revisit -
- * instead of re-uploading it every time the effect draws.</p>
- *
- * <p><b>Threads.</b> {@link #upload} may be called from a worker: chunk-shaped geometry is usually built off the render
- * thread, and the backend is responsible for making the vertices visible in a later frame. No draw may see a
- * half-written mesh, so an upload either replaces the contents entirely or does not happen.</p>
+ * <p>Upload once and draw repeatedly, or reuse the mesh for multiple batches in one frame. Each upload
+ * publishes a complete vertex/index pair. In {@code upload(A); draw(); upload(B); draw();} the first draw
+ * keeps A and the second uses B, even when the pass executes later.</p>
  */
 public interface Mesh extends AutoCloseable {
 
@@ -20,14 +15,15 @@ public interface Mesh extends AutoCloseable {
     MeshDesc desc();
 
     /**
-     * Replaces the mesh's contents.
+     * Replaces the mesh's contents from the remaining bytes of the buffers. Allowed from workers; buffers can
+     * be reused on return. Multi-byte components and indices use native byte order.
      *
      * @param vertices packed vertices in the layout's format
      * @param indices  packed indices, or {@code null} when the descriptor says {@link IndexType#NONE}
      */
     void upload(ByteBuffer vertices, ByteBuffer indices);
 
-    /** Releases the buffers. Deferred to a frame boundary, never immediate. */
+    /** Closes this handle without invalidating already submitted geometry. */
     @Override
     void close();
 }

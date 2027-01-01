@@ -18,6 +18,7 @@ public interface Target extends AutoCloseable {
     /** What this target was created from. */
     TargetDesc desc();
 
+    /** Releases the grouping, not its attachments. The caller keeps their handles alive for new submissions. */
     @Override
     void close();
 }

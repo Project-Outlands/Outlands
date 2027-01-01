@@ -14,7 +14,7 @@ public interface Storage extends AutoCloseable {
     StorageDesc desc();
 
     /**
-     * Replaces the whole contents.
+     * Replaces the whole contents atomically. Allowed from workers; the source can be reused on return.
      *
      * <p>The size has to match the descriptor exactly; a partial write would leave the rest holding whatever the last
      * frame put there, which is the kind of bug that only shows up on the third frame.</p>

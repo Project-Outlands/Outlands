@@ -8,43 +8,16 @@ import java.util.List;
 /**
  * A pass: where it draws, what it does to each attachment first, and when in the frame it happens.
  *
- * <p><b>A null target means "wherever I am called from".</b> That is the ordinary case and it has to be expressible:
- * a mod drawing a beam in the world is drawing into the game's own framebuffer, at the moment its callback runs, and
- * making it create a target first would be asking it to know the frame's structure in order to do something that
- * already lands in the right place. A pass with no target therefore says nothing about attachment contents - it does
- * not own them - and its {@code ops} must be empty.</p>
+ * <p>A null target borrows the actual target and viewport at execution, including an enclosing offscreen
+ * target. Its attachment operations must be empty. A named target instead requires exactly one {@link Content#CLEAR}
+ * or {@link Content#KEEP} per attachment, matched by identity. Entering the target applies earlier uploads before
+ * those operations and then the draws. A clear ignores the enclosing scissor and write masks; a depth clear
+ * also resets stencil to zero when present. KEEP preserves content, but does not initialize unwritten pixels.</p>
  *
- * <p><b>A named target is owned, and owning it means saying what happens to every attachment.</b> Each attachment of
- * the target gets exactly one op, {@code CLEAR} or {@code KEEP}, and an op may only name an attachment of that
- * target. A missing op would leave an attachment's contents to whatever the last pass left, and an op naming a
- * texture that is not attached would clear a buffer the mod did not mean to touch - both are pictures that are wrong
- * rather than absent, so both are refused here, where the mod's own stack frame is still on the trace.</p>
- *
- * <p><b>{@code anchor} is for the rare thing that has to land at a fixed point.</b> A draw recorded from a mod's own
- * callback already happens at the right moment - the frame is replayed in the order it was recorded - so an anchor is
- * only needed by something the API itself has to run (a post chain that must see the finished world), or by a mod that
- * must be between two vanilla phases. {@code null} means "wherever I am being called from", which is the normal
- * case.</p>
- *
- * <p><b>An anchored pass runs at its anchor, not at the call.</b> Three things follow, and a backend has to honour all
- * three or the picture is wrong rather than missing:</p>
- *
- * <ol>
- *   <li><b>Its draws are kept with their values frozen at the moment they were issued.</b> The pass reads its
- *       uniforms when it runs, which is later, and a mod is free to keep writing to the {@link Uniforms} it handed
- *       over - reusing one set of values for several draws is the ordinary way to use it.</li>
- *   <li><b>A capture that belongs to the pass happens where the pass runs</b>, so
- *       {@link RenderApi#captureScene(Pass, SceneSource, Texture)} names the pass. The pass-less form keeps meaning
- *       the frame as it stands when it is called.</li>
- *   <li><b>The pass belongs to the frame it was created in.</b> Drawing into one whose frame has already been
- *       replayed is refused rather than drawn a frame late.</li>
- * </ol>
- *
- * <p>The anchor names a position between two of the frame's stages: {@code before:<stage>} or {@code after:<stage>},
- * with the stage names {@code RenderStages} defines, plus {@code before:present} for the end of the frame. A stage
- * that produced nothing in a frame still has its position, so <b>an anchored pass runs exactly once per frame</b> -
- * a pass that silently never runs is the one failure nobody can diagnose from a picture. A pass created after its
- * anchor has already fired in this frame is refused: the position it names is gone.</p>
+ * <p>A null anchor means ordinary ordered drawing. Otherwise the pass executes once at the named engine
+ * boundary in the same frame, in registration order among passes at that boundary. Its target switch, attachment
+ * operations and any {@link RenderApi#captureScene(Pass, SceneSource, Texture) capture} occur there, not while
+ * recording. An absent stage can still have a logical boundary. An unknown or already passed boundary is refused.</p>
  */
 public record PassDesc(@Nullable Target target, List<AttachmentOp> ops, @Nullable String anchor) {
 
@@ -69,7 +42,7 @@ public record PassDesc(@Nullable Target target, List<AttachmentOp> ops, @Nullabl
         }
     }
 
-    /** A pass that draws where it is called, into whatever the frame is rendering into at that moment. */
+    /** Borrows the current target and viewport without clearing them. This need not be the window. */
     public static PassDesc current() {
         return new PassDesc(null, List.of(), null);
     }
@@ -78,7 +51,7 @@ public record PassDesc(@Nullable Target target, List<AttachmentOp> ops, @Nullabl
      * The pass that clears one colour attachment, and the depth to {@code 1.0} when a depth texture is named - keeping
      * every other attachment of the target.
      *
-     * @param target the target the pass owns
+     * @param target the target the pass uses
      * @param color  one of the target's colour attachments; it must be one
      * @param depth  the target's depth attachment to clear, or {@code null} to keep it
      */
@@ -104,7 +77,10 @@ public record PassDesc(@Nullable Target target, List<AttachmentOp> ops, @Nullabl
         return new PassDesc(target, ops, null);
     }
 
-    /** The same, with an anchor. */
+    /**
+     * Schedules this description at a supported {@code before:<stage>} or {@code after:<stage>} boundary.
+     * {@code before:present} runs after the GUI and toasts, before the final framebuffer blit.
+     */
     public PassDesc at(String anchor) {
         return new PassDesc(target, ops, anchor);
     }

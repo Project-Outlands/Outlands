@@ -1,9 +1,8 @@
 package net.minecraftforge.client.render.api;
 
+import net.minecraftforge.client.render.testing.RecordingRenderApi.RecordingTexture;
 import org.junit.jupiter.api.Test;
 
-import java.nio.ByteBuffer;
-import java.util.ArrayList;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
@@ -134,7 +133,7 @@ class MipChainTest {
     @Test
     void uploadToLeavesTheBaseToTheCallerByDefault() {
         MipChain chain = MipChain.of(new byte[8 * 8 * 4], 8, 8, 3);
-        RecordingTexture texture = new RecordingTexture();
+        RecordingTexture texture = texture(8);
 
         chain.uploadTo(texture);
 
@@ -146,7 +145,7 @@ class MipChainTest {
     @Test
     void uploadToFromLevelZeroUploadsTheWholeChain() {
         MipChain chain = MipChain.of(new byte[4 * 4 * 4], 4, 4);
-        RecordingTexture texture = new RecordingTexture();
+        RecordingTexture texture = texture(4);
 
         chain.uploadTo(texture, 0);
 
@@ -158,7 +157,7 @@ class MipChainTest {
 
     @Test
     void aChainWithNothingAboveTheBaseUploadsNothing() {
-        RecordingTexture texture = new RecordingTexture();
+        RecordingTexture texture = texture(2);
 
         MipChain.of(new byte[4], 1, 1).uploadTo(texture);
         MipChain.of(new byte[2 * 2 * 4], 2, 2, 1).uploadTo(texture);
@@ -179,37 +178,12 @@ class MipChainTest {
         MipChain chain = MipChain.of(new byte[4 * 4 * 4], 4, 4);
         assertThrows(IndexOutOfBoundsException.class, () -> chain.pixels(3));
         assertThrows(IndexOutOfBoundsException.class, () -> chain.pixels(-1));
-        assertThrows(IndexOutOfBoundsException.class, () -> chain.uploadTo(new RecordingTexture(), 3));
-        assertThrows(IndexOutOfBoundsException.class, () -> chain.uploadTo(new RecordingTexture(), -1));
+        assertThrows(IndexOutOfBoundsException.class, () -> chain.uploadTo(texture(4), 3));
+        assertThrows(IndexOutOfBoundsException.class, () -> chain.uploadTo(texture(4), -1));
         assertThrows(NullPointerException.class, () -> chain.uploadTo(null));
     }
 
-    private record Upload(int level, byte[] bytes) {}
-
-    private static final class RecordingTexture implements Texture {
-        final List<Upload> uploads = new ArrayList<>();
-
-        List<Integer> levels() {
-            List<Integer> levels = new ArrayList<>();
-            for (Upload upload : uploads) {
-                levels.add(upload.level());
-            }
-            return levels;
-        }
-
-        @Override
-        public TextureDesc desc() {
-            return TextureDesc.of(4, 4, TextureFormat.RGBA8_UNORM);
-        }
-
-        @Override
-        public void upload(ByteBuffer pixels, int level) {
-            byte[] copy = new byte[pixels.remaining()];
-            pixels.duplicate().get(copy);
-            uploads.add(new Upload(level, copy));
-        }
-
-        @Override
-        public void close() {}
+    private static RecordingTexture texture(int size) {
+        return new RecordingTexture(TextureDesc.of(size, size, TextureFormat.RGBA8_UNORM));
     }
 }

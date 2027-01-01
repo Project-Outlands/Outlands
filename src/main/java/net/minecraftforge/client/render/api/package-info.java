@@ -1,33 +1,27 @@
 /**
- * The portable render API: what a mod that wants to draw says, independent of which backend is drawing.
+ * Portable, ordered rendering. Use {@link net.minecraftforge.client.render.api.RenderApi#get()} and check
+ * {@link net.minecraftforge.client.render.api.CapabilityGroup#CORE} before registering a renderer. Query
+ * additional groups for additional features, not a backend name or a native graphics version.
  *
- * <p><b>Two lanes, and this is the forward one.</b> Old mods reach the frame through the GL shim
- * ({@code net.minecraftforge.client.render.shim}) and keep the vocabulary they always had: GL 2.1 plus
- * {@code ARB_framebuffer_object}, compatible and only ever repaired. This package is the other lane - target,
- * program, pass, mesh - and it is allowed to grow. The two share a state machine and a frame; they do not
- * accommodate each other.</p>
+ * <h2>Drawing</h2>
+ * <p>A {@link net.minecraftforge.client.render.api.Pass} defines the target, attachment operations and optional
+ * engine boundary. Ordinary draws stay interleaved with game rendering. An anchored pass records for its
+ * boundary; closing seals the recording rather than cancelling it. Each submission retains its geometry version, uniform values and
+ * resource bindings. Sampled image contents follow execution order. The backend owns synchronization and
+ * retirement; see {@link net.minecraftforge.client.render.api.RenderApi} for threading and handle lifetime.</p>
  *
- * <p><b>Vulkan conventions, on every backend.</b> The object model, explicit draw state, capability groups and
- * hidden synchronisation follow Vulkan's shape, and so does the portable semantic facade: y-down clip space, depth
- * in {@code [0, 1]}, counter-clockwise front faces in framebuffer coordinates, top-left target origins and
- * top-row-first uploads. Backends whose native space differs map these conventions internally; a mod must not
- * substitute GL's y-up or negative-one-to-one depth rules.</p>
+ * <h2>Coordinates and state</h2>
+ * <p>Normalized device coordinates have Y down and depth in {@code [0, 1]}. Front faces are counter-clockwise
+ * in framebuffer coordinates. Rectangles use the top left of the actual draw destination; texture {@code v=0}
+ * is the top edge. Upload tightly packed rows from top to bottom. Do not compensate for a native backend's
+ * coordinate system. {@code COLOR_4UB} is four bytes in R, G, B, A order, not a packed Java ARGB integer.</p>
  *
- * <p><b>Three contracts, with different strengths.</b></p>
- * <ul>
- *   <li><b>The objects and their meanings are a contract.</b> A {@code Target} is a set of attachments, a pass's
- *   attachment op owns the contents, barriers are the backend's business. Changing these is a breaking change, and
- *   {@code docs/render-api.md} §4.5 records how expensive each one is.</li>
- *   <li><b>The capabilities are a contract.</b> A group is either implemented exactly or refused by name; nothing is
- *   approximated, and nothing falls back silently.</li>
- *   <li><b>The accepted shader surface is <em>not</em> a contract.</b> What GLSL the preprocessor understands improves
- *   with evidence. What is promised is the manner of failure: a compile that fails says which construct it could not
- *   rewrite, and never draws something quietly wrong.</li>
- * </ul>
+ * <p>Draw state is explicit, not inherited. Blend and colour write mask apply to all colour attachments. Use
+ * fragment {@code discard} for alpha testing. A stencil test requires a stencil attachment. UNORM preserves
+ * channel values; sRGB sampling decodes colour and sRGB attachment writes encode it. Unsupported combinations
+ * must be refused rather than silently approximated.</p>
  *
- * <p><b>One hard rule that is invisible in the types.</b> There is no barrier, no fence and no dependency object in
- * this API, and that is deliberate: a backend derives synchronisation from what each recorded operation reads and
- * writes. Letting a mod declare dependencies would be more expressive and could not be taken back afterwards, because
- * every mod that used it would break.</p>
+ * <p>{@link net.minecraftforge.client.render.api.ProgramDesc} describes the minimum shader and vertex inputs.
+ * Native attribute slots, format codes and additional shader syntax are not portable interfaces.</p>
  */
 package net.minecraftforge.client.render.api;

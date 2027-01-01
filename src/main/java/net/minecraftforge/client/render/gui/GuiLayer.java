@@ -212,8 +212,8 @@ public final class GuiLayer implements IResourceManagerReloadListener {
     /**
      * Releases what the layer owns: the shared white image, and its references to borrowed vanilla textures.
      *
-     * <p>Borrowed vanilla textures are backend-owned and stay alive, because the backend hands the same wrapper to
-     * every layer. API-owned images created through {@link #owned(int, int)} remain caller-owned.</p>
+     * <p>Vanilla images remain owned by the texture manager. Images created through {@link #owned(int, int)}
+     * remain caller-owned. Do not depend on the identity of handles cached by this layer or another.</p>
      */
     public void close() {
         if (closed) return;

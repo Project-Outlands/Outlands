@@ -20,8 +20,15 @@ import java.util.Map;
  * Backends convert internally. The identifiers {@code uOutlandsApiFlipY} and {@code outlandsApiMain} are reserved for
  * that conversion and must not be declared by a mod.</p>
  *
- * <p><b>v1 takes the layouts the backend can feed.</b> The shim's normalised layout is what a mesh is written in today;
- * a program that reads something else is refused by name rather than drawn with the wrong strides.</p>
+ * <p><b>Portable minimum ({@link CapabilityGroup#CORE}).</b> The textured, tinted triangle path used by
+ * {@link net.minecraftforge.client.render.gui.GuiLayer} accepts GLSL {@code #version 150} source with one
+ * declaration per line: {@code in vec3 position}, {@code in vec2 uv0}, {@code in vec4 color} for
+ * {@code POSITION_TEX_COLOR}, matching {@code out}/{@code in} varyings, column-major {@code mat4} transforms,
+ * vector and scalar tint uniforms, {@code texture(sampler2D, uv)} and one {@code out vec4} fragment colour.
+ * Bind by name, not by native location. Supply transforms explicitly, not via fixed-function built-ins.</p>
+ *
+ * <p>This is a source convention, not a requirement for a native GLSL 1.50 compiler or support for arbitrary
+ * GLSL. Compilation may be deferred to first use; failures identify the backend, stage and cause.</p>
  */
 public record ProgramDesc(Map<Stage, String> sources, VertexLayout layout) {
 

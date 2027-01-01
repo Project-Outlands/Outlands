@@ -8,8 +8,7 @@ package net.minecraftforge.client.render.api;
  * "normal" - while the combinations that effects actually use already have names. A new mode is added when a real
  * effect needs a different equation, not because a backend happens to expose more factors.</p>
  *
- * <p><b>One mode for the whole pass in v1.</b> Per-attachment blending only matters for deferred composition and
- * nothing in the ecosystem asks for it yet, so {@link DrawCall} carries one value for every colour attachment.</p>
+ * <p>One mode per {@link DrawCall}, shared by all colour attachments, like the colour write mask.</p>
  */
 public enum Blend {
     /** The fragment replaces the target. */

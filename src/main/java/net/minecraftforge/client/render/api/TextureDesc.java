@@ -39,7 +39,7 @@ public record TextureDesc(int width, int height, int layers, int depth, Dimensio
         }
     }
 
-    /** One 2D image, no mips beyond the base level, read with nearest sampling. */
+    /** One 2D image. By default only the base level is sampled, with nearest filtering. */
     public static TextureDesc of(int width, int height, TextureFormat format) {
         return new TextureDesc(width, height, 1, 1, Dimensions.D2, format, true, SamplerDesc.NEAREST);
     }

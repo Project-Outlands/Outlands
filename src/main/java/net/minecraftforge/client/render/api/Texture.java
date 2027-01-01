@@ -5,17 +5,15 @@ import java.nio.ByteBuffer;
 /**
  * Image memory: something that can be uploaded to, sampled from, and used as an attachment.
  *
- * <p><b>Independent of {@link Target}.</b> A target is a grouping of attachments for one pass; a texture is the
- * memory. The same texture can be an attachment in one pass and a sampled input in the next, and a cube texture can
- * be a target whose faces are written by six passes. Fusing the two would make each of those a special case.</p>
+ * <p>An owned 2D {@link TextureFormat#RGBA8_UNORM} image supports both upload methods at every physical mip
+ * level under {@link CapabilityGroup#CORE}. Pass exactly the required remaining bytes, tightly packed in
+ * {@link TextureDesc#format()} order, top row first. Uploads may be submitted from workers; the caller can
+ * reuse the source on return. Render-thread uploads are ordered with attachment operations and sampling,
+ * including within the same frame.</p>
  *
- * <p><b>Uploads are described in the texture's own format.</b> The buffer is tightly packed pixels in
- * {@link TextureDesc#format()}, top row first, and the backend converts layouts and aligns rows itself - a caller that
- * had to know about row padding would be a caller implementing a backend.</p>
- *
- * <p><b>Borrowed textures are read-only.</b> A texture returned by
- * {@link RenderApi#importTexture(net.minecraft.util.ResourceLocation)} is a view of an image owned by Minecraft's
- * texture manager. Its upload methods are refused and closing the view does not delete the underlying image.</p>
+ * <p>Sampling sees preceding writes in execution order. Clearing or rendering to a sampled colour attachment
+ * makes level zero readable without a CPU upload. Unwritten pixels have no defined value. A view acquired
+ * through {@link RenderApi#importTexture} is read-only and cannot be used as an attachment.</p>
  */
 public interface Texture extends AutoCloseable {
 
@@ -25,9 +23,9 @@ public interface Texture extends AutoCloseable {
     /**
      * Replaces one mip level's contents.
      *
-     * <p>Allowed from any thread; the upload lands before the frame that next draws with it. Level {@code n} is
-     * {@code max(1, size >> n)} pixels on each axis. Levels outside that physical chain are rejected. Uploading a
-     * level does not generate the others: a sampler that reads mips must have those levels uploaded by the caller.</p>
+     * <p>Level {@code n} is {@code max(1, size >> n)} pixels on each axis, down to a single texel. Levels
+     * outside that chain are invalid. Neither upload method generates other levels; initialize every level
+     * the {@link SamplerDesc.MipRange} can read. See {@link MipChain} for CPU generation.</p>
      *
      * @param pixels tightly packed pixels in this texture's format
      * @param level  the mip level to replace
@@ -38,9 +36,8 @@ public interface Texture extends AutoCloseable {
      * Replaces one rectangle of a mip level.
      *
      * <p>The rectangle uses the same top-left origin and tightly packed, top-row-first pixel order as
-     * {@link #upload(ByteBuffer, int)}, relative to the addressed mip level. That level must already have been
-     * uploaded; a region of an uninitialised level would otherwise leave every other texel undefined. The upload may
-     * happen on any thread and lands before the next frame that samples the texture.</p>
+     * {@link #upload(ByteBuffer, int)}, relative to the addressed level. It must fit entirely in that level,
+     * which must already be initialized. An earlier full upload counts even if still queued.</p>
      *
      * @param pixels tightly packed pixels for the rectangle, in this texture's format
      * @param level  the mip level to update
@@ -49,11 +46,9 @@ public interface Texture extends AutoCloseable {
      * @param width  the rectangle's width, in texels
      * @param height the rectangle's height, in texels
      */
-    default void uploadRegion(ByteBuffer pixels, int level, int x, int y, int width, int height) {
-        throw new UnsupportedOperationException("this texture backend does not implement region uploads");
-    }
+    void uploadRegion(ByteBuffer pixels, int level, int x, int y, int width, int height);
 
-    /** Releases the image. Deferred to a frame boundary, never immediate. */
+    /** Closes this handle, never a borrowed image or another caller's view. */
     @Override
     void close();
 }

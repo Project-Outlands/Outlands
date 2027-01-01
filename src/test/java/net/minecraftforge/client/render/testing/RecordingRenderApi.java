@@ -143,7 +143,7 @@ public final class RecordingRenderApi implements RenderApi {
 
     public record RecordedDraw(Pass pass, DrawCall call, Map<String, Object> uniforms) {}
 
-    public record Upload(int level, byte[] bytes) {}
+    public record Upload(int level, Rect region, byte[] bytes) {}
 
     public static final class RecordingProgram implements Program {
         public final ProgramDesc desc;
@@ -175,10 +175,17 @@ public final class RecordingRenderApi implements RenderApi {
         public RecordingTexture(TextureDesc desc) { this.desc = desc; }
         @Override public TextureDesc desc() { return desc; }
         @Override public void upload(ByteBuffer pixels, int level) {
+            recordUpload(pixels, level, null);
+        }
+        @Override public void uploadRegion(ByteBuffer pixels, int level, int x, int y, int width, int height) {
+            recordUpload(pixels, level, new Rect(x, y, width, height));
+        }
+        private void recordUpload(ByteBuffer pixels, int level, Rect region) {
             byte[] copy = new byte[pixels.remaining()];
             pixels.duplicate().get(copy);
-            uploads.add(new Upload(level, copy));
+            uploads.add(new Upload(level, region, copy));
         }
+        public List<Integer> levels() { return uploads.stream().map(Upload::level).toList(); }
         @Override public void close() { closes++; closed = true; }
     }
 

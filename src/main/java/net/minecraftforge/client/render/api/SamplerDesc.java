@@ -28,7 +28,8 @@ public record SamplerDesc(Filter min, Filter mag, Wrap wrapS, Wrap wrapT, @Nulla
      *
      * <p>Levels are inclusive and both are in the texture's own terms, not the sampler's: a mod that built three mip
      * levels says {@code new MipRange(0, 2)}. The range selects what may be sampled; it does not allocate or generate
-     * those levels.</p>
+     * those levels. A null range samples level zero. The upper bound is clamped to the last physical level;
+     * a lower bound beyond that level is invalid.</p>
      */
     public record MipRange(int min, int max) {
         public MipRange {

@@ -7,15 +7,19 @@ import net.minecraftforge.client.render.model.ModelRenderApi;
 /**
  * The render surface a mod talks to, whichever backend is drawing.
  *
- * <p><b>Why one interface and not three.</b> The three backends (Vulkan, the game's own GL, SDL_GPU) differ in what
- * they can do, not in what a target, a program or a draw means. Those meanings are this interface; what they can do is
- * {@link #caps()}. A mod writes one implementation per effect and asks about capabilities once.</p>
+ * <p>Query {@link #caps()} before registering an effect. {@link CapabilityGroup#CORE} defines the minimum
+ * drawing path; other groups are independent, not an API version or a promise about the native device.</p>
  *
- * <p><b>Objects are created once, draws are recorded per frame.</b> {@code texture/sampler/target/program/compute/
- * mesh/storage} create objects and may be called from any thread; {@code pass/uniforms/draw} record work and are
- * render-thread only. {@link #importTexture(ResourceLocation)} is the exception: it resolves Minecraft's live texture
- * state and is render-thread only. A mod that creates a texture from a worker is doing something legal; one that draws
- * from a worker is not, and the backend reports it rather than racing.</p>
+ * <p><b>Threads.</b> Workers may request textures, samplers, targets, programs, compute programs, meshes and
+ * storage, and upload mesh, texture and storage data. Each upload publishes one whole update; the caller may
+ * reuse its source buffers on return. Synchronize with a worker before submitting work that must see its update.
+ * Reading the current frame, borrowing Minecraft textures, opening and closing passes, writing uniforms, drawing,
+ * capturing and dispatching are render-thread operations. A shared graphics context does not confer ownership
+ * of the game frame.</p>
+ *
+ * <p><b>Lifetime.</b> Close each acquired handle when finished. Closing is idempotent and prevents new use;
+ * it cannot invalidate another acquisition or undo an accepted submission. The backend retains resources until
+ * that work is done. Passing a handle to a target, uniforms or a draw does not transfer ownership.</p>
  *
  * <p><b>Never null.</b> {@link #get()} answers in every session, including a backend that offers no API: a mod that
  * probes at {@code preInit} gets an object that refuses by name, rather than a null check it might forget and a
@@ -41,8 +45,8 @@ public interface RenderApi {
      * The frame being built: its number, when it began, the rectangle of its target, the world camera if the world
      * pass has established one, and the camera of the frame before.
      *
-     * <p>Never null, and never a refusal: every backend has a frame, and a backend that offers no API at all still
-     * answers with the frame's number and its time. What a backend without a world pass cannot answer is the
+     * <p>Render thread only. Never null: even a backend that offers no API still answers with the frame's
+     * number and time. What a backend without a world pass cannot answer is the
      * camera, and {@link FrameView#camera()} is null there rather than a matrix that would put things somewhere
      * wrong. See {@link FrameView} for what each value means and {@link Camera} for the conventions the matrices
      * follow.</p>
@@ -55,25 +59,23 @@ public interface RenderApi {
     /**
      * Borrows a texture currently managed by Minecraft's {@code TextureManager}.
      *
-     * <p>The returned texture is a non-owning view: {@code TextureManager} keeps ownership of the image, so uploads are
-     * refused and closing the view does not delete the vanilla texture. The view resolves the current texture again
-     * when it is bound, which means resource reloads and animated texture updates are visible without recreating the
-     * view.</p>
+     * <p>Each call acquires a read-only view, not the image. Closing it affects neither the texture manager nor
+     * other views. The view follows resource reloads and animation; the image cannot be uploaded to, resampled
+     * with different parameters or attached to a target through this handle.</p>
      *
-     * <p>Unlike {@link #texture(TextureDesc)}, this call is render-thread only: it reads the live texture handle and
-     * queries its level-zero metadata. Refused unless {@link CapabilityGroup#VANILLA_TEXTURES} is present.</p>
+     * <p>Render thread only. Requires {@link CapabilityGroup#VANILLA_TEXTURES}.</p>
      *
      * @param location the texture resource to borrow
      */
     Texture importTexture(ResourceLocation location);
 
-    /** A sampler. */
+    /** A separate sampler. Requires {@link CapabilityGroup#SEPARATE_SAMPLER}. */
     Sampler sampler(SamplerDesc desc);
 
     /** A target: the attachments one pass renders into. */
     Target target(TargetDesc desc);
 
-    /** A graphics program, compiled and cached by source hash. */
+    /** An independently closable handle. Equivalent descriptions may share compiled code. */
     Program program(ProgramDesc desc);
 
     /**
@@ -107,7 +109,7 @@ public interface RenderApi {
     /** A compute program. Refused unless {@link CapabilityGroup#COMPUTE} is present. */
     Compute compute(ComputeDesc desc);
 
-    /** Geometry the API owns, uploaded once and drawn many times. */
+    /** Reusable geometry. Each upload replaces the version used by subsequent draws. */
     Mesh mesh(MeshDesc desc);
 
     /** A shader-visible buffer. Refused unless {@link CapabilityGroup#STORAGE_BUFFERS} is present. */
@@ -116,7 +118,7 @@ public interface RenderApi {
     /** A pass: where the draws that name it land, and what happens to its attachments first. */
     Pass pass(PassDesc desc);
 
-    /** A fresh set of values for one draw. */
+    /** A fresh, reusable set of values and bindings. */
     Uniforms uniforms();
 
     /**
@@ -142,7 +144,16 @@ public interface RenderApi {
      */
     void captureScene(Pass pass, SceneSource source, Texture into);
 
-    /** Records one draw into the current frame, at this moment. */
+    /**
+     * Submits a draw in the current frame. Ordinary draws keep their position relative to vanilla and other
+     * draws; an {@linkplain PassDesc#at(String) anchored} pass executes at its boundary instead.
+     *
+     * <p>The submission retains the uniform values, bindings and mesh version at this call, not at pass close
+     * or replay. The caller may immediately rewrite the uniforms, re-upload the mesh or close its handles.
+     * Image <em>contents</em> follow execution order: the draw samples writes preceding its execution, not a
+     * copy of the image taken when the binding was recorded. Do not sample an attachment being written by
+     * the same draw.</p>
+     */
     void draw(Pass pass, DrawCall call);
 
     /** The same, with the draw parameters read from a buffer. Refused unless {@link CapabilityGroup#INDIRECT_DRAW}. */

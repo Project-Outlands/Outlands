@@ -12,11 +12,9 @@ import org.jspecify.annotations.Nullable;
  * frame as it stands at that moment, so a snapshot taken before the world pass has no camera and one taken after it
  * does.</p>
  *
- * <p><b>The camera is null until the world pass has drawn its first terrain layer</b>, and in every frame that draws
- * no world at all - the main menu, the loading screen. Everything a mod draws in the world is after that point
- * (entities, block entities, particles, weather, the hand, the HUD), so a mod that draws world geometry checks once
- * and draws. What is before it is the sky, which the world pass renders with a projection of its own; a sky effect
- * that wants the world camera has to wait for it or bring its own matrices.</p>
+ * <p>The first terrain layer establishes the frame's camera. It is absent before that point and in frames
+ * without a world. Later layers and secondary views do not replace it. This is not the camera of an arbitrary
+ * render callback, nor is the window viewport necessarily the current pass's viewport.</p>
  *
  * <p><b>Reprojection</b> - moving a point seen last frame into this frame's clip space - is the whole reason the
  * previous camera is kept:</p>
@@ -40,12 +38,8 @@ import org.jspecify.annotations.Nullable;
  *                       paused, which is what a shader's clock wants
  * @param delta          seconds since the previous frame began; 0 on the first frame
  * @param partialTicks   the game's interpolation factor for this frame, as it is at the moment of the call
- * @param viewport       the frame's own target - the window's framebuffer - in pixels, origin top left, like every
- *                       other {@link Rect} in this API. Not the GL viewport in effect when the mod asks, and not a
- *                       target the frame has switched into: it is the rectangle a full-screen pass covers and the one
- *                       {@link RenderApi#captureScene} reads while the frame is drawing into the window
- * @param camera         the world camera of this frame, or null before the world pass has drawn its first terrain
- *                       layer and in frames that draw no world
+ * @param viewport       window framebuffer in pixels, origin top left; unchanged by nested passes
+ * @param camera         the first world camera this frame, or null until established
  * @param previousCamera the camera of the frame immediately before this one, or null when that frame had none.
  *                       It is the previous <em>frame's</em> camera, not the last camera the session saw: after a
  *                       frame without a world there is nothing to reproject against, and saying so is what lets a

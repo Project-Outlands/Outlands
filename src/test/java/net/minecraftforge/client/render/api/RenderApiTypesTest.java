@@ -1,6 +1,7 @@
 package net.minecraftforge.client.render.api;
 
 import net.minecraft.client.renderer.vertex.DefaultVertexFormats;
+import net.minecraftforge.client.render.testing.RecordingRenderApi.RecordingTexture;
 import net.minecraftforge.client.render.vertex.VertexLayout;
 import org.junit.jupiter.api.Test;
 
@@ -207,20 +208,7 @@ class RenderApiTypesTest {
 
     /** A texture that is only ever compared by identity, which is what an attachment is. */
     private static Texture texture(TextureDesc desc) {
-        return new Texture() {
-            @Override
-            public TextureDesc desc() {
-                return desc;
-            }
-
-            @Override
-            public void upload(java.nio.ByteBuffer pixels, int level) {
-            }
-
-            @Override
-            public void close() {
-            }
-        };
+        return new RecordingTexture(desc);
     }
 
     private static Target target(TargetDesc desc) {
