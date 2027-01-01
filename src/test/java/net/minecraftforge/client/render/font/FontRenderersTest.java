@@ -21,6 +21,9 @@ import net.minecraft.client.settings.GameSettings;
 import net.minecraft.util.ResourceLocation;
 import net.minecraft.util.Session;
 import net.minecraftforge.fml.common.registry.ForgeTestRunner;
+import net.minecraftforge.common.MinecraftForge;
+import net.minecraftforge.fml.common.eventhandler.EventPriority;
+import net.minecraftforge.fml.common.eventhandler.IEventListener;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
@@ -46,9 +49,15 @@ public class FontRenderersTest {
             FontRenderers.register(role, custom, "test.font", factory);
             FontRenderers.register(role, alternate, "test.alternate", factory);
         }
+        var preferred = new ResourceLocation("test", "preferred");
+        FontRenderers.register(FontRole.ENCHANTING, preferred, "preferred", FontRenderer::new, 100);
+        var changes = new ArrayList<FontRendererChangedEvent>();
+        IEventListener observer = event -> changes.add((FontRendererChangedEvent) event);
+        MinecraftForge.EVENT_BUS.addListener(FontRendererChangedEvent.class, EventPriority.NORMAL, observer, null);
         try {
             client.fontRenderer = FontRenderers.initialize(FontRole.DEFAULT);
             client.standardGalacticFontRenderer = FontRenderers.initialize(FontRole.ENCHANTING);
+            assertEquals(preferred, FontRenderers.activeId(FontRole.ENCHANTING));
             FontRenderer shared = client.fontRenderer;
             ResourceLocation vanilla = FontRenderers.activeId(FontRole.DEFAULT);
             long version = FontRenderers.layoutVersion(shared);
@@ -67,6 +76,11 @@ public class FontRenderersTest {
             assertFalse(request.isDone());
             FontRenderers.beginFrame();
             request.join();
+            assertEquals(1, changes.size());
+            var change = changes.getFirst();
+            assertEquals(vanilla, change.getPreviousId());
+            assertEquals(custom, change.getCurrentId());
+            assertEquals(FontRendererChangedEvent.Reason.SELECTION, change.getReason());
             TestFont first = created.getFirst();
             assertSame(shared, client.fontRenderer);
             assertEquals(custom, FontRenderers.activeId(FontRole.DEFAULT));
@@ -75,6 +89,24 @@ public class FontRenderersTest {
             assertEquals(1, hud.chat.refreshes);
             assertSame(shared.fontRandom, first.fontRandom);
 
+            int[] palette = shared.copyFormattingColors();
+            int[] edited = palette.clone();
+            edited[1] = 0xff123456;
+            edited[17] = 0x345678;
+            shared.setFormattingColors(edited);
+            edited[1] = 0;
+            assertEquals(0x123456, shared.getColorCode('1'));
+            assertEquals(0x345678, first.getFormattingColor(17));
+            shared.setFormattingColor(1, 0x010203);
+            assertEquals(0x010203, first.getColorCode('1'));
+            assertThrows(IllegalArgumentException.class, () -> shared.setFormattingColors(new int[16]));
+            assertThrows(IndexOutOfBoundsException.class, () -> shared.setFormattingColor(32, 0));
+            shared.resetFormattingColors();
+            assertArrayEquals(palette, shared.copyFormattingColors());
+            assertEquals(3.5f, FontRenderers.measure(shared, "abc"));
+            assertEquals(1.5f, FontRenderers.measure(shared, 0x1f600));
+            assertEquals(2, shared.sizeStringToWidth("abc", 100));
+            assertEquals("ab", shared.wrapFormattedStringToWidth("abc", 100));
             first.FONT_HEIGHT = 23;
             assertEquals(23 * 3, shared.getStringWidth("abc"));
             shared.onResourceManagerReload(client.getResourceManager());
@@ -100,6 +132,10 @@ public class FontRenderersTest {
             assertEquals(3, hud.chat.refreshes);
             assertEquals(version + 3, FontRenderers.layoutVersion(shared));
 
+            FontRenderers.invalidateLayout(FontRole.DEFAULT);
+            assertEquals(FontRendererChangedEvent.Reason.METRICS, changes.getLast().getReason());
+            assertEquals(version + 4, FontRenderers.layoutVersion(shared));
+            assertEquals(4, hud.chat.refreshes);
             var abandoned = FontRenderers.select(FontRole.DEFAULT, custom);
             FontRenderers.shutdown();
             FontRenderers.shutdown();
@@ -109,6 +145,7 @@ public class FontRenderersTest {
             assertEquals(1, created.get(1).closes);
             assertEquals(1, created.get(2).closes);
         } finally {
+            MinecraftForge.EVENT_BUS.removeListener(observer);
             FontRenderers.shutdown();
         }
     }
@@ -149,7 +186,10 @@ public class FontRenderersTest {
         }
     }
 
-    private static final class TestFont extends FontRenderer implements AutoCloseable {
+    private static final class TestFont extends FontRenderer implements AutoCloseable, PreciseFontRenderer {
+        @Override public float getStringWidthFloat(String text) { return text.codePointCount(0, text.length()) + .5f; }
+        @Override public float getLineHeight() { return FONT_HEIGHT; }
+        @Override public float getAscent() { return FONT_HEIGHT - 1; }
         int closes;
 
         TestFont(GameSettings settings, ResourceLocation texture, TextureManager textures, boolean unicode) {
@@ -158,6 +198,8 @@ public class FontRenderersTest {
         }
 
         @Override public void onResourceManagerReload(IResourceManager resources) { FONT_HEIGHT++; }
+        @Override public int sizeStringToWidth(String text, int width) { return 2; }
+        @Override public String wrapFormattedStringToWidth(String text, int width) { return "ab"; }
         @Override public int getStringWidth(String text) { return text.length() * FONT_HEIGHT; }
         @Override public void close() { closes++; }
     }

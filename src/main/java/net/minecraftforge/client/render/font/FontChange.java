@@ -23,7 +23,7 @@ final class FontChange {
                 FontRole role = choice.getKey();
                 ResourceLocation id = choice.getValue();
                 if (!id.equals(active.get(role))) staged.put(role, create.apply(role, id));
-                if (!id.equals(active.get(role)) || saved.containsKey(role)) next.put(role, id);
+                next.put(role, id);
             }
             staged.forEach((role, font) -> previous.put(role, replace.apply(role, font)));
             if (!next.equals(saved)) FontPreferences.save(file, next);

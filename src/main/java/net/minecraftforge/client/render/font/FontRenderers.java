@@ -12,6 +12,8 @@ import java.util.concurrent.CompletableFuture;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.FontRenderer;
 import net.minecraft.util.ResourceLocation;
+import net.minecraftforge.common.MinecraftForge;
+import net.minecraftforge.client.render.font.FontRendererChangedEvent.Reason;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
@@ -27,7 +29,15 @@ public final class FontRenderers {
     private static final EnumMap<FontRole, ResourceLocation> ACTIVE = new EnumMap<>(FontRole.class);
     private static final EnumMap<FontRole, ResourceLocation> SAVED = new EnumMap<>(FontRole.class);
     private static final ArrayDeque<Request> REQUESTS = new ArrayDeque<>();
+    private static final EnumMap<FontRole, Candidate> DEFAULTS = new EnumMap<>(FontRole.class);
     private static boolean frozen;
+
+    record Candidate(ResourceLocation id, int priority) {
+        static Candidate preferred(Candidate a, Candidate b) {
+            if (a.priority != b.priority) return a.priority > b.priority ? a : b;
+            return a.id.toString().compareTo(b.id.toString()) <= 0 ? a : b;
+        }
+    }
 
     static {
         for (FontRole role : FontRole.values()) {
@@ -46,11 +56,19 @@ public final class FontRenderers {
 
     /** Registers a unique ID during client preInit. Duplicate or late registration throws. */
     public static void register(FontRole role, ResourceLocation id, String translationKey, FontRendererFactory factory) {
+        register(role, id, translationKey, factory, 0);
+    }
+
+    /** Positive priorities opt in as a default for unsaved roles. Ties use ascending namespace:path. */
+    public static void register(FontRole role, ResourceLocation id, String translationKey,
+                                FontRendererFactory factory, int defaultPriority) {
         client();
         if (frozen) throw new IllegalStateException("Font registration has ended");
         var option = new Option(Objects.requireNonNull(id), Objects.requireNonNull(translationKey));
         if (OPTIONS.get(role).putIfAbsent(id, new Entry(option, Objects.requireNonNull(factory))) != null)
             throw new IllegalArgumentException("Duplicate font " + role + ": " + id);
+        if (defaultPriority > 0)
+            DEFAULTS.merge(role, new Candidate(id, defaultPriority), Candidate::preferred);
     }
 
     /** Returns a read-only snapshot in registration order on the client thread. */
@@ -89,7 +107,8 @@ public final class FontRenderers {
             frozen = true;
             SAVED.putAll(FontPreferences.load(config(mc)));
         }
-        ResourceLocation id = SAVED.getOrDefault(role, VANILLA);
+        Candidate candidate = DEFAULTS.get(role);
+        ResourceLocation id = SAVED.getOrDefault(role, candidate == null ? VANILLA : candidate.id());
         if (!OPTIONS.get(role).containsKey(id)) {
             LOG.warn("Saved font {} for {} is unavailable", id, role);
             id = VANILLA;
@@ -155,13 +174,74 @@ public final class FontRenderers {
     }
 
     private static void apply(Map<FontRole, ResourceLocation> choices) throws IOException {
+        var previous = new EnumMap<>(ACTIVE);
         var staged = FontChange.apply(choices, ACTIVE, SAVED, config(client()), FontRenderers::prepare,
                 (role, font) -> FONTS.get(role).replace(font), FontRenderers::release);
-        if (staged.containsKey(FontRole.DEFAULT)) refreshChat();
+        for (FontRole role : staged.keySet()) changed(role, previous.get(role), Reason.SELECTION);
     }
 
     static void reloaded(SwitchingFontRenderer font) {
-        if (font == FONTS.get(FontRole.DEFAULT)) refreshChat();
+        for (var entry : FONTS.entrySet()) {
+            if (entry.getValue() == font) changed(entry.getKey(), ACTIVE.get(entry.getKey()), Reason.RELOAD);
+        }
+    }
+
+    /** Client thread. Safe before initialization, including early configuration loads. */
+    public static boolean isActive(FontRole role, ResourceLocation id) {
+        return id != null && id.equals(ACTIVE.get(role));
+    }
+
+    /** Call on the client thread after an in-place font metrics change. */
+    public static void invalidateLayout(FontRole role) {
+        client();
+        SwitchingFontRenderer font = FONTS.get(role);
+        if (font == null) return;
+        font.FONT_HEIGHT = font.current().FONT_HEIGHT;
+        font.version++;
+        changed(role, ACTIVE.get(role), Reason.METRICS);
+    }
+
+    private static void changed(FontRole role, ResourceLocation previous, Reason reason) {
+        // The switch has already committed. Observer failures cannot roll it back.
+        try {
+            MinecraftForge.EVENT_BUS.post(new FontRendererChangedEvent(role, previous, ACTIVE.get(role),
+                    FONTS.get(role).version, reason));
+        } catch (RuntimeException | LinkageError failure) {
+            LOG.error("Failed to notify font observers for {}", role, failure);
+        }
+        if (role == FontRole.DEFAULT) refreshChat();
+    }
+
+    /** Resolve on each use so callers never retain a retired renderer. */
+    private static FontRenderer delegate(FontRenderer font) {
+        return font instanceof SwitchingFontRenderer shared ? shared.current() : font;
+    }
+
+    public static float measure(FontRenderer font, String text) {
+        FontRenderer current = delegate(font);
+        return current instanceof PreciseFontRenderer p ? p.getStringWidthFloat(text) : current.getStringWidth(text);
+    }
+
+    public static float measure(FontRenderer font, int codePoint) {
+        FontRenderer current = delegate(font);
+        if (current instanceof PreciseFontRenderer p) return p.getCharWidthFloat(codePoint);
+        return Character.isBmpCodePoint(codePoint) ? current.getCharWidth((char) codePoint)
+                : current.getStringWidth(Character.toString(codePoint));
+    }
+
+    public static float lineHeight(FontRenderer font) {
+        FontRenderer current = delegate(font);
+        return current instanceof PreciseFontRenderer p ? p.getLineHeight() : current.FONT_HEIGHT;
+    }
+
+    public static float ascent(FontRenderer font) {
+        FontRenderer current = delegate(font);
+        return current instanceof PreciseFontRenderer p ? p.getAscent() : Math.max(0, current.FONT_HEIGHT - 1);
+    }
+
+    public static float descent(FontRenderer font) {
+        FontRenderer current = delegate(font);
+        return current instanceof PreciseFontRenderer p ? p.getDescent() : current.FONT_HEIGHT - ascent(current);
     }
 
     private static void refreshChat() {
@@ -178,6 +258,7 @@ public final class FontRenderers {
     public static void shutdown() {
         FONTS.values().forEach(FontRenderers::release);
         FONTS.clear();
+        ACTIVE.clear();
         while (!REQUESTS.isEmpty()) REQUESTS.removeFirst().result.cancel(false);
     }
 

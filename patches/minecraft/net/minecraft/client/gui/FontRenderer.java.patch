@@ -217,7 +217,7 @@
      }
  
 +    @Deprecated
-     String wrapFormattedStringToWidth(String str, int wrapWidth)
+     public String wrapFormattedStringToWidth(String str, int wrapWidth)
      {
          int i = this.sizeStringToWidth(str, wrapWidth);
 @@ -740,15 +829,15 @@
@@ -225,7 +225,7 @@
      }
  
 +    @Deprecated
-     private int sizeStringToWidth(String str, int wrapWidth)
+     public int sizeStringToWidth(String str, int wrapWidth)
      {
          int i = str.length();
          int j = 0;
@@ -247,10 +247,50 @@
          }
  
          return k != i && l != -1 && l < k ? l : k;
-@@ -841,6 +928,26 @@
+@@ -841,6 +928,66 @@
      public boolean getBidiFlag()
      {
          return this.bidiFlag;
++    }
++
++    /** Base pass color in ARGB. Vanilla's blue field stores the green channel. */
++    protected int getCurrentTextColor()
++    {
++        return Math.round(this.alpha * 255) << 24 | Math.round(this.red * 255) << 16
++             | Math.round(this.blue * 255) << 8 | Math.round(this.green * 255);
++    }
++
++    protected boolean isBoldStyle() { return this.boldStyle; }
++    protected boolean isItalicStyle() { return this.italicStyle; }
++    protected boolean isUnderlineStyle() { return this.underlineStyle; }
++    protected boolean isStrikethroughStyle() { return this.strikethroughStyle; }
++    protected boolean isRandomStyle() { return this.randomStyle; }
++    public int getFormattingColor(int index) { return this.colorCode[index]; }
++    public int[] copyFormattingColors() { return this.colorCode.clone(); }
++
++    private int[] originalFormattingColors;
++
++    /** Indices 0..15 are normal, 16..31 shadow. Alpha belongs to the draw call. */
++    public void setFormattingColor(int index, int rgb)
++    {
++        java.util.Objects.checkIndex(index, this.colorCode.length);
++        if (originalFormattingColors == null) originalFormattingColors = this.colorCode.clone();
++        this.colorCode[index] = rgb & 0xFFFFFF;
++    }
++
++    /** Replace all 32 RGB entries without retaining the caller's array. */
++    public void setFormattingColors(int[] colors)
++    {
++        if (colors.length != this.colorCode.length) throw new IllegalArgumentException("Expected 32 colors");
++        for (int i = 0; i < colors.length; i++) setFormattingColor(i, colors[i]);
++    }
++
++    /** Restore the renderer's palette from before the first edit. */
++    public void resetFormattingColors()
++    {
++        if (originalFormattingColors == null) return;
++        System.arraycopy(originalFormattingColors, 0, this.colorCode, 0, this.colorCode.length);
++        originalFormattingColors = null;
 +    }
 +
 +    protected void setColor(float r, float g, float b, float a)

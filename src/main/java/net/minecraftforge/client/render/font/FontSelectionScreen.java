@@ -45,6 +45,8 @@ public final class FontSelectionScreen extends GuiScreen {
         updatePreviews();
     }
 
+    private final java.util.EnumSet<FontRole> edited = java.util.EnumSet.noneOf(FontRole.class);
+
     private String label(FontRole role) {
         List<FontRenderers.Option> options = FontRenderers.available(role);
         int index = optionIndex(options, selection.get(role));
@@ -72,10 +74,14 @@ public final class FontSelectionScreen extends GuiScreen {
         } else if (button.id == 2) {
             if (!errors.isEmpty()) return;
             applyError = null;
-            pending = FontRenderers.select(selection);
+            var choices = new EnumMap<>(selection);
+            // Applying another role must not overwrite a missing provider with its fallback.
+            choices.keySet().removeIf(role -> FontRenderers.missingId(role) != null && !edited.contains(role));
+            pending = FontRenderers.select(choices);
         } else {
             FontRole role = FontRole.values()[button.id];
             List<FontRenderers.Option> options = FontRenderers.available(role);
+            edited.add(role);
             int index = optionIndex(options, selection.get(role));
             selection.put(role, options.get((index + 1) % options.size()).id());
             button.displayString = label(role);
