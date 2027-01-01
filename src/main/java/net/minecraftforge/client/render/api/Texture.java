@@ -17,7 +17,10 @@ import java.nio.ByteBuffer;
  */
 public interface Texture extends AutoCloseable {
 
-    /** What this texture was created from. */
+    /**
+     * For an owned image, its creation description. A borrowed vanilla view reports current image metadata
+     * on the render thread (also after a resource reload); a worker reads the last published description.
+     */
     TextureDesc desc();
 
     /**

@@ -1,9 +1,5 @@
 package net.minecraftforge.client.render.gl;
 
-import net.minecraft.client.Minecraft;
-import net.minecraft.client.renderer.texture.ITextureObject;
-import net.minecraft.client.renderer.texture.SimpleTexture;
-import net.minecraft.client.renderer.texture.TextureManager;
 import net.minecraft.client.renderer.vertex.VertexFormatElement;
 import net.minecraft.util.ResourceLocation;
 import net.minecraftforge.client.render.RenderBackends;
@@ -116,7 +112,9 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
     private final int maxVertexAttributes;
     private int enabledVertexAttributes;
     private final IntBuffer viewportQuery = BufferUtils.createIntBuffer(4);
-    private final Map<ProgramKey, GlProgram> programs = new ConcurrentHashMap<>();
+    // Creation and close may come from workers. The API monitor guards membership and handle counts;
+    // compilation, reflection and native deletion are confined to the render thread.
+    private final Map<ProgramDesc, GlProgram> programs = new HashMap<>();
     private final GlItemRenderApi itemRender = new GlItemRenderApi(this);
     private final GlModelRenderApi modelRender = new GlModelRenderApi(this);
     private final ConcurrentLinkedQueue<Runnable> deletions = new ConcurrentLinkedQueue<>();
@@ -125,7 +123,7 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
     private final FrameBoundaries.Cursor cursor = new FrameBoundaries.Cursor();
     private boolean anchorsFlushed;
     private final Map<VertexLayout, GlMesh> fullscreenMeshes = new HashMap<>();
-    private final Map<ResourceLocation, GlTexture> importedTextures = new HashMap<>();
+    private final GlVanillaTextures vanillaTextures = new GlVanillaTextures(this);
     private @Nullable GlTexture whiteTexture;
     private volatile boolean closed;
 
@@ -245,11 +243,7 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
         if (location == null) {
             throw new IllegalArgumentException("the imported texture location is null");
         }
-        // One wrapper per location, shared by every mod that asks for it. A closed one is replaced in place, so a
-        // consumer that closed a borrowed texture can never leave the next borrower holding a wrapper that refuses
-        // to bind - the same rule the program cache follows.
-        return importedTextures.compute(location, (ignored, existing) -> existing == null || existing.closed
-                ? new GlTexture(this, location) : existing);
+        return vanillaTextures.acquire(location);
     }
 
     @Override
@@ -285,9 +279,6 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
                 || depth.desc().height() != color.desc().height())) {
             throw new IllegalArgumentException("colour and depth attachments must have the same size");
         }
-        if (color.imported || (depth != null && depth.imported)) {
-            throw new IllegalArgumentException("imported vanilla textures cannot be render targets");
-        }
         return new GlTarget(this, desc, color, depth);
     }
 
@@ -302,14 +293,12 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
     }
 
     @Override
-    public Program program(ProgramDesc desc) {
+    public synchronized Program program(ProgramDesc desc) {
         ensureOpen();
         checkLayout(desc.layout());
-        ProgramKey key = new ProgramKey(desc.sources(), desc.layout());
-        // One program per source and layout, shared by every mod that asks for it. A closed one is replaced in place,
-        // so the replacement is cached as well and the API can still delete it at shutdown.
-        return programs.compute(key, (ignored, existing) -> existing == null || existing.closed
-                ? new GlProgram(this, desc) : existing);
+        GlProgram shared = programs.computeIfAbsent(desc, key -> new GlProgram(this, key));
+        shared.handles++;
+        return new ProgramHandle(shared);
     }
 
     @Override
@@ -341,8 +330,8 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
     public Pass pass(PassDesc desc) {
         ensureRenderThread("creating a pass");
         ensureOpen();
-        if (desc.target() != null && !(desc.target() instanceof GlTarget)) {
-            throw new IllegalArgumentException("the pass target must be from the GL render API");
+        if (desc.target() != null && (!(desc.target() instanceof GlTarget target) || target.api != this)) {
+            throw new IllegalArgumentException("the pass target must be from this GL render API");
         }
         if (desc.anchor() == null) {
             GlPass pass = new GlPass(this, desc, -1);
@@ -383,7 +372,7 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
         if (glPass.anchored) {
             glPass.record(call, false);
         } else {
-            executeDraw(call, false, glPass.desc.target() == null);
+            executeDraw(call, glProgram(call.program()), false, glPass.desc.target() == null);
         }
     }
 
@@ -405,7 +394,7 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
         if (glPass.anchored) {
             glPass.record(call, true);
         } else {
-            executeDraw(call, true, glPass.desc.target() == null);
+            executeDraw(call, glProgram(call.program()), true, glPass.desc.target() == null);
         }
     }
 
@@ -472,7 +461,7 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
         }
     }
 
-    /** Releases the API and all GPU resources still alive. Called while the GL context exists. */
+    /** Retires backend-owned resources and pending deletions while the GL context still exists. */
     public synchronized void close() {
         if (closed) {
             return;
@@ -489,15 +478,13 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
         }
         anchored.clear();
         for (GlProgram program : programs.values()) {
-            program.close();
+            program.delete();
         }
         programs.clear();
         for (GlMesh mesh : fullscreenMeshes.values()) {
             mesh.close();
         }
         fullscreenMeshes.clear();
-        importedTextures.values().forEach(GlTexture::close);
-        importedTextures.clear();
         if (whiteTexture != null) {
             whiteTexture.close();
             whiteTexture = null;
@@ -520,14 +507,13 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
         }
     }
 
-    private void executeDraw(DrawCall call, boolean fullscreen, boolean flipY) {
+    private void executeDraw(DrawCall call, GlProgram program, boolean fullscreen, boolean flipY) {
         if (closed) {
             throw new IllegalStateException("the GL render API is closed");
         }
-        GlProgram program = glProgram(call.program());
         GlMesh mesh;
         if (fullscreen) {
-            mesh = fullscreenMeshes.computeIfAbsent(program.desc().layout(), layout -> {
+            mesh = fullscreenMeshes.computeIfAbsent(program.desc.layout(), layout -> {
                 GlMesh generated = new GlMesh(this,
                         new MeshDesc(layout, IndexType.NONE, Topology.TRIANGLES));
                 generated.upload(fullscreenVertices(layout), null);
@@ -535,23 +521,26 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
             });
         } else {
             mesh = glMesh(call.mesh());
-            if (!mesh.desc().layout().equals(program.desc().layout())) {
+            if (!mesh.desc().layout().equals(program.desc.layout())) {
                 throw new IllegalArgumentException("the mesh and program declare different vertex layouts");
             }
         }
 
         GlUniforms uniforms = call.uniforms() == null ? new GlUniforms() : glUniforms(call.uniforms());
+        program.ensureCompiled();
+        // Resolving a vanilla image can run a lazy TextureManager upload. Do that on vanilla's original unit,
+        // before the draw temporarily binds its own textures. Only native names cross into the binding loop.
+        TextureUnits units = new TextureUnits(maxTextureUnits, program.samplers.size());
+        uniforms.prepareVanillaImages(program, this, units);
 
         int previousProgram = GL11.glGetInteger(GL20.GL_CURRENT_PROGRAM);
         int previousActiveTexture = GL11.glGetInteger(GL13.GL_ACTIVE_TEXTURE);
         int previousArrayBuffer = GL11.glGetInteger(GL15.GL_ARRAY_BUFFER_BINDING);
         int previousElementBuffer = GL11.glGetInteger(GL15.GL_ELEMENT_ARRAY_BUFFER_BINDING);
         float previousLineWidth = GL11.glGetFloat(GL11.GL_LINE_WIDTH);
-        TextureUnits units = new TextureUnits(maxTextureUnits);
         GL11.glPushAttrib(ALL_ATTRIB_BITS);
         GL11.glPushClientAttrib(GL11.GL_CLIENT_VERTEX_ARRAY_BIT);
         try {
-            program.ensureCompiled();
             GL20.glUseProgram(program.id);
             if (program.flipYLocation >= 0) {
                 GL20.glUniform1i(program.flipYLocation, flipY ? 1 : 0);
@@ -592,16 +581,22 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
      */
     private static final class TextureUnits {
 
+        private final int maxUnits;
+        // Previous bindings in the first maxUnits slots; staged vanilla names in the tail (zero = none).
         private final int[] bindings;
 
-        TextureUnits(int maxUnits) {
-            bindings = new int[maxUnits];
-            java.util.Arrays.fill(bindings, -1);
+        TextureUnits(int maxUnits, int samplers) {
+            this.maxUnits = maxUnits;
+            bindings = new int[maxUnits + samplers];
+            java.util.Arrays.fill(bindings, 0, maxUnits, -1);
         }
+
+        void stage(int unit, int vanillaName) { bindings[maxUnits + unit] = vanillaName; }
+        int staged(int unit) { return bindings[maxUnits + unit]; }
 
         /** Remembers the binding of {@code unit} unless it has been remembered already. */
         void remember(int unit) {
-            if (unit < 0 || unit >= bindings.length || bindings[unit] != -1) {
+            if (unit < 0 || unit >= maxUnits || bindings[unit] != -1) {
                 return;
             }
             GL13.glActiveTexture(GL13.GL_TEXTURE0 + unit);
@@ -610,7 +605,7 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
 
         /** Puts back every remembered binding. The active unit is left to the caller to restore. */
         void restore() {
-            for (int unit = 0; unit < bindings.length; unit++) {
+            for (int unit = 0; unit < maxUnits; unit++) {
                 if (bindings[unit] == -1) {
                     continue;
                 }
@@ -781,35 +776,45 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
         };
     }
 
-    private static GlTexture glTexture(Texture texture, String what) {
-        if (texture instanceof GlTexture gl) {
+    private GlTexture glTexture(Texture texture, String what) {
+        if (texture instanceof GlTexture gl && gl.api == this) {
             return gl;
         }
-        throw new IllegalArgumentException(what + " must be a texture from the GL render API");
-    }
-
-    private static GlProgram glProgram(Program program) {
-        if (program instanceof GlProgram gl) {
-            return gl;
+        if (texture instanceof GlVanillaTextures.Handle) {
+            throw new IllegalArgumentException("imported vanilla textures cannot be render targets");
         }
-        throw new IllegalArgumentException("the program must be from the GL render API");
+        throw new IllegalArgumentException(what + " must be a texture from this GL render API");
     }
 
-    private static GlMesh glMesh(Mesh mesh) {
-        if (mesh instanceof GlMesh gl) {
+    private GlProgram glProgram(Program program) {
+        ensureOpen();
+        if (program instanceof ProgramHandle handle) {
+            GlProgram shared = handle.shared;
+            if (shared == null) throw new IllegalStateException("the program handle is closed");
+            if (shared.api == this) return shared;
+        }
+        throw new IllegalArgumentException("the program must be from this GL render API");
+    }
+
+    private GlMesh glMesh(Mesh mesh) {
+        if (mesh instanceof GlMesh gl && gl.api == this) {
             return gl;
         }
         throw new IllegalArgumentException("the mesh must be from the GL render API");
     }
 
-    private static GlPass glPass(Pass pass) {
-        if (pass instanceof GlPass gl) {
+    private GlPass glPass(Pass pass) {
+        if (pass instanceof GlPass gl && gl.api == this) {
             return gl;
         }
         throw new IllegalArgumentException("the pass must be from the GL render API");
     }
 
-    private void ensureOpen() {
+    boolean isRenderThread() {
+        return Thread.currentThread() == renderThread;
+    }
+
+    void ensureOpen() {
         if (closed) {
             throw new IllegalStateException("the GL render API is closed");
         }
@@ -869,7 +874,38 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
         }
     }
 
-    private record ProgramKey(Map<Stage, String> sources, VertexLayout layout) {}
+    /** The caller owns this handle, not the compiled executable shared by equivalent descriptions. */
+    private static final class ProgramHandle implements Program {
+        private final ProgramDesc desc;
+        private volatile @Nullable GlProgram shared;
+
+        private ProgramHandle(GlProgram shared) {
+            this.desc = shared.desc;
+            this.shared = shared;
+        }
+
+        @Override
+        public ProgramDesc desc() {
+            return desc;
+        }
+
+        @Override
+        public void close() {
+            GlProgram program = shared;
+            if (program == null) return;
+            GlRenderApi api = program.api;
+            synchronized (api) {
+                if (shared == null) return;
+                shared = null;
+                if (--program.handles == 0 && !api.closed) {
+                    api.programs.remove(program.desc);
+                    // Recorded draws keep the executable, not the handle. Drain after all this frame's anchors,
+                    // even if the last handle closed before the first draw compiled it.
+                    api.deleteLater(program::delete);
+                }
+            }
+        }
+    }
 
     private record TextureBinding(Texture texture, @Nullable Sampler sampler) {}
 
@@ -936,46 +972,64 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
             return this;
         }
 
-        GlUniforms copy() {
+        GlUniforms copy(GlRenderApi api) {
             GlUniforms copy = new GlUniforms();
             for (Map.Entry<String, Object> entry : values.entrySet()) {
                 Object value = entry.getValue();
                 if (value instanceof float[] array) {
                     value = array.clone();
+                } else if (value instanceof TextureBinding binding
+                        && binding.texture() instanceof GlVanillaTextures.Handle borrowed) {
+                    // Retain the location, not the current vanilla image. A reload before replay remains visible.
+                    value = new TextureBinding(borrowed.snapshot(api), binding.sampler());
                 }
                 copy.values.put(entry.getKey(), value);
             }
             return copy;
         }
 
+        private void prepareVanillaImages(GlProgram program, GlRenderApi api, TextureUnits units) {
+            for (int unit = 0; unit < program.samplers.size(); unit++) {
+                Object value = values.get(program.samplers.get(unit));
+                if (value instanceof TextureBinding binding
+                        && binding.texture() instanceof GlVanillaTextures.Handle borrowed) {
+                    units.stage(unit, borrowed.prepare(api));
+                }
+            }
+        }
+
         void apply(GlProgram program, GlRenderApi api, TextureUnits units) {
-            int unit = 0;
-            for (String sampler : program.samplers) {
+            for (int unit = 0; unit < program.samplers.size(); unit++) {
+                String sampler = program.samplers.get(unit);
                 int location = program.uniform(sampler);
                 if (location < 0) {
                     continue;
                 }
                 Object value = values.get(sampler);
-                GlTexture texture;
+                Texture texture;
                 if (value instanceof TextureBinding binding) {
-                    texture = glTexture(binding.texture(), "sampler " + sampler);
-                    if (texture.desc().format() == TextureFormat.DEPTH32
-                            && !api.caps.supports(CapabilityGroup.DEPTH_AS_TEXTURE)) {
-                        throw UnsupportedCapability.of(CapabilityGroup.DEPTH_AS_TEXTURE, api.backendId,
-                                "sampling depth texture '" + sampler + "'");
-                    }
+                    texture = binding.texture();
                     if (binding.sampler() != null) {
                         throw UnsupportedCapability.of(CapabilityGroup.SEPARATE_SAMPLER, api.backendId,
                                 "sampler object '" + sampler + "'");
                     }
                 } else {
-                    // A sampler this draw names no texture for reads white: a fixed answer, rather than whatever the
-                    // previous draw left bound to that unit.
                     texture = api.whiteTexture();
                 }
-                texture.bind(unit, units);
+                int vanillaName = units.staged(unit);
+                if (vanillaName != 0) {
+                    units.remember(unit);
+                    GL13.glActiveTexture(GL13.GL_TEXTURE0 + unit);
+                    GL11.glBindTexture(GL11.GL_TEXTURE_2D, vanillaName);
+                } else {
+                    GlTexture owned = api.glTexture(texture, "sampler " + sampler);
+                    if (owned.desc.format() == TextureFormat.DEPTH32) {
+                        throw UnsupportedCapability.of(CapabilityGroup.DEPTH_AS_TEXTURE, api.backendId,
+                                "sampling depth texture '" + sampler + "'");
+                    }
+                    owned.bind(unit, units);
+                }
                 GL20.glUniform1i(location, unit);
-                unit++;
             }
 
             for (Map.Entry<String, Object> entry : values.entrySet()) {
@@ -1023,30 +1077,17 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
 
     private static final class GlTexture implements Texture {
         private final GlRenderApi api;
-        private volatile TextureDesc desc;
-        private final @Nullable ResourceLocation location;
-        private final boolean imported;
+        private final TextureDesc desc;
         private final ConcurrentLinkedQueue<PendingUpload> pending = new ConcurrentLinkedQueue<>();
         private final boolean[] wholeUploadQueued;
         private final boolean[] initializedLevels;
         private int id;
-        private int describedId = -1;
         private boolean created;
         private volatile boolean closed;
 
         private GlTexture(GlRenderApi api, TextureDesc desc) {
-            this(api, desc, null, false);
-        }
-
-        private GlTexture(GlRenderApi api, ResourceLocation location) {
-            this(api, describeImported(location), location, true);
-        }
-
-        private GlTexture(GlRenderApi api, TextureDesc desc, @Nullable ResourceLocation location, boolean imported) {
             this.api = api;
             this.desc = desc;
-            this.location = location;
-            this.imported = imported;
             int levels = GlTextureUploads.physicalMaxLevel(desc) + 1;
             this.wholeUploadQueued = new boolean[levels];
             this.initializedLevels = new boolean[levels];
@@ -1059,7 +1100,6 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
 
         @Override
         public synchronized void upload(ByteBuffer pixels, int level) {
-            rejectImportedUpload();
             if (closed) {
                 throw new IllegalStateException("the texture is closed");
             }
@@ -1070,7 +1110,6 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
 
         @Override
         public synchronized void uploadRegion(ByteBuffer pixels, int level, int x, int y, int width, int height) {
-            rejectImportedUpload();
             if (closed) {
                 throw new IllegalStateException("the texture is closed");
             }
@@ -1096,9 +1135,6 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
         private void ensureCreated(TextureUnits units) {
             if (closed) {
                 throw new IllegalStateException("the texture is closed");
-            }
-            if (imported) {
-                throw new IllegalStateException("imported vanilla textures cannot be render targets");
             }
             if (created) {
                 applyPending(units);
@@ -1158,23 +1194,6 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
                 throw new IllegalStateException("the texture is closed");
             }
             units.remember(unit);
-            if (imported) {
-                ResourceLocation location = this.location;
-                if (location == null) {
-                    throw new IllegalStateException("an imported texture has no resource location");
-                }
-                id = resolveTextureId(location);
-                GL13.glActiveTexture(GL13.GL_TEXTURE0 + unit);
-                GL11.glBindTexture(GL11.GL_TEXTURE_2D, id);
-                // Re-derived only when the id changed - a resource reload or an atlas re-stitch - because the queries
-                // it costs are a dozen round trips to the driver and a draw that samples the atlas makes them every
-                // frame otherwise.
-                if (id != describedId) {
-                    desc = describeBoundTexture(id);
-                    describedId = id;
-                }
-                return;
-            }
             ensureCreated(units);
             GL13.glActiveTexture(GL13.GL_TEXTURE0 + unit);
             GL11.glBindTexture(GL11.GL_TEXTURE_2D, id);
@@ -1203,120 +1222,6 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
 
         private static int currentUnit() {
             return GL11.glGetInteger(GL13.GL_ACTIVE_TEXTURE) - GL13.GL_TEXTURE0;
-        }
-
-        private void rejectImportedUpload() {
-            if (imported) {
-                throw new UnsupportedOperationException("imported vanilla textures are read-only");
-            }
-        }
-
-        private static TextureDesc describeImported(ResourceLocation location) {
-            int id = resolveTextureId(location);
-            int previous = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
-            GL11.glBindTexture(GL11.GL_TEXTURE_2D, id);
-            try {
-                return describeBoundTexture(id);
-            } finally {
-                GL11.glBindTexture(GL11.GL_TEXTURE_2D, previous);
-            }
-        }
-
-        private static int resolveTextureId(ResourceLocation location) {
-            TextureManager manager = Minecraft.getMinecraft().getTextureManager();
-            ITextureObject texture = manager.getTexture(location);
-            if (texture == null) {
-                // Loading registers the texture with the manager, which is what makes a resource reload reach it -
-                // and what makes a failed load leave the manager holding the missing texture under this location. So
-                // the two cases that would do that are refused before the manager is touched: a location Minecraft
-                // stitches an atlas at (a plain image under that key would break the atlas), and a location no
-                // resource exists at.
-                if (location.getPath().endsWith("atlas.png")) {
-                    throw new IllegalArgumentException("the vanilla texture " + location + " is an atlas Minecraft has"
-                            + " not stitched yet; import it once the atlas exists");
-                }
-                if (!resourceExists(location)) {
-                    throw new IllegalArgumentException("there is no resource at " + location
-                            + ", so there is no vanilla texture to import");
-                }
-                texture = new SimpleTexture(location);
-                if (!manager.loadTexture(location, texture)) {
-                    throw new IllegalArgumentException("could not load the vanilla texture: " + location);
-                }
-            } else if (texture.getGlTextureId() == 0) {
-                if (!manager.loadTexture(location, texture)) {
-                    throw new IllegalArgumentException("could not load the vanilla texture: " + location);
-                }
-            }
-            int id = texture.getGlTextureId();
-            if (id == 0) {
-                throw new IllegalArgumentException("the vanilla texture has no GL id: " + location);
-            }
-            return id;
-        }
-
-        private static boolean resourceExists(ResourceLocation location) {
-            try {
-                return Minecraft.getMinecraft().getResourceManager().getResource(location) != null;
-            } catch (java.io.IOException missing) {
-                return false;
-            }
-        }
-
-        private static TextureDesc describeBoundTexture(int id) {
-            int width = GL11.glGetTexLevelParameteri(GL11.GL_TEXTURE_2D, 0, GL11.GL_TEXTURE_WIDTH);
-            int height = GL11.glGetTexLevelParameteri(GL11.GL_TEXTURE_2D, 0, GL11.GL_TEXTURE_HEIGHT);
-            if (width <= 0 || height <= 0) {
-                throw new IllegalStateException("the vanilla texture has no level-zero image: " + id);
-            }
-            int internal = GL11.glGetTexLevelParameteri(GL11.GL_TEXTURE_2D, 0, GL11.GL_TEXTURE_INTERNAL_FORMAT);
-            return new TextureDesc(width, height, 1, 1, Dimensions.D2, importedFormat(internal), true,
-                    importedSampler(width, height));
-        }
-
-        private static TextureFormat importedFormat(int internal) {
-            return switch (internal) {
-                case GL21.GL_SRGB8_ALPHA8 -> TextureFormat.RGBA8_SRGB;
-                case GL30.GL_R8 -> TextureFormat.R8_UNORM;
-                case GL14.GL_DEPTH_COMPONENT32, GL14.GL_DEPTH_COMPONENT24, GL11.GL_DEPTH_COMPONENT ->
-                        TextureFormat.DEPTH32;
-                default -> TextureFormat.RGBA8_UNORM;
-            };
-        }
-
-        private static SamplerDesc importedSampler(int width, int height) {
-            int min = GL11.glGetTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER);
-            int mag = GL11.glGetTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER);
-            int wrapS = GL11.glGetTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_S);
-            int wrapT = GL11.glGetTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_T);
-            SamplerDesc.Filter minFilter = switch (min) {
-                case GL11.GL_NEAREST, GL11.GL_NEAREST_MIPMAP_NEAREST, GL11.GL_NEAREST_MIPMAP_LINEAR ->
-                        SamplerDesc.Filter.NEAREST;
-                default -> SamplerDesc.Filter.LINEAR;
-            };
-            SamplerDesc.Filter magFilter = mag == GL11.GL_NEAREST
-                    ? SamplerDesc.Filter.NEAREST : SamplerDesc.Filter.LINEAR;
-            SamplerDesc.MipRange mips = switch (min) {
-                case GL11.GL_NEAREST_MIPMAP_NEAREST, GL11.GL_LINEAR_MIPMAP_NEAREST,
-                        GL11.GL_NEAREST_MIPMAP_LINEAR, GL11.GL_LINEAR_MIPMAP_LINEAR -> {
-                    int physicalMax = GlTextureUploads.physicalMaxLevel(width, height);
-                    int base = Math.max(0, Math.min(physicalMax,
-                            GL11.glGetTexParameteri(GL11.GL_TEXTURE_2D, GL12.GL_TEXTURE_BASE_LEVEL)));
-                    int max = Math.max(base, Math.min(physicalMax,
-                            GL11.glGetTexParameteri(GL11.GL_TEXTURE_2D, GL12.GL_TEXTURE_MAX_LEVEL)));
-                    yield new SamplerDesc.MipRange(base, max);
-                }
-                default -> null;
-            };
-            return new SamplerDesc(minFilter, magFilter, importedWrap(wrapS), importedWrap(wrapT), mips);
-        }
-
-        private static SamplerDesc.Wrap importedWrap(int wrap) {
-            return switch (wrap) {
-                case GL11.GL_REPEAT -> SamplerDesc.Wrap.REPEAT;
-                case GL14.GL_MIRRORED_REPEAT -> SamplerDesc.Wrap.MIRRORED_REPEAT;
-                default -> SamplerDesc.Wrap.CLAMP;
-            };
         }
 
         private static void applySampler(TextureDesc desc) {
@@ -1460,7 +1365,7 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
         }
     }
 
-    private static final class GlProgram implements Program {
+    private static final class GlProgram {
 
         /** An active non-sampler uniform: what the driver says it is, so an unset one can be zeroed. */
         private record ActiveUniform(String name, int type, int size) {}
@@ -1474,22 +1379,14 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
         private int flipYLocation = -1;
         private int id;
         private boolean compiled;
-        private volatile boolean closed;
+        private int handles;
 
         private GlProgram(GlRenderApi api, ProgramDesc desc) {
             this.api = api;
             this.desc = desc;
         }
 
-        @Override
-        public ProgramDesc desc() {
-            return desc;
-        }
-
         private void ensureCompiled() {
-            if (closed) {
-                throw new IllegalStateException("the program is closed");
-            }
             if (compiled) {
                 return;
             }
@@ -1541,15 +1438,19 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
                 if (fragment != 0) {
                     GL20.glDeleteShader(fragment);
                 }
-                if (!compiled && program != 0) {
-                    GL20.glDeleteProgram(program);
+                if (!compiled) {
+                    // A retry by another handle must not see partial reflection from this failed link.
+                    samplers.clear();
+                    active.clear();
+                    if (program != 0) GL20.glDeleteProgram(program);
                 }
             }
         }
 
         private int compile(Stage stage, String source) {
+            String normalized = GlShaderSources.normalize(stage, source, api.backendId);
             int shader = GL20.glCreateShader(stage == Stage.VERTEX ? GL20.GL_VERTEX_SHADER : GL20.GL_FRAGMENT_SHADER);
-            GL20.glShaderSource(shader, GlShaderSources.normalize(stage, source, api.backendId));
+            GL20.glShaderSource(shader, normalized);
             GL20.glCompileShader(shader);
             if (GL20.glGetShaderi(shader, GL20.GL_COMPILE_STATUS) == GL11.GL_FALSE) {
                 String log = GL20.glGetShaderInfoLog(shader);
@@ -1624,15 +1525,11 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
             return ZERO_INTS.computeIfAbsent(length, int[]::new);
         }
 
-        @Override
-        public void close() {
-            if (closed) {
-                return;
-            }
-            closed = true;
-            int program = id;
+        private void delete() {
             if (compiled) {
-                api.deleteLater(() -> GL20.glDeleteProgram(program));
+                GL20.glDeleteProgram(id);
+                id = 0;
+                compiled = false;
             }
         }
     }
@@ -1802,11 +1699,12 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
             if (closed) {
                 throw new IllegalStateException("the pass is closed");
             }
-            GlUniforms snapshot = call.uniforms() == null ? new GlUniforms() : glUniforms(call.uniforms()).copy();
+            GlProgram program = api.glProgram(call.program());
+            GlUniforms snapshot = call.uniforms() == null ? new GlUniforms() : glUniforms(call.uniforms()).copy(api);
             DrawCall frozen = new DrawCall(call.program(), snapshot, call.mesh(), call.blend(), call.depth(),
                     call.cull(), call.instances(), call.scissor(), call.scissorBox(), call.stencil(), call.bias(),
                     call.lineWidth(), call.colorWriteMask());
-            draws.add(new RecordedDraw(frozen, fullscreen));
+            draws.add(new RecordedDraw(frozen, program, fullscreen));
         }
 
         private void execute() {
@@ -1822,14 +1720,14 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
                     targetScope.begin();
                     applyAttachmentOps();
                     for (RecordedDraw draw : draws) {
-                        api.executeDraw(draw.call(), draw.fullscreen(), false);
+                        api.executeDraw(draw.call(), draw.program(), draw.fullscreen(), false);
                     }
                 } finally {
                     targetScope.close();
                 }
             } else {
                 for (RecordedDraw draw : draws) {
-                    api.executeDraw(draw.call(), draw.fullscreen(), true);
+                    api.executeDraw(draw.call(), draw.program(), draw.fullscreen(), true);
                 }
             }
             draws.clear();
@@ -1878,7 +1776,7 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
             api.openPasses.remove(this);
         }
 
-        private record RecordedDraw(DrawCall call, boolean fullscreen) {}
+        private record RecordedDraw(DrawCall call, GlProgram program, boolean fullscreen) {}
 
         private final class TargetScope {
             private final GlTarget target;
@@ -1891,7 +1789,7 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
 
             private TargetScope(GlTarget target) {
                 this.target = target;
-                this.units = new TextureUnits(maxTextureUnits);
+                this.units = new TextureUnits(maxTextureUnits, 0);
             }
 
             private void begin() {
