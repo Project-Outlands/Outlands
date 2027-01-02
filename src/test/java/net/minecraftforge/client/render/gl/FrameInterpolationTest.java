@@ -3,7 +3,9 @@ package net.minecraftforge.client.render.gl;
 import net.minecraft.client.Minecraft;
 import net.minecraft.util.Timer;
 import net.minecraftforge.client.render.testing.ItemRenderFixture;
-import org.junit.jupiter.api.Test;
+import net.minecraftforge.fml.common.registry.ForgeTestRunner;
+import org.junit.Test;
+import org.junit.runner.RunWith;
 
 import java.lang.invoke.MethodHandles;
 import java.util.function.Supplier;
@@ -11,9 +13,11 @@ import java.util.function.Supplier;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
-class FrameInterpolationTest {
+// The fixture makes itself Minecraft.getMinecraft(); this runner keeps that singleton out of the shared test JVM.
+@RunWith(ForgeTestRunner.class)
+public class FrameInterpolationTest {
     @Test
-    void renderInterpolationFreezesButTheLegacyGetterRemainsLive() throws Exception {
+    public void renderInterpolationFreezesButTheLegacyGetterRemainsLive() throws Exception {
         try (var fixture = new ItemRenderFixture()) {
             checkClock(Minecraft.getMinecraft()::getFramePartialTicks);
         }

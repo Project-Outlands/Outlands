@@ -29,7 +29,6 @@ import net.minecraft.util.Session;
 import net.minecraft.util.registry.RegistrySimple;
 
 import java.io.File;
-import java.lang.reflect.Field;
 import java.net.Proxy;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -39,13 +38,19 @@ import java.util.Comparator;
 import java.util.EnumMap;
 import java.util.List;
 
-/** Real item selection with a replaceable baked model. No game loop, atlas stitching or GL required. */
+/**
+ * Real item selection with a replaceable baked model. No game loop, atlas stitching or GL required.
+ *
+ * <p><b>The client it installs stays installed.</b> A fixture makes itself {@code Minecraft.getMinecraft()} and
+ * cannot put the previous instance back without reaching into a private field. Every test class that builds one
+ * therefore runs through {@code ForgeTestRunner}, which loads {@code net.minecraft} and {@code net.minecraftforge}
+ * in a class loader of its own: the singleton dies with that loader and never reaches the rest of the test JVM.
+ * The GL pixel checks are a process of their own and need no such care.</p>
+ */
 public class ItemRenderFixture implements AutoCloseable {
     public final SimpleReloadableResourceManager resources = new SimpleReloadableResourceManager(new MetadataSerializer());
     private final RegistrySimple<ModelResourceLocation, IBakedModel> models = new RegistrySimple<>();
     private final RenderItem renderItem;
-    private final Field clientField;
-    private final Object previousClient;
     private final Path directory;
     private final TextureAtlasSprite sprite;
     public final TextureManager textures = new TextureManager(resources);
@@ -56,14 +61,14 @@ public class ItemRenderFixture implements AutoCloseable {
         stack = new ItemStack(Items.STICK);
         TextureMap atlas = new TextureMap("textures");
         sprite = atlas.registerSprite(new ResourceLocation("test", "tex"));
-        ModelManager manager = new ModelManager(atlas);
-        Field registry = ModelManager.class.getDeclaredField("modelRegistry");
-        registry.setAccessible(true);
-        registry.set(manager, models);
+        // The mesher asks its manager for every model it registers, so this override is the registry.
+        ModelManager manager = new ModelManager(atlas) {
+            @Override
+            public IBakedModel getModel(ModelResourceLocation location) {
+                return models.getObject(location);
+            }
+        };
         renderItem = new RenderItem(textures, manager, new ItemColors());
-        clientField = Minecraft.class.getDeclaredField("instance");
-        clientField.setAccessible(true);
-        previousClient = clientField.get(null);
         directory = Files.createTempDirectory("outlands-item-test");
         new Client(directory.toFile(), resources, renderItem, textures); // becomes Minecraft.getMinecraft()
     }
@@ -98,7 +103,6 @@ public class ItemRenderFixture implements AutoCloseable {
 
     @Override
     public void close() throws Exception {
-        clientField.set(null, previousClient);
         textures.deleteTexture(TextureMap.LOCATION_BLOCKS_TEXTURE);
         try (var files = Files.walk(directory)) {
             for (Path path : files.sorted(Comparator.reverseOrder()).toList()) Files.deleteIfExists(path);

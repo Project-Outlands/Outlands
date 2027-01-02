@@ -25,9 +25,11 @@ import net.minecraftforge.client.render.api.TextureFormat;
 import net.minecraftforge.client.render.testing.ItemRenderFixture;
 import net.minecraftforge.client.render.testing.RecordingRenderApi;
 import net.minecraftforge.common.model.TRSRTransformation;
+import net.minecraftforge.fml.common.registry.ForgeTestRunner;
 import org.joml.Matrix4f;
 import org.joml.Vector4f;
-import org.junit.jupiter.api.Test;
+import org.junit.Test;
+import org.junit.runner.RunWith;
 import org.lwjgl.util.vector.Vector3f;
 
 import java.nio.ByteBuffer;
@@ -40,10 +42,12 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-class GlItemRenderApiTest {
+// The fixture makes itself Minecraft.getMinecraft(); this runner keeps that singleton out of the shared test JVM.
+@RunWith(ForgeTestRunner.class)
+public class GlItemRenderApiTest {
 
     @Test
-    void guiProjectionMapsTopLeftToMinusOneAndBottomRightToPlusOne() {
+    public void guiProjectionMapsTopLeftToMinusOneAndBottomRightToPlusOne() {
         Matrix4f projection = GlItemRenderApi.guiProjection(800, 600, new Matrix4f());
 
         assertPoint(projection, 0.0f, 0.0f, -1000.0f, -1.0f, -1.0f, 0.0f);
@@ -54,7 +58,7 @@ class GlItemRenderApiTest {
     }
 
     @Test
-    void guiTransformMatchesVanillaClipSpaceIncludingDepthOrder() {
+    public void guiTransformMatchesVanillaClipSpaceIncludingDepthOrder() {
         float width = 427.0f;
         float height = 240.0f;
         float x = 194.0f;
@@ -94,7 +98,7 @@ class GlItemRenderApiTest {
     }
 
     @Test
-    void eachHolderGetsTheMeshOfTheModelItsOverrideSelects() throws Exception {
+    public void eachHolderGetsTheMeshOfTheModelItsOverrideSelects() throws Exception {
         ItemOverride entry = new ItemOverride(new ResourceLocation("test", "unused"), Map.of());
         for (List<ItemOverride> reported : List.<List<ItemOverride>>of(List.of(), List.of(entry))) {
             try (Fixture fixture = new Fixture()) {
@@ -115,7 +119,7 @@ class GlItemRenderApiTest {
     }
 
     @Test
-    void aStaticModelSharesOneMeshUntilTheResourcesReload() throws Exception {
+    public void aStaticModelSharesOneMeshUntilTheResourcesReload() throws Exception {
         try (Fixture fixture = new Fixture()) {
             EntityLivingBase holder = new EntityArmorStand(null);
             fixture.register(fixture.leaf(0.0f));
@@ -134,7 +138,7 @@ class GlItemRenderApiTest {
     }
 
     @Test
-    void aDifferentStaticModelObjectIsNeverServedFromTheCache() throws Exception {
+    public void aDifferentStaticModelObjectIsNeverServedFromTheCache() throws Exception {
         try (Fixture fixture = new Fixture()) {
             EntityLivingBase holder = new EntityArmorStand(null);
             fixture.register(fixture.leaf(0.0f));
@@ -152,7 +156,7 @@ class GlItemRenderApiTest {
     }
 
     @Test
-    void declinedStacksSelectNoModelAndBuildNoMesh() throws Exception {
+    public void declinedStacksSelectNoModelAndBuildNoMesh() throws Exception {
         try (Fixture fixture = new Fixture()) {
             fixture.register(fixture.leaf(0.0f));
             ItemStack glinted = new ItemStack(Items.STICK);
@@ -168,7 +172,7 @@ class GlItemRenderApiTest {
     }
 
     @Test
-    void aThreeDimensionalOverrideIsDeclinedBeforeBuildingAMeshOnAColourOnlyTarget() throws Exception {
+    public void aThreeDimensionalOverrideIsDeclinedBeforeBuildingAMeshOnAColourOnlyTarget() throws Exception {
         try (Fixture fixture = new Fixture();
              Texture color = fixture.api.texture(TextureDesc.of(16, 16, TextureFormat.RGBA8_UNORM));
              Target target = fixture.api.target(TargetDesc.color(color));
@@ -183,7 +187,7 @@ class GlItemRenderApiTest {
     }
 
     @Test
-    void aFailedDrawReleasesAMeshThatIsNotCached() throws Exception {
+    public void aFailedDrawReleasesAMeshThatIsNotCached() throws Exception {
         RecordingRenderApi failing = new RecordingRenderApi(CapabilityGroup.CORE, CapabilityGroup.ITEM_EFFECT,
                 CapabilityGroup.VANILLA_TEXTURES) {
             @Override public void draw(Pass pass, DrawCall call) { throw new IllegalStateException("draw failed"); }
