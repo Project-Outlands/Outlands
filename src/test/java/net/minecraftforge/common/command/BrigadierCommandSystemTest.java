@@ -205,6 +205,87 @@ class BrigadierCommandSystemTest
     }
 
     @Test
+    void filteredTreeRedirectsOnlyToVisibleCopies()
+    {
+        CommandSource source = dummySource(4, new ArrayList<>());
+        var hiddenTarget = Commands.literal("z")
+                .then(Commands.literal("secret").requires(ignored -> false))
+                .build();
+        RootCommandNode<CommandSource> root = new RootCommandNode<>();
+        root.addChild(Commands.literal("a").redirect(hiddenTarget).build());
+        root.addChild(hiddenTarget);
+
+        RootCommandNode<CommandSource> filtered = CommandHelper.copyVisibleTree(root, node -> node.canUse(source));
+        assertSame(filtered.getChild("z"), filtered.getChild("a").getRedirect());
+        assertNotSame(hiddenTarget, filtered.getChild("a").getRedirect());
+        assertNull(filtered.getChild("z").getChild("secret"));
+    }
+
+    @Test
+    void nativeCompletionDoesNotExposeDeniedChildOrInvokeProviders()
+    {
+        BrigadierCommandManager manager = new BrigadierCommandManager();
+        manager.getDispatcher().register(Commands.literal("guarded")
+                .then(Commands.literal("secret").requires(ignored -> false)
+                        .then(Commands.argument("value", StringArgumentType.word())
+                                .suggests((context, builder) -> CompletableFuture.completedFuture(
+                                        builder.suggest("classified").build())))));
+        manager.getDispatcher().register(Commands.literal("privatearg")
+                .then(Commands.argument("value", StringArgumentType.word()).requires(ignored -> false)
+                        .suggests((context, builder) -> builder.suggest("classified").buildFuture())));
+        manager.getDispatcher().register(Commands.literal("mixed")
+                .then(Commands.literal("secret").requires(ignored -> false))
+                .then(Commands.argument("fallback", StringArgumentType.word())));
+        AtomicBoolean providerCalled = new AtomicBoolean();
+        manager.applySchemasAndProviders(Map.of(), List.of(new ICommandCompletionProvider()
+        {
+            @Override
+            public CompletableFuture<Suggestions> suggest(CompletionContext context)
+            {
+                providerCalled.set(true);
+                return CompletableFuture.completedFuture(context.builder().suggest("provider-secret").build());
+            }
+        }));
+
+        Suggestions result = manager.getSuggestions(dummySource(4, new ArrayList<>()),
+                "/guarded secret ", "/guarded secret ".length(), null).join();
+        assertTrue(result.isEmpty());
+        assertFalse(providerCalled.get());
+
+        Suggestions partial = manager.getSuggestions(dummySource(4, new ArrayList<>()), "/guarded sec", 12, null).join();
+        assertTrue(partial.isEmpty());
+        for (String input : List.of("/privatearg ", "/mixed secret "))
+        {
+            assertTrue(manager.getSuggestions(dummySource(4, new ArrayList<>()), input, input.length(), null).join().isEmpty());
+        }
+        assertFalse(providerCalled.get());
+    }
+
+    @Test
+    void throwingNativeRequirementIsExcludedFromFilteredTree()
+    {
+        BrigadierCommandManager manager = new BrigadierCommandManager();
+        manager.getDispatcher().register(Commands.literal("unstable")
+                .requires(ignored -> { throw new IllegalStateException("permission failure"); }));
+        CommandSource source = dummySource(4, new ArrayList<>());
+        assertNull(manager.getFilteredRoot(source).getChild("unstable"));
+        assertTrue(manager.getSuggestions(source, "/unstable ", 10, null).join().isEmpty());
+    }
+
+    @Test
+    void sharedPrefixKeepsPublicCompletionsThroughAlias()
+    {
+        BrigadierCommandManager manager = new BrigadierCommandManager();
+        var target = manager.getDispatcher().register(Commands.literal("target")
+                .then(Commands.literal("secret").requires(ignored -> false))
+                .then(Commands.literal("section")));
+        manager.getDispatcher().register(Commands.literal("alias").redirect(target));
+        String input = "/alias sec";
+        var results = manager.getSuggestions(dummySource(4, new ArrayList<>()), input, input.length(), null).join();
+        assertEquals(List.of("section"), results.getList().stream().map(s -> s.getText()).toList());
+    }
+
+    @Test
     void commandTreeBaseAutoExpandsSubcommands()
     {
         BrigadierCommandManager manager = new BrigadierCommandManager();
@@ -269,6 +350,42 @@ class BrigadierCommandSystemTest
         {
             buf.release();
         }
+    }
+
+    @Test
+    void askServerSuggestionUsesCursorInsideArgument()
+    {
+        AtomicInteger capturedCursor = new AtomicInteger(-1);
+        ICommandSender sender = new ICommandSender()
+        {
+            @Override public String getName() { return "Tester"; }
+            @Override public boolean canUseCommand(int perm, String command) { return true; }
+            @Override public net.minecraft.world.World getEntityWorld() { return null; }
+            @Override public MinecraftServer getServer() { return null; }
+            @Override public void sendMessage(ITextComponent component) {}
+        };
+        CommandSource source = new CommandSource(sender, null, null, Vec3d.ZERO, Vec2f.ZERO, null, 4, false)
+        {
+            @Override
+            public CompletableFuture<Suggestions> customSuggestion(com.mojang.brigadier.context.CommandContext<?> context, int cursor)
+            {
+                capturedCursor.set(cursor);
+                return CompletableFuture.completedFuture(Suggestions.empty().join());
+            }
+        };
+        @SuppressWarnings("unchecked")
+        com.mojang.brigadier.suggestion.SuggestionProvider<CommandSource> askServer =
+                (com.mojang.brigadier.suggestion.SuggestionProvider<CommandSource>)
+                        (com.mojang.brigadier.suggestion.SuggestionProvider<?>) SuggestionProviders.ASK_SERVER;
+        CommandDispatcher<CommandSource> commandDispatcher = new CommandDispatcher<>();
+        commandDispatcher.register(Commands.literal("give")
+                .then(Commands.argument("player", StringArgumentType.word())
+                        .then(Commands.argument("item", StringArgumentType.word())
+                                .suggests(askServer))));
+        String input = "give Steve minecraft:diamond_sword";
+        int cursor = input.indexOf("diamond") + 3;
+        commandDispatcher.getCompletionSuggestions(commandDispatcher.parse(input, source), cursor).join();
+        assertEquals(cursor, capturedCursor.get());
     }
 
     @Test
@@ -402,6 +519,26 @@ class BrigadierCommandSystemTest
             ForgeEarlyConfig.commandHistoryPrivacyFilter = prevPrivacy;
             ForgeEarlyConfig.commandHistoryShared = prevShared;
             ForgeEarlyConfig.commandHistoryIgnoredCommands = prevIgnored;
+            history.clearAllScopes();
+        }
+    }
+
+    @Test
+    void emptyHistorySearchAppliesPrivacyFilterAfterSettingChanges()
+    {
+        CommandHistory history = CommandHistory.getInstance();
+        boolean previous = ForgeEarlyConfig.commandHistoryPrivacyFilter;
+        try
+        {
+            history.clearAllScopes();
+            ForgeEarlyConfig.commandHistoryPrivacyFilter = false;
+            history.record("/login secret-value");
+            ForgeEarlyConfig.commandHistoryPrivacyFilter = true;
+            assertTrue(history.search("", 10).isEmpty());
+        }
+        finally
+        {
+            ForgeEarlyConfig.commandHistoryPrivacyFilter = previous;
             history.clearAllScopes();
         }
     }

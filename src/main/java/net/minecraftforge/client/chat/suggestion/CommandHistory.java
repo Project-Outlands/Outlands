@@ -387,17 +387,18 @@ public final class CommandHistory
     public synchronized List<HistoryEntry> search(String query, int maxResults)
     {
         List<HistoryEntry> all = new ArrayList<>(currentBucket().entries.values());
+        all.removeIf(entry -> !isVisible(entry));
         Collections.reverse(all);
 
         if (query == null || query.isEmpty())
         {
-            return all.size() <= maxResults ? all : all.subList(0, maxResults);
+            int limit = Math.max(0, maxResults);
+            return all.size() <= limit ? all : all.subList(0, limit);
         }
 
         List<ScoredHistory> scored = new ArrayList<>();
         for (HistoryEntry entry : all)
         {
-            if (!isVisible(entry)) continue;
             int score = ISuggestionProvider.matchScore(query, entry.command);
             if (score >= 0)
             {

@@ -30,6 +30,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -226,8 +227,47 @@ public class BrigadierCommandManager
         String normalized = hasSlash ? rawInput.substring(1) : rawInput;
         int adjustedCursor = Math.max(0, Math.min(normalized.length(), hasSlash ? cursor - 1 : cursor));
 
-        ParseResults<CommandSource> parseResults = this.dispatcher.parse(normalized, source);
-        CompletableFuture<Suggestions> baseFuture = this.dispatcher.getCompletionSuggestions(parseResults, adjustedCursor);
+        Map<CommandNode<CommandSource>, CommandNode<CommandSource>> originals = new IdentityHashMap<>();
+        CommandDispatcher<CommandSource> visibleDispatcher = new CommandDispatcher<>(CommandHelper.copyVisibleTree(
+                this.dispatcher.getRoot(), node -> canUseNode(node, source), originals));
+        ParseResults<CommandSource> parseResults = visibleDispatcher.parse(normalized, source);
+        // A hidden literal must not become a valid argument on a fallback branch.
+        for (var path = parseResults.getContext(); path != null; path = path.getChild())
+        {
+            var previous = path.getRootNode();
+            for (var parsed : path.getNodes())
+            {
+                if (parsed.getRange().getStart() >= adjustedCursor) break;
+                if (!(parsed.getNode() instanceof LiteralCommandNode<?>))
+                {
+                    String word = normalized.substring(parsed.getRange().getStart(), adjustedCursor).split(" ", 2)[0];
+                    if (originals.get(previous).getChild(word) instanceof LiteralCommandNode<?>
+                            && previous.getChild(word) == null) return Suggestions.empty();
+                }
+                previous = parsed.getNode();
+            }
+        }
+        var context = parseResults.getContext().findSuggestionContext(adjustedCursor);
+        CommandNode<CommandSource> parent = context.parent;
+        String remaining = normalized.substring(context.startPos, adjustedCursor).stripLeading();
+        String token = remaining.split(" ", 2)[0];
+        boolean restricted = false;
+        for (CommandNode<CommandSource> child : originals.get(parent).getChildren())
+        {
+            if (parent.getChild(child.getName()) != null) continue;
+            if (child instanceof LiteralCommandNode<?> literal)
+            {
+                if (literal.getLiteral().equals(token)) return Suggestions.empty();
+                if (!token.isEmpty() && literal.getLiteral().startsWith(remaining)) restricted = true;
+            }
+            else if (!(parent.getChild(token) instanceof LiteralCommandNode<?>))
+            {
+                restricted = true;
+            }
+        }
+        CompletableFuture<Suggestions> baseFuture = visibleDispatcher.getCompletionSuggestions(parseResults, adjustedCursor);
+        // A partial token may match both public and hidden siblings. Only return filtered native suggestions.
+        if (restricted) return baseFuture;
 
         String commandName = extractCommandName(normalized);
         ICommand legacyCmd = commandName.isEmpty() ? null : this.legacyCommands.get(commandName);
@@ -252,6 +292,19 @@ public class BrigadierCommandManager
             // Apply registered ICommandCompletionProviders (REPLACE / APPEND / DECORATE)
             return applyCompletionProviders(commandName, normalized, adjustedCursor, legacyCmd, source, effective, targetPos);
         });
+    }
+
+    private boolean canUseNode(CommandNode<CommandSource> node, CommandSource source)
+    {
+        try
+        {
+            return node.canUse(source);
+        }
+        catch (Throwable failure)
+        {
+            LOGGER.warn("Brigadier command permission check failed for {}", node.getName(), failure);
+            return false;
+        }
     }
 
     private boolean canUseLegacyCompletion(ICommand command, ISuggestionProvider source, String input, int cursor)
@@ -291,17 +344,7 @@ public class BrigadierCommandManager
      */
     public RootCommandNode<CommandSource> getFilteredRoot(CommandSource source)
     {
-        RootCommandNode<CommandSource> filtered = new RootCommandNode<>();
-        Map<CommandNode<CommandSource>, CommandNode<CommandSource>> mapping = new HashMap<>();
-        mapping.put(this.dispatcher.getRoot(), filtered);
-        CommandHelper.mergeCommandNode(
-                this.dispatcher.getRoot(),
-                filtered,
-                mapping,
-                node -> node.canUse(source),
-                CommandNode::createBuilder
-        );
-        return filtered;
+        return CommandHelper.copyVisibleTree(this.dispatcher.getRoot(), node -> canUseNode(node, source));
     }
 
     private void bridgeLegacyCommand(ICommand command, @Nullable MinecraftServer server)
