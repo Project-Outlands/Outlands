@@ -19,6 +19,7 @@ import net.minecraftforge.client.render.gui.core.GuiScale;
 import net.minecraftforge.client.render.gui.core.GuiTransform;
 import net.minecraftforge.client.render.gui.core.QuadBatch;
 import org.joml.Matrix4f;
+import org.jspecify.annotations.Nullable;
 
 /** Immediate-mode 2D canvas with CPU-transformed vertices and delayed batching. */
 public final class GuiCanvas {
@@ -41,7 +42,8 @@ public final class GuiCanvas {
     private int color = GuiColor.WHITE;
     private int tint = GuiColor.WHITE;
     private float alpha = 1.0f;
-    private Blend blend = Blend.ALPHA;
+    private Blend blend = Blend.ALPHA; // what the next flush uses: the caller's choice, or what the image asks for
+    private @Nullable Blend chosen;
     private Depth depth = Depth.OFF;
     private DepthBias bias;
     private int totalQuads;
@@ -127,12 +129,23 @@ public final class GuiCanvas {
         alpha = value;
     }
 
-    public void setBlend(Blend mode) {
+    /**
+     * The blend every following primitive uses, whatever image it draws. Without a call to this the canvas follows
+     * the image: a straight picture blends with {@link Blend#ALPHA} and a premultiplied one with
+     * {@link Blend#PREMULTIPLIED}. A call here overrides that for every image; {@code null} hands the choice back
+     * to the images.
+     */
+    public void setBlend(@Nullable Blend mode) {
         ensureOpen();
-        if (mode == null) throw new NullPointerException("mode");
-        if (blend == mode) return;
-        flushBeforeStateChange(stateKey(mode, depth, image));
-        blend = mode;
+        if (chosen == mode) return;
+        Blend next = blendFor(mode, image);
+        flushBeforeStateChange(stateKey(next, depth, image));
+        chosen = mode;
+        blend = next;
+    }
+
+    private static Blend blendFor(@Nullable Blend chosen, GuiImage image) {
+        return chosen != null ? chosen : image.premultiplied() ? Blend.PREMULTIPLIED : Blend.ALPHA;
     }
 
     public void setDepth(Depth mode) {
@@ -239,9 +252,10 @@ public final class GuiCanvas {
                 .mat4("uModel", model)
                 .vec3("uTint", GuiColor.red(tint) / 255.0f, GuiColor.green(tint) / 255.0f, GuiColor.blue(tint) / 255.0f)
                 .f32("uAlpha", alpha)
+                .i32("uPremultiplied", texture.premultiplied() ? 1 : 0)
                 .texture("image", texture.texture(), null);
-        api.draw(scope.pass(), withBias(new DrawCall(layer.program(), uniforms, mesh, blend, depth, Cull.NONE, 1,
-                scissor != null, scissor)));
+        api.draw(scope.pass(), withBias(new DrawCall(layer.program(), uniforms, mesh, blendFor(chosen, texture), depth,
+                Cull.NONE, 1, scissor != null, scissor)));
         flushes++;
     }
 
@@ -327,6 +341,7 @@ public final class GuiCanvas {
                 .mat4("uModel", IDENTITY)
                 .vec3("uTint", GuiColor.red(tint) / 255.0f, GuiColor.green(tint) / 255.0f, GuiColor.blue(tint) / 255.0f)
                 .f32("uAlpha", alpha)
+                .i32("uPremultiplied", image.premultiplied() ? 1 : 0)
                 .texture("image", image.texture(), null);
         api.draw(scope.pass(), withBias(new DrawCall(layer.program(), uniforms, scope.mesh(), blend, depth, Cull.NONE, 1,
                 scissor != null, scissor)));
@@ -393,8 +408,10 @@ public final class GuiCanvas {
 
     private void setImage(GuiImage value) {
         if (image == value) return;
-        flushBeforeStateChange(stateKey(blend, depth, value));
+        Blend next = blendFor(chosen, value);
+        flushBeforeStateChange(stateKey(next, depth, value));
         image = value;
+        blend = next;
     }
 
     private void flushBeforeStateChange(FlushPolicy.Key next) {

@@ -6,6 +6,7 @@ import net.minecraftforge.client.render.api.CapabilityGroup;
 import net.minecraftforge.client.render.api.Cull;
 import net.minecraftforge.client.render.api.Depth;
 import net.minecraftforge.client.render.api.IndexType;
+import net.minecraftforge.client.render.api.Mesh;
 import net.minecraftforge.client.render.api.MeshDesc;
 import net.minecraftforge.client.render.api.Rect;
 import net.minecraftforge.client.render.api.Topology;
@@ -88,6 +89,47 @@ class GuiCanvasTest {
         assertEquals(Blend.REPLACE, api.draws.get(2).call().blend());
         assertEquals(Depth.READ, api.draws.get(2).call().depth());
         assertEquals(new Rect(120, 90, 240, 180), api.draws.get(2).call().scissorBox());
+    }
+
+    @Test
+    void theImageDecidesTheBlendUntilTheCallerChooses() {
+        RecordingRenderApi api = new RecordingRenderApi(EnumSet.of(CapabilityGroup.CORE));
+        GuiLayer layer = new GuiLayer(api);
+        try (GuiOffscreen offscreen = layer.offscreen(8, 8); GuiFrame frame = layer.begin(160, 120)) {
+            GuiCanvas canvas = frame.canvas();
+            canvas.quad(layer.white(), 0, 0, 10, 10, 0, 0, 1, 1);
+            canvas.quad(offscreen.image(), 0, 0, 10, 10, 0, 0, 1, 1);
+            canvas.setBlend(Blend.ALPHA);
+            canvas.quad(offscreen.image(), 0, 0, 10, 10, 0, 0, 1, 1);
+            canvas.setBlend(null);
+            canvas.quad(layer.white(), 0, 0, 10, 10, 0, 0, 1, 1);
+        }
+        assertEquals(4, api.draws.size());
+        assertEquals(Blend.ALPHA, api.draws.get(0).call().blend());
+        assertEquals(Blend.PREMULTIPLIED, api.draws.get(1).call().blend());
+        assertEquals(Blend.ALPHA, api.draws.get(2).call().blend());
+        assertEquals(Blend.ALPHA, api.draws.get(3).call().blend());
+        assertEquals(0, api.draws.get(0).uniforms().get("uPremultiplied"));
+        assertEquals(1, api.draws.get(1).uniforms().get("uPremultiplied"));
+        assertEquals(1, api.draws.get(2).uniforms().get("uPremultiplied"));
+        assertEquals(0, api.draws.get(3).uniforms().get("uPremultiplied"));
+    }
+
+    @Test
+    void aRetainedMeshFollowsTheAlphaOfItsOwnImage() {
+        RecordingRenderApi api = new RecordingRenderApi(EnumSet.of(CapabilityGroup.CORE));
+        GuiLayer layer = new GuiLayer(api);
+        Mesh retained = api.mesh(new MeshDesc(layer.layout(), IndexType.NONE, Topology.TRIANGLES));
+        retained.upload(ByteBuffer.allocateDirect(QuadBatch.BYTES_PER_QUAD).order(ByteOrder.nativeOrder()), null);
+        try (GuiOffscreen offscreen = layer.offscreen(8, 8); GuiFrame frame = layer.begin(160, 120)) {
+            GuiCanvas canvas = frame.canvas();
+            canvas.drawMesh(retained, offscreen.image());
+            canvas.drawMesh(retained, layer.white());
+        }
+        assertEquals(Blend.PREMULTIPLIED, api.draws.get(0).call().blend());
+        assertEquals(1, api.draws.get(0).uniforms().get("uPremultiplied"));
+        assertEquals(Blend.ALPHA, api.draws.get(1).call().blend());
+        assertEquals(0, api.draws.get(1).uniforms().get("uPremultiplied"));
     }
 
     @Test

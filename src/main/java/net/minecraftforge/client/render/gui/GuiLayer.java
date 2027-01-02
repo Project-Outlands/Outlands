@@ -292,10 +292,14 @@ public final class GuiLayer implements IResourceManagerReloadListener, AutoClose
                 uniform sampler2D image;
                 uniform vec3 uTint;
                 uniform float uAlpha;
+                uniform int uPremultiplied;
                 out vec4 fragColor;
                 void main() {
                   vec4 texel = texture(image, vUv);
-                  fragColor = vec4(texel.rgb * vColor.rgb * uTint, texel.a * vColor.a * uAlpha);
+                  float fade = vColor.a * uAlpha;
+                  vec3 color = texel.rgb * vColor.rgb * uTint;
+                  // A premultiplied texel already carries its alpha in its colour; a fade scales both together.
+                  fragColor = uPremultiplied != 0 ? vec4(color * fade, texel.a * fade) : vec4(color, texel.a * fade);
                 }
                 """);
         return new ProgramDesc(sources, layout);

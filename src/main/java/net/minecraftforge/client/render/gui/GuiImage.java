@@ -14,15 +14,17 @@ import java.nio.ByteBuffer;
 public final class GuiImage implements AutoCloseable {
     private final Texture texture;
     private final boolean owned;
+    private final boolean premultiplied;
     private boolean closed;
 
-    private GuiImage(Texture texture, boolean owned) {
+    private GuiImage(Texture texture, boolean owned, boolean premultiplied) {
         this.texture = texture;
         this.owned = owned;
+        this.premultiplied = premultiplied;
     }
 
     static GuiImage borrowed(Texture texture) {
-        return new GuiImage(texture, false);
+        return new GuiImage(texture, false, false);
     }
 
     /**
@@ -30,12 +32,21 @@ public final class GuiImage implements AutoCloseable {
      * {@link GuiQuadBlock}. Closing the image leaves the texture alone.
      */
     public static GuiImage of(Texture texture) {
+        return of(texture, false);
+    }
+
+    /**
+     * The same, for a texture whose colour is already multiplied by its alpha - an image that was drawn into a
+     * transparent target and composited over nothing, for one. A canvas blends such an image as premultiplied
+     * unless the caller chooses otherwise, and scales its colour and its alpha together when it fades.
+     */
+    public static GuiImage of(Texture texture, boolean premultiplied) {
         if (texture == null) throw new NullPointerException("texture");
-        return new GuiImage(texture, false);
+        return new GuiImage(texture, false, premultiplied);
     }
 
     static GuiImage owned(Texture texture) {
-        return new GuiImage(texture, true);
+        return new GuiImage(texture, true, false);
     }
 
     /**
@@ -108,11 +119,16 @@ public final class GuiImage implements AutoCloseable {
     }
 
     static GuiImage shared(Texture texture) {
-        return new GuiImage(texture, false);
+        return new GuiImage(texture, false, false);
     }
 
     public Texture texture() {
         return texture;
+    }
+
+    /** Whether the colour is already multiplied by the alpha; see {@link #of(Texture, boolean)}. */
+    public boolean premultiplied() {
+        return premultiplied;
     }
 
     /**

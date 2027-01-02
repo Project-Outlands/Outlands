@@ -57,6 +57,7 @@ import java.awt.image.BufferedImage;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.FutureTask;
@@ -135,6 +136,7 @@ public final class GlPixelChecks {
                 itemDepth((GlRenderApi) api, item);
             }
             imageMips();
+            offscreenBlend();
             int error = glGetError();
             if (error != GL_NO_ERROR) failures.add("GL error 0x" + Integer.toHexString(error));
             if (!failures.isEmpty()) throw new AssertionError(String.join("\n", failures));
@@ -148,6 +150,7 @@ public final class GlPixelChecks {
             System.out.println("PASS GUI item perspective: depth, built-in refusal and per-draw matrices");
             System.out.println("PASS GUI item tint: a cached mesh follows the color handler");
             System.out.println("PASS GUI image mips: a mipmapped picture draws at every scale");
+            System.out.println("PASS GUI offscreen compositing: premultiplied image, plain and faded");
             System.out.println(nativeSamplers ? "PASS external sampler isolation and restoration on both targets"
                     : "PASS texture defaults without sampler objects on both targets");
         } finally {
@@ -511,6 +514,56 @@ public final class GlPixelChecks {
         }
     }
 
+    /**
+     * Half-transparent red over the black window, drawn directly and through an offscreen image: the two must read
+     * back the same, with and without a canvas fade. A straight-alpha blend is the caller's choice and stays wrong.
+     */
+    private static void offscreenBlend() {
+        try (var layer = GuiLayer.create(); GuiOffscreen offscreen = layer.offscreen(SIZE, SIZE)) {
+            int[] direct = new int[2], viaImage = new int[2], overridden = new int[2];
+            for (int fade = 0; fade < 2; fade++) {
+                clear();
+                try (var window = layer.begin(16, 16)) {
+                    var canvas = window.canvas();
+                    if (fade == 1) canvas.setAlpha(0.5f);
+                    canvas.setColor(0x80FF0000);
+                    canvas.fillRect(0, 0, 16, 16);
+                    canvas.flush();
+                    direct[fade] = pixel(SIZE / 2);
+                }
+                try (var frame = offscreen.begin(16, 16)) {
+                    var canvas = frame.canvas();
+                    canvas.setColor(0x80FF0000);
+                    canvas.fillRect(0, 0, 16, 16);
+                    canvas.flush();
+                }
+                clear();
+                try (var window = layer.begin(16, 16)) {
+                    var canvas = window.canvas();
+                    if (fade == 1) canvas.setAlpha(0.5f);
+                    canvas.quad(offscreen.image(), 0, 0, 16, 16, 0, 0, 1, 1);
+                    canvas.flush();
+                    viaImage[fade] = pixel(SIZE / 2);
+                }
+                clear();
+                try (var window = layer.begin(16, 16)) {
+                    var canvas = window.canvas();
+                    if (fade == 1) canvas.setAlpha(0.5f);
+                    canvas.setBlend(Blend.ALPHA);
+                    canvas.quad(offscreen.image(), 0, 0, 16, 16, 0, 0, 1, 1);
+                    canvas.flush();
+                    overridden[fade] = pixel(SIZE / 2);
+                }
+            }
+            System.out.printf("GUI offscreen: direct %08x/%08x, via image %08x/%08x, forced ALPHA %08x/%08x (RRGGBBAA)%n",
+                    direct[0], direct[1], viaImage[0], viaImage[1], overridden[0], overridden[1]);
+            if (!Arrays.equals(direct, viaImage) || direct[0] != 0x800000FF || direct[1] != 0x400000FF
+                    || overridden[0] != 0x400000FF) {
+                throw new AssertionError("an offscreen image did not composite like the drawing it holds");
+            }
+        }
+    }
+
     /** A picture uploaded with a mipmapped sampler has the levels that sampler can read, whatever the draw's scale. */
     private static void imageMips() {
         BufferedImage picture = new BufferedImage(4, 4, BufferedImage.TYPE_INT_ARGB);
@@ -836,5 +889,12 @@ public final class GlPixelChecks {
         ByteBuffer pixel = ByteBuffer.allocateDirect(4);
         glReadPixels(x, SIZE / 2, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, pixel);
         return pixel.getInt(0) >>> 8; // read RGBA bytes, ignore the window's optional alpha channel
+    }
+
+    /** One pixel of the read framebuffer as 0xRRGGBBAA. */
+    private static int pixel(int x) {
+        ByteBuffer buffer = ByteBuffer.allocateDirect(4);
+        glReadPixels(x, SIZE / 2, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, buffer);
+        return buffer.getInt(0);
     }
 }

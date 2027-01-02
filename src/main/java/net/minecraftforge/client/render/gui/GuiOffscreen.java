@@ -36,7 +36,7 @@ public final class GuiOffscreen implements AutoCloseable {
         this.layer = layer;
         texture = layer.api().texture(TextureDesc.of(width, height, TextureFormat.RGBA8_UNORM));
         try {
-            image = GuiImage.of(texture);
+            image = GuiImage.of(texture, true);
             depth = withDepth ? layer.api().texture(new TextureDesc(width, height, 1, 1, Dimensions.D2,
                     TextureFormat.DEPTH32, false, SamplerDesc.NEAREST)) : null;
             try {
@@ -52,7 +52,14 @@ public final class GuiOffscreen implements AutoCloseable {
         layer.counters().openOffscreens++;
     }
 
-    /** The rendered content, as an image any canvas can draw. */
+    /**
+     * The rendered content, as an image any canvas can draw.
+     *
+     * <p><b>The image is premultiplied.</b> The target was cleared to transparent and drawn into with the ordinary
+     * source-over blend, so its colour already carries the coverage. A canvas blends the image as premultiplied
+     * unless the caller chooses otherwise. Content written with something else - a replace or an additive blend -
+     * says what it is by wrapping this texture in {@link GuiImage#of(Texture, boolean)}.</p>
+     */
     public GuiImage image() {
         ensureOpen();
         return image;
