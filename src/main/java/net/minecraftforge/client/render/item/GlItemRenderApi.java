@@ -51,15 +51,16 @@ import java.util.EnumMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * GL implementation of the built-in item effect. The shader is an implementation detail of this backend.
  *
- * <p><b>What is cached, and what is not.</b> A mesh is cached per item, damage value, NBT and transform - but only for
- * a model whose override list is empty, because an override list is exactly the dependency on who holds the stack and
- * which world it is in, and a key that ignored it would hand every other holder the first one's model. An item with
- * overrides is rebuilt for each draw and its mesh released afterwards.</p>
+ * <p><b>What is cached, and what is not.</b> A mesh is cached per item, damage value, NBT, transform and model
+ * object - but only when the item's own model carries vanilla's empty override list and the override resolution
+ * returned that same object. Anything else can depend on who holds the stack and which world it is in, whatever
+ * the selected model reports about itself, so its mesh is rebuilt for each draw and released afterwards.</p>
  *
  * <p><b>Lighting.</b> The effect lights a world item with a fixed directional term rather than the lightmap, and a GUI
  * item unlit. That is the current shader's simplification, not part of the effect's contract.</p>
@@ -92,10 +93,28 @@ public final class GlItemRenderApi implements ItemRenderApi, IResourceManagerRel
 
     @Override
     public boolean canRender(ItemStack stack, @Nullable World world, @Nullable EntityLivingBase entity) {
-        if (!isAvailable() || stack == null || stack.isEmpty() || stack.hasEffect()) return false;
+        return select(stack, world, entity) != null;
+    }
+
+    /** The item's own model and the one its overrides selected for this holder and world. */
+    private record Selection(IBakedModel original, IBakedModel model) {
+        /** Whether every holder and world gets this very model, which is what makes its mesh cacheable. */
+        boolean cacheable() {
+            ItemOverrideList overrides = original == null ? null : original.getOverrides();
+            // Only vanilla's own list is known to return the original model when it holds no entries.
+            return overrides != null && overrides.getClass() == ItemOverrideList.class
+                    && overrides.getOverrides().isEmpty() && model == original;
+        }
+    }
+
+    /** Selects the model once per draw; null declines the item. The draw then builds the mesh for that model. */
+    private @Nullable Selection select(ItemStack stack, @Nullable World world, @Nullable EntityLivingBase entity) {
+        if (!isAvailable() || stack == null || stack.isEmpty() || stack.hasEffect()) return null;
         try {
-            IBakedModel model = Minecraft.getMinecraft().getRenderItem().getItemModelWithOverrides(stack, world, entity);
-            return model != null && !model.isBuiltInRenderer();
+            RenderItem renderItem = Minecraft.getMinecraft().getRenderItem();
+            IBakedModel original = renderItem.getItemModelMesher().getItemModel(stack);
+            IBakedModel model = renderItem.getItemModelWithOverrides(stack, world, entity);
+            return model == null || model.isBuiltInRenderer() ? null : new Selection(original, model);
         } catch (Throwable failure) {
             // Falling back to the legacy renderer is the right answer; doing it silently is not, because the mod then
             // sees an item that renders through the old path with no hint as to why.
@@ -103,7 +122,7 @@ public final class GlItemRenderApi implements ItemRenderApi, IResourceManagerRel
                 LOGGER.warn("the built-in item effect could not read an item model and fell back to the legacy"
                         + " renderer; further failures of this kind are silent", failure);
             }
-            return false;
+            return null;
         }
     }
 
@@ -111,8 +130,9 @@ public final class GlItemRenderApi implements ItemRenderApi, IResourceManagerRel
     public boolean drawWorld(@Nullable Pass pass, ItemStack stack, Matrix4fc viewProjection, Matrix4fc model,
                              ItemCameraTransforms.TransformType transform, @Nullable World world,
                              @Nullable EntityLivingBase entity) {
-        if (!canRender(stack, world, entity)) return false;
-        Entry entry = mesh(stack, transform, world, entity);
+        Selection selection = select(stack, world, entity);
+        if (selection == null) return false;
+        Entry entry = mesh(selection, stack, transform);
         modelView.set(model).mul(entry.perspective()).translate(-0.5f, -0.5f, -0.5f);
         this.viewProjection.set(viewProjection).mul(modelView);
         draw(pass, entry, this.viewProjection, modelView, Depth.READ_WRITE, 0.0f, null);
@@ -124,8 +144,9 @@ public final class GlItemRenderApi implements ItemRenderApi, IResourceManagerRel
                            @Nullable Rect scissor) {
         // Vanilla asks for a GUI model with no world and no holder, and an override that depends on either would give
         // a different model than the one the legacy path draws.
-        if (!canRender(stack, null, null) || guiWidth <= 0 || guiHeight <= 0) return false;
-        Entry entry = mesh(stack, ItemCameraTransforms.TransformType.GUI, null, null);
+        Selection selection = select(stack, null, null);
+        if (selection == null || guiWidth <= 0 || guiHeight <= 0) return false;
+        Entry entry = mesh(selection, stack, ItemCameraTransforms.TransformType.GUI);
         guiProjection(guiWidth, guiHeight, guiProjection);
         guiModel.identity().translate(x, y, -1900.0f).scale(scale, scale, 1.0f)
                 .translate(8.0f, 8.0f, 0.0f).scale(1.0f, -1.0f, 1.0f).scale(16.0f, 16.0f, 16.0f)
@@ -166,29 +187,21 @@ public final class GlItemRenderApi implements ItemRenderApi, IResourceManagerRel
         }
     }
 
-    private Entry mesh(ItemStack stack, ItemCameraTransforms.TransformType transform,
-                       @Nullable World world, @Nullable EntityLivingBase entity) {
+    private Entry mesh(Selection selection, ItemStack stack, ItemCameraTransforms.TransformType transform) {
         ensureRegistered();
-        RenderItem renderItem = Minecraft.getMinecraft().getRenderItem();
-        IBakedModel baseModel = renderItem.getItemModelWithOverrides(stack, world, entity);
-        ItemKey key = isOverrideFree(baseModel)
-                ? new ItemKey(stack.getItem(), stack.getMetadata(), tagKey(stack), transform) : null;
+        IBakedModel model = selection.model();
+        ItemKey key = selection.cacheable()
+                ? new ItemKey(stack.getItem(), stack.getMetadata(), tagKey(stack), transform, model) : null;
         Entry cached = key == null ? null : cache.get(key);
         if (cached != null) return cached;
 
-        Pair<? extends IBakedModel, javax.vecmath.Matrix4f> pair = baseModel.handlePerspective(transform);
+        Pair<? extends IBakedModel, javax.vecmath.Matrix4f> pair = model.handlePerspective(transform);
         IBakedModel transformed = pair.getLeft();
         Matrix4f perspective = pair.getRight() == null ? new Matrix4f() : toJoml(pair.getRight());
         Mesh mesh = buildMesh(transformed, stack);
-        Entry entry = new Entry(mesh, perspective, baseModel.isGui3d(), key != null);
+        Entry entry = new Entry(mesh, perspective, model.isGui3d(), key != null);
         if (key != null) cache.put(key, entry);
         return entry;
-    }
-
-    /** Whether this model is the same for every holder and every world, which is what makes a mesh cacheable. */
-    private static boolean isOverrideFree(IBakedModel model) {
-        ItemOverrideList overrides = model.getOverrides();
-        return overrides == null || overrides.getOverrides().isEmpty();
     }
 
     /**
@@ -345,8 +358,36 @@ public final class GlItemRenderApi implements ItemRenderApi, IResourceManagerRel
         }
     }
 
-    private record ItemKey(Item item, int metadata, @Nullable String tag,
-                           ItemCameraTransforms.TransformType transform) {}
+    /** The model is compared by identity: a mod's baked model may define equality any way it likes. */
+    private static final class ItemKey {
+        private final Item item;
+        private final int metadata;
+        private final @Nullable String tag;
+        private final ItemCameraTransforms.TransformType transform;
+        private final IBakedModel model;
+
+        private ItemKey(Item item, int metadata, @Nullable String tag,
+                        ItemCameraTransforms.TransformType transform, IBakedModel model) {
+            this.item = item;
+            this.metadata = metadata;
+            this.tag = tag;
+            this.transform = transform;
+            this.model = model;
+        }
+
+        @Override
+        public boolean equals(Object other) {
+            if (this == other) return true;
+            if (!(other instanceof ItemKey key)) return false;
+            return metadata == key.metadata && item.equals(key.item) && Objects.equals(tag, key.tag)
+                    && transform == key.transform && model == key.model;
+        }
+
+        @Override
+        public int hashCode() {
+            return Objects.hash(item, metadata, tag, transform, System.identityHashCode(model));
+        }
+    }
 
     private record Entry(Mesh mesh, Matrix4f perspective, boolean gui3d, boolean cached) {}
 
