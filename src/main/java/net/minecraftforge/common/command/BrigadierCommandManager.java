@@ -19,6 +19,7 @@ import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.text.TextComponentString;
 import net.minecraft.util.text.TextFormatting;
 import net.minecraftforge.common.MinecraftForge;
+import net.minecraftforge.event.BrigadierCommandEvent;
 import net.minecraftforge.event.RegisterCommandSchemasEvent;
 import net.minecraftforge.event.RegisterCommandsEvent;
 import net.minecraftforge.server.command.CommandTreeBase;
@@ -188,6 +189,10 @@ public class BrigadierCommandManager
         CommandSource source = CommandSource.fromSender(sender, server);
         try
         {
+            if (MinecraftForge.EVENT_BUS.post(new BrigadierCommandEvent(this.dispatcher, source, normalized)))
+            {
+                return 0;
+            }
             return this.dispatcher.execute(normalized, source);
         }
         catch (CommandSyntaxException e)

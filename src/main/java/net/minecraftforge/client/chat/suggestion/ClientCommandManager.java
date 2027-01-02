@@ -34,6 +34,7 @@ import net.minecraftforge.common.command.JsonCommandSchemaLoader;
 import net.minecraftforge.common.command.VanillaCommandSchemas;
 import net.minecraftforge.common.command.network.CommandNetworkHandler;
 import net.minecraftforge.common.command.network.PacketSyncCommandTree;
+import net.minecraftforge.event.BrigadierCommandEvent;
 import net.minecraftforge.event.RegisterCommandSchemasEvent;
 import net.minecraftforge.fml.relauncher.Side;
 import net.minecraftforge.fml.relauncher.SideOnly;
@@ -203,10 +204,18 @@ public final class ClientCommandManager
      */
     public boolean tryExecuteClientCommand(String rawInput)
     {
+        String normalized = normalizeClientCommandInput(rawInput);
+        if (normalized == null)
+        {
+            return false;
+        }
         ensureConnectionSynced();
-        String normalized = BrigadierCommandManager.stripLeadingSlash(rawInput);
         String cmdName = BrigadierCommandManager.extractCommandName(normalized);
         if (cmdName.isEmpty() || !this.nativeClientCommands.contains(cmdName))
+        {
+            return false;
+        }
+        if (shouldYieldBuiltInManToServer(cmdName, this.serverSyncedRoot))
         {
             return false;
         }
@@ -218,6 +227,10 @@ public final class ClientCommandManager
         CommandSource source = CommandSource.fromSender(mc.player, mc.getIntegratedServer());
         try
         {
+            if (MinecraftForge.EVENT_BUS.post(new BrigadierCommandEvent(this.clientExecutionDispatcher, source, normalized)))
+            {
+                return false;
+            }
             this.clientExecutionDispatcher.execute(normalized, source);
         }
         catch (Exception e)
@@ -225,6 +238,26 @@ public final class ClientCommandManager
             source.sendFailure(e.getMessage() != null ? e.getMessage() : "Client command failed");
         }
         return true;
+    }
+
+    @Nullable
+    static String normalizeClientCommandInput(@Nullable String rawInput)
+    {
+        if (rawInput == null)
+        {
+            return null;
+        }
+        String trimmed = rawInput.trim();
+        if (!trimmed.startsWith("/"))
+        {
+            return null;
+        }
+        return BrigadierCommandManager.stripLeadingSlash(trimmed);
+    }
+
+    static boolean shouldYieldBuiltInManToServer(String commandName, @Nullable RootCommandNode<ISuggestionProvider> serverRoot)
+    {
+        return "man".equals(commandName) && serverRoot != null && serverRoot.getChild("man") != null;
     }
 
     /**

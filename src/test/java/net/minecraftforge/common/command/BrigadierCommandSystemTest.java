@@ -25,6 +25,7 @@ import net.minecraft.world.storage.WorldInfo;
 import net.minecraftforge.client.chat.suggestion.CommandHistory;
 import net.minecraftforge.client.chat.suggestion.ManCommand;
 import net.minecraftforge.common.ForgeEarlyConfig;
+import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.common.command.argument.BlockPosArgument;
 import net.minecraftforge.common.command.argument.EntityArgument;
 import net.minecraftforge.common.command.argument.EnumArgument;
@@ -32,7 +33,10 @@ import net.minecraftforge.common.command.argument.NBTCompoundTagArgument;
 import net.minecraftforge.common.command.argument.ResourceLocationArgument;
 import net.minecraftforge.common.command.argument.StructuredNbtSchemaRegistry;
 import net.minecraftforge.common.command.network.CommandTreeCodec;
+import net.minecraftforge.event.BrigadierCommandEvent;
 import net.minecraftforge.event.RegisterCommandSchemasEvent;
+import net.minecraftforge.fml.common.eventhandler.EventPriority;
+import net.minecraftforge.fml.common.eventhandler.IEventListener;
 import net.minecraftforge.server.command.CommandTreeBase;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -49,6 +53,7 @@ import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -172,6 +177,46 @@ class BrigadierCommandSystemTest
         int bad = manager.executeNative(src.getSender(), null, "/add 999 1");
         assertEquals(0, bad);
         assertFalse(msgs.isEmpty());
+    }
+
+    @Test
+    void brigadierCommandEventCanCancelNativeExecution()
+    {
+        BrigadierCommandManager manager = new BrigadierCommandManager();
+        AtomicInteger executions = new AtomicInteger();
+        manager.getDispatcher().register(
+                Commands.literal("native")
+                        .then(Commands.literal("run")
+                                .executes(ctx -> {
+                                    executions.incrementAndGet();
+                                    return 1;
+                                })));
+
+        AtomicReference<BrigadierCommandEvent> captured = new AtomicReference<>();
+        AtomicBoolean cancel = new AtomicBoolean();
+        IEventListener listener = event -> {
+            BrigadierCommandEvent commandEvent = (BrigadierCommandEvent) event;
+            captured.set(commandEvent);
+            if (cancel.get()) commandEvent.setCanceled(true);
+        };
+        MinecraftForge.EVENT_BUS.addListener(BrigadierCommandEvent.class, EventPriority.NORMAL, listener, null);
+        try
+        {
+            CommandSource source = dummySource(4, new ArrayList<>());
+            assertEquals(1, manager.executeNative(source.getSender(), null, "/native run"));
+            assertEquals(1, executions.get());
+            assertNotNull(captured.get());
+            assertEquals("native run", captured.get().getInput());
+            assertSame(source.getSender(), captured.get().getSource().getSender());
+
+            cancel.set(true);
+            assertEquals(0, manager.executeNative(source.getSender(), null, "/native run"));
+            assertEquals(1, executions.get(), "Canceled event must prevent dispatch");
+        }
+        finally
+        {
+            MinecraftForge.EVENT_BUS.removeListener(listener);
+        }
     }
 
     @Test
