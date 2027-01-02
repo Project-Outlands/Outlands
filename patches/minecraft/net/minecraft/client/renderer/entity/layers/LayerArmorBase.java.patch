@@ -1,6 +1,19 @@
 --- before/net/minecraft/client/renderer/entity/layers/LayerArmorBase.java
 +++ after/net/minecraft/client/renderer/entity/layers/LayerArmorBase.java
-@@ -79,31 +79,29 @@
+@@ -72,6 +72,12 @@
+     {
+         ItemStack itemstack = entityLivingBaseIn.getItemStackFromSlot(slotIn);
+ 
++        if (net.minecraftforge.client.render.registry.EntityLayerRegistry.renderArmor(
++                entityLivingBaseIn, itemstack, slotIn, limbSwing, limbSwingAmount, partialTicks, ageInTicks, netHeadYaw, headPitch, scale))
++        {
++            return;
++        }
++
+         if (itemstack.getItem() instanceof ItemArmor)
+         {
+             ItemArmor itemarmor = (ItemArmor)itemstack.getItem();
+@@ -79,31 +85,29 @@
              if (itemarmor.getEquipmentSlot() == slotIn)
              {
                  T t = this.getModelFromSlot(slotIn);
@@ -41,7 +54,7 @@
                          {
                              renderEnchantedGlint(
                                  this.renderer, entityLivingBaseIn, t, limbSwing, limbSwingAmount, partialTicks, ageInTicks, netHeadYaw, headPitch, scale
-@@ -200,4 +198,49 @@
+@@ -200,4 +204,49 @@
      protected abstract void initArmor();
  
      protected abstract void setModelSlotVisible(T p_188359_1_, EntityEquipmentSlot slotIn);

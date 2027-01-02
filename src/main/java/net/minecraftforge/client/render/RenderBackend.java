@@ -142,12 +142,18 @@ public interface RenderBackend {
     }
 
     /**
-     * Presents one frame. Called where the GL backend would swap buffers, once per frame.
+     * Finishes backend-owned work that must become part of the game's framebuffer before its final blit.
      *
-     * <p>This is deliberately one method rather than a begin/end pair: the only thing the caller knows is "the
-     * frame is over, show it", which is exactly what {@code SDL_GL_SwapWindow} means. Recording, submission and
-     * presentation all happen inside it. A backend that needs to interleave CPU work with the frame will grow a
-     * richer contract when the render graph exists, not before.</p>
+     * <p>Called after the game and mods have rendered, but before Minecraft unbinds and copies its framebuffer to the
+     * window. Work recorded here is therefore visible to both presentation and {@code ScreenShotHelper}, unlike work
+     * deferred to {@link #present()} on the default framebuffer.</p>
+     */
+    default void beforePresent() {}
+
+    /**
+     * Called for a display swap. A non-GL backend submits/presents instead of swapping the GL window.
+     * This is not a game-frame clock: the splash thread, a loading screen or a fullscreen toggle may also
+     * request a swap. Use the game-loop {@link #beforePresent()} hook for work that belongs before its blit.
      */
     default void present() {}
 
@@ -157,20 +163,5 @@ public interface RenderBackend {
      * <p>A singleton because there is exactly one: it is the renderer the game already runs. Its flags are the
      * ones the loader used before any of this existed.</p>
      */
-    RenderBackend VANILLA = new RenderBackend() {
-        @Override
-        public String id() {
-            return RenderBackends.VANILLA_GL_ID;
-        }
-
-        @Override
-        public long sdlWindowFlags() {
-            return org.lwjgl.sdl.SDLVideo.SDL_WINDOW_OPENGL;
-        }
-
-        @Override
-        public boolean isOpenGl() {
-            return true;
-        }
-    };
+    RenderBackend VANILLA = new GlRenderBackend();
 }

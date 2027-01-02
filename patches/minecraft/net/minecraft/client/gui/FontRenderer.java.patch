@@ -62,7 +62,24 @@
          this.resetStyles();
          int i;
  
-@@ -350,7 +351,7 @@
+@@ -299,6 +300,16 @@
+ 
+     private String bidiReorder(String text)
+     {
++        return bidiReorderText(text);
++    }
++
++    /**
++     * The text in the order it is drawn when the bidi flag is on: Arabic shaped and the runs reordered, or the
++     * text itself when it cannot be shaped. Shared with the portable GUI text layer, which has to lay out what
++     * vanilla would draw.
++     */
++    public static String bidiReorderText(String text)
++    {
+         try
+         {
+             Bidi bidi = new Bidi(new ArabicShaping(8).shape(text), 127);
+@@ -350,7 +361,7 @@
  
                      int j1 = this.colorCode[i1];
                      this.textColor = j1;
@@ -71,7 +88,7 @@
                  }
                  else if (i1 == 16)
                  {
-@@ -379,7 +380,7 @@
+@@ -379,7 +390,7 @@
                      this.strikethroughStyle = false;
                      this.underlineStyle = false;
                      this.italicStyle = false;
@@ -80,7 +97,7 @@
                  }
  
                  i++;
-@@ -409,7 +410,7 @@
+@@ -409,7 +420,7 @@
                      c0 = c1;
                  }
  
@@ -89,7 +106,7 @@
                  boolean flag = (c0 == 0 || j == -1 || this.unicodeFlag) && shadow;
  
                  if (flag)
-@@ -447,6 +448,15 @@
+@@ -447,6 +458,15 @@
  
                      f++;
                  }
@@ -105,7 +122,7 @@
  
                  if (this.strikethroughStyle)
                  {
-@@ -520,7 +530,7 @@
+@@ -520,7 +540,7 @@
              this.blue = (color >> 8 & 0xFF) / 255.0F;
              this.green = (color & 0xFF) / 255.0F;
              this.alpha = (color >> 24 & 0xFF) / 255.0F;
@@ -114,7 +131,7 @@
              this.posX = x;
              this.posY = y;
              this.renderStringAtPos(text, dropShadow);
-@@ -574,6 +584,7 @@
+@@ -574,6 +594,7 @@
  
      public int getCharWidth(char character)
      {
@@ -122,7 +139,7 @@
          if (character == 167)
          {
              return -1;
-@@ -672,7 +683,7 @@
+@@ -672,7 +693,7 @@
  
      private String trimStringNewline(String text)
      {
@@ -131,7 +148,7 @@
          {
              text = text.substring(0, text.length() - 1);
          }
-@@ -719,9 +730,87 @@
+@@ -719,9 +740,87 @@
  
      public List<String> listFormattedStringToWidth(String str, int wrapWidth)
      {
@@ -220,7 +237,7 @@
      String wrapFormattedStringToWidth(String str, int wrapWidth)
      {
          int i = this.sizeStringToWidth(str, wrapWidth);
-@@ -740,15 +829,15 @@
+@@ -740,15 +839,15 @@
          }
      }
  
@@ -238,7 +255,7 @@
          {
              char c0 = str.charAt(k);
  
-@@ -795,8 +884,6 @@
+@@ -795,8 +894,6 @@
              {
                  break;
              }
@@ -247,7 +264,7 @@
          }
  
          return k != i && l != -1 && l < k ? l : k;
-@@ -841,6 +928,26 @@
+@@ -841,6 +938,26 @@
      public boolean getBidiFlag()
      {
          return this.bidiFlag;

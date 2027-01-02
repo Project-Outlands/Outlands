@@ -1,22 +1,43 @@
 --- before/net/minecraft/client/renderer/entity/RenderPlayer.java
 +++ after/net/minecraft/client/renderer/entity/RenderPlayer.java
-@@ -56,6 +56,7 @@
+@@ -22,6 +22,9 @@
+ import net.minecraft.util.ResourceLocation;
+ import net.minecraft.util.math.MathHelper;
+ import net.minecraft.util.math.Vec3d;
++import net.minecraftforge.client.render.registry.RenderCall;
++import net.minecraftforge.client.render.registry.RenderCall.Entry;
++import net.minecraftforge.client.render.registry.RenderView;
+ import net.minecraftforge.fml.relauncher.Side;
+ import net.minecraftforge.fml.relauncher.SideOnly;
+ 
+@@ -56,6 +59,10 @@
  
      public void doRender(AbstractClientPlayer entity, double x, double y, double z, float entityYaw, float partialTicks)
      {
++        RenderView view = RenderCall.take(Entry.LIVING_BODY, this, entity);
++        try (RenderView.LayerScope suspended = RenderView.suspendLayers())
++        {
 +        if (net.minecraftforge.common.MinecraftForge.EVENT_BUS.post(new net.minecraftforge.client.event.RenderPlayerEvent.Pre(entity, this, partialTicks, x, y, z))) return;
          if (!entity.isUser() || this.renderManager.renderViewEntity == entity)
          {
              double d0 = y;
-@@ -70,6 +71,7 @@
-             super.doRender(entity, x, d0, z, entityYaw, partialTicks);
+@@ -67,9 +74,14 @@
+ 
+             this.setModelVisibilities(entity);
+             GlStateManager.enableBlendProfile(GlStateManager.Profile.PLAYER_SKIN);
+-            super.doRender(entity, x, d0, z, entityYaw, partialTicks);
++            try (RenderCall call = RenderCall.expect(Entry.LIVING_BODY, this, entity, view))
++            {
++                super.doRender(entity, x, d0, z, entityYaw, partialTicks);
++            }
              GlStateManager.disableBlendProfile(GlStateManager.Profile.PLAYER_SKIN);
          }
 +        net.minecraftforge.common.MinecraftForge.EVENT_BUS.post(new net.minecraftforge.client.event.RenderPlayerEvent.Post(entity, this, partialTicks, x, y, z));
++        }
      }
  
      private void setModelVisibilities(AbstractClientPlayer clientPlayer)
-@@ -128,6 +130,11 @@
+@@ -128,6 +140,11 @@
                      {
                          modelbiped$armpose1 = ModelBiped.ArmPose.BLOCK;
                      }
@@ -28,7 +49,7 @@
                  }
              }
  
-@@ -183,6 +190,7 @@
+@@ -183,6 +200,7 @@
  
      public void renderRightArm(AbstractClientPlayer clientPlayer)
      {
@@ -36,7 +57,7 @@
          float f = 1.0F;
          GlStateManager.color(1.0F, 1.0F, 1.0F);
          float f1 = 0.0625F;
-@@ -201,6 +209,7 @@
+@@ -201,6 +219,7 @@
  
      public void renderLeftArm(AbstractClientPlayer clientPlayer)
      {

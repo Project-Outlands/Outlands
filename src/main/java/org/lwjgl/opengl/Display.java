@@ -274,9 +274,14 @@ public class Display {
                 GL.create(SDLVideo::SDL_GL_GetProcAddress);
                 drawable = new DrawableGL();
             }
+            if (drawable != null) drawable.makeCurrent();
+            // The legacy ContextCapabilities table reads Display.isCreated() before it reads the native context.
+            // Publish the created state first, otherwise it caches an all-false table and vanilla reports OpenGL 2.0
+            // as missing even on a GL 4.6 context.
+            displayCreated = true;
+            if (hasGLContext) GLContext.refreshCapabilities();
             backendInitialized = true;
             backend.init(sdlWindow);
-            if (drawable != null) drawable.makeCurrent();
         } catch (LWJGLException | RuntimeException | Error failure) {
             try {
                 destroy();
@@ -287,9 +292,6 @@ public class Display {
             if (failure instanceof RuntimeException runtime) throw runtime;
             throw (Error) failure;
         }
-
-        displayCreated = true;
-        GLContext.refreshCapabilities();
 
         // Still window work, so still first-thread work: the deferred fullscreen request, bringing the window to the
         // foreground and the DWM style. The client thread reads the resulting geometry after the marshal returns.
@@ -926,7 +928,7 @@ public class Display {
 
         final int baseKeycode = SDLKeyboard.SDL_GetKeyFromScancode(scancode, (short) SDL_KMOD_NONE, false);
         final int characterCode = SDLKeyboard.SDL_GetKeyFromScancode(scancode, mods, false);
-        final char character = characterCode >= 32 && characterCode < 0xFFFF ? (char) characterCode : '\0';
+        final char character = KeyCodes.characterFromSdlKeycode(characterCode, mods);
 
         // Test the base key so Shift does not change which Ctrl shortcuts produce escape codes.
         if (baseKeycode >= SDLK_SPACE && baseKeycode <= SDLK_TILDE) {
@@ -961,9 +963,23 @@ public class Display {
 
     private static void queueKeyEvent(int key, char character, KeyState state, boolean isDown, int scancode, short mods) {
         Keyboard.addSdlKeyEvent(key, character, state, scancode, mods);
-        if (isDown && character >= ' ' && pumpedKeyCharacters.length() < 32) {
+        if (isDown && character >= ' ' && pumpedKeyCharacters.length() < 32 && textInputActive()) {
             pumpedKeyCharacters.append(character);
         }
+    }
+
+    /**
+     * Whether SDL's text input session is open, and can therefore send a text event for a key that carries a
+     * character.
+     *
+     * <p>The buffer exists to drop the text event SDL sends for a key that already delivered the same character as a
+     * key event. With the session closed no text event follows, so a character parked in the buffer would sit there
+     * until the pump ends - and strip the first character of a text event that arrives later in the same pump for
+     * another reason, such as an input-method commit. Keys pressed with the session closed therefore do not enter it.</p>
+     */
+    private static boolean textInputActive() {
+        long window = getWindow();
+        return window != 0L && SDLKeyboard.SDL_TextInputActive(window);
     }
 
     private static void handleTextEvent() {
@@ -996,6 +1012,11 @@ public class Display {
         if (!displayCreated) {
             return;
         }
+        final RenderBackend backend = RenderBackendSelection.get();
+        // A window swap can be incidental (e.g. F11). GL anchors run at the game-loop pre-blit hook;
+        // a non-GL backend handles its own submission and presentation here.
+        backend.present();
+        if (!backend.isOpenGl()) return;
         if (!hasGLContext) return;
         Sys.checkSdl(SDLVideo.SDL_GL_SwapWindow(sdlWindow));
     }
@@ -1008,21 +1029,22 @@ public class Display {
             failure = closeFailure;
         }
         try {
+            if (backendInitialized) {
+                backendInitialized = false;
+                // Flush deferred GPU deletions while the drawable and its GL context are still alive.
+                RenderBackendSelection.get().close();
+            }
+        } catch (RuntimeException | Error backendFailure) {
+            if (failure == null) failure = backendFailure;
+            else failure.addSuppressed(backendFailure);
+        }
+        try {
             if (drawable != null) drawable.destroy();
         } catch (RuntimeException | Error drawableFailure) {
             if (failure == null) failure = drawableFailure;
             else failure.addSuppressed(drawableFailure);
         } finally {
             drawable = null;
-        }
-        try {
-            if (backendInitialized) {
-                backendInitialized = false;
-                RenderBackendSelection.get().close();
-            }
-        } catch (RuntimeException | Error backendFailure) {
-            if (failure == null) failure = backendFailure;
-            else failure.addSuppressed(backendFailure);
         }
         try {
             destroyWindow();

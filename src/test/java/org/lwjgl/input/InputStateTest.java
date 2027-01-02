@@ -15,6 +15,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
 import org.junit.Test;
+import org.lwjgl.sdl.SDLScancode;
 
 public class InputStateTest {
 
@@ -146,6 +147,36 @@ public class InputStateTest {
         } finally {
             Keyboard.sdlKeyPressedArray = previousKeys;
             Mouse.sdlButtonState = previousButtons;
+            InputState.clear();
+        }
+    }
+
+    @Test
+    public void eitherKeypadPeriodScancodeIsTheDecimalKey() {
+        ByteBuffer previousKeys = Keyboard.sdlKeyPressedArray;
+        try {
+            InputState.clear();
+            ByteBuffer physicalKeys = ByteBuffer.allocate(512);
+            Keyboard.sdlKeyPressedArray = physicalKeys;
+
+            assertFalse(Keyboard.isKeyDown(Keyboard.KEY_DECIMAL));
+            physicalKeys.put(SDLScancode.SDL_SCANCODE_KP_PERIOD, (byte) 1);
+            assertTrue(Keyboard.isKeyDown(Keyboard.KEY_DECIMAL));
+            assertFalse(Keyboard.isKeyDown(Keyboard.KEY_PERIOD));
+            assertFalse(Keyboard.isKeyDown(Keyboard.KEY_NUMPADCOMMA));
+
+            physicalKeys.put(SDLScancode.SDL_SCANCODE_KP_PERIOD, (byte) 0);
+            physicalKeys.put(SDLScancode.SDL_SCANCODE_KP_DECIMAL, (byte) 1);
+            assertTrue(Keyboard.isKeyDown(Keyboard.KEY_DECIMAL));
+            InputState.synchronize();
+            assertTrue(InputSnapshot.current().isKeyDown(Keyboard.KEY_DECIMAL));
+
+            physicalKeys.put(SDLScancode.SDL_SCANCODE_KP_DECIMAL, (byte) 0);
+            assertFalse(Keyboard.isKeyDown(Keyboard.KEY_DECIMAL));
+            InputState.synchronize();
+            assertFalse(InputSnapshot.current().isKeyDown(Keyboard.KEY_DECIMAL));
+        } finally {
+            Keyboard.sdlKeyPressedArray = previousKeys;
             InputState.clear();
         }
     }

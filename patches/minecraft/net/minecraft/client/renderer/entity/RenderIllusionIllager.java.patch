@@ -1,0 +1,44 @@
+--- before/net/minecraft/client/renderer/entity/RenderIllusionIllager.java
++++ after/net/minecraft/client/renderer/entity/RenderIllusionIllager.java
+@@ -10,6 +10,9 @@
+ import net.minecraft.util.ResourceLocation;
+ import net.minecraft.util.math.MathHelper;
+ import net.minecraft.util.math.Vec3d;
++import net.minecraftforge.client.render.registry.RenderCall;
++import net.minecraftforge.client.render.registry.RenderCall.Entry;
++import net.minecraftforge.client.render.registry.RenderView;
+ import net.minecraftforge.fml.relauncher.Side;
+ import net.minecraftforge.fml.relauncher.SideOnly;
+ 
+@@ -68,17 +71,23 @@
+         {
+             Vec3d[] avec3d = ((EntityIllusionIllager)entity).getRenderLocations(partialTicks);
+             float f = this.handleRotationFloat(entity, partialTicks);
++            // Every copy is a draw of this body. Claim the view once and hand it to each copy in turn, so the
++            // layers appended to the body see the world in all of them and not only in the first.
++            RenderView view = RenderCall.take(Entry.LIVING_BODY, this, entity);
+ 
+             for (int i = 0; i < avec3d.length; i++)
+             {
+-                super.doRender(
+-                    entity,
+-                    x + avec3d[i].x + MathHelper.cos(i + f * 0.5F) * 0.025,
+-                    y + avec3d[i].y + MathHelper.cos(i + f * 0.75F) * 0.0125,
+-                    z + avec3d[i].z + MathHelper.cos(i + f * 0.7F) * 0.025,
+-                    entityYaw,
+-                    partialTicks
+-                );
++                try (RenderCall copy = RenderCall.expect(Entry.LIVING_BODY, this, entity, view))
++                {
++                    super.doRender(
++                        entity,
++                        x + avec3d[i].x + MathHelper.cos(i + f * 0.5F) * 0.025,
++                        y + avec3d[i].y + MathHelper.cos(i + f * 0.75F) * 0.0125,
++                        z + avec3d[i].z + MathHelper.cos(i + f * 0.7F) * 0.025,
++                        entityYaw,
++                        partialTicks
++                    );
++                }
+             }
+         }
+         else

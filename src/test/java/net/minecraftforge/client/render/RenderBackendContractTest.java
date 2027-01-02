@@ -37,7 +37,8 @@ class RenderBackendContractTest {
     }
 
     @Test
-    void presentationIsOptionalAndDefaultsToNoOp() {
+    void presentationHooksAreOptionalAndDefaultToNoOp() {
+        assertDoesNotThrow(nonGlBackend()::beforePresent);
         assertDoesNotThrow(nonGlBackend()::present);
     }
 

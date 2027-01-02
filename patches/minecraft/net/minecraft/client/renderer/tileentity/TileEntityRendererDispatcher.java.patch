@@ -1,16 +1,61 @@
 --- before/net/minecraft/client/renderer/tileentity/TileEntityRendererDispatcher.java
 +++ after/net/minecraft/client/renderer/tileentity/TileEntityRendererDispatcher.java
-@@ -92,7 +92,7 @@
+@@ -31,6 +31,9 @@
+ import net.minecraft.util.math.BlockPos;
+ import net.minecraft.util.math.RayTraceResult;
+ import net.minecraft.world.World;
++import net.minecraftforge.client.render.registry.RenderCall;
++import net.minecraftforge.client.render.registry.RenderCall.Entry;
++import net.minecraftforge.client.render.registry.RenderView;
+ import net.minecraftforge.fml.relauncher.Side;
+ import net.minecraftforge.fml.relauncher.SideOnly;
+ 
+@@ -92,7 +95,36 @@
      @Nullable
      public <T extends TileEntity> TileEntitySpecialRenderer<T> getRenderer(@Nullable TileEntity tileEntityIn)
      {
 -        return tileEntityIn == null ? null : this.getRenderer((Class <? extends TileEntity >)tileEntityIn.getClass());
 +        return tileEntityIn == null || tileEntityIn.isInvalid() ? null : this.getRenderer(tileEntityIn.getClass()); // Forge: fix MC-123363
++    }
++
++    /**
++     * Whether either the portable API registry or the legacy renderer map can handle this tile entity.
++     */
++    public boolean hasRenderer(@Nullable TileEntity tileEntityIn)
++    {
++        return tileEntityIn != null && !tileEntityIn.isInvalid()
++            && (net.minecraftforge.client.render.registry.TileEntityRenderRegistry.hasRenderer(tileEntityIn.getClass())
++                || this.getRenderer(tileEntityIn) != null);
++    }
++
++    /**
++     * Whether the active renderer belongs in the global tile entity list rather than a compiled chunk list.
++     */
++    public boolean isGlobalRenderer(@Nullable TileEntity tileEntityIn)
++    {
++        if (tileEntityIn == null || tileEntityIn.isInvalid())
++        {
++            return false;
++        }
++        // Either renderer may handle the eventual draw. Keep global visibility if either needs it;
++        // RenderChunk still places this instance in exactly one list.
++        if (net.minecraftforge.client.render.registry.TileEntityRenderRegistry.isGlobalRenderer(tileEntityIn.getClass()))
++        {
++            return true;
++        }
++        TileEntitySpecialRenderer<TileEntity> renderer = this.getRenderer(tileEntityIn);
++        return renderer != null && renderer.isGlobalRenderer(tileEntityIn);
      }
  
      public void prepare(
-@@ -119,13 +119,17 @@
+@@ -117,24 +149,33 @@
+ 
+     public void render(TileEntity tileentityIn, float partialTicks, int destroyStage)
      {
++        RenderView view = RenderCall.take(Entry.TILE_WORLD, this, tileentityIn);
++        if (destroyStage >= 0 || this.getClass() != TileEntityRendererDispatcher.class) view = RenderView.OTHER;
++        try (RenderView.LayerScope suspended = RenderView.suspendLayers())
++        {
          if (tileentityIn.getDistanceSq(this.entityX, this.entityY, this.entityZ) < tileentityIn.getMaxRenderDistanceSquared())
          {
 +            if(!drawingBatch || !tileentityIn.hasFastRenderer())
@@ -23,21 +68,76 @@
              GlStateManager.color(1.0F, 1.0F, 1.0F, 1.0F);
 +            }
              BlockPos blockpos = tileentityIn.getPos();
+-            this.render(
+-                tileentityIn,
+-                blockpos.getX() - staticPlayerX,
+-                blockpos.getY() - staticPlayerY,
+-                blockpos.getZ() - staticPlayerZ,
+-                partialTicks,
+-                destroyStage,
+-                1.0F
+-            );
 +            if (this.world.isBlockLoaded(blockpos, false)) // Forge: fix MC-123363
-             this.render(
-                 tileentityIn,
-                 blockpos.getX() - staticPlayerX,
-@@ -158,6 +162,9 @@
++            {
++                double x = blockpos.getX() - staticPlayerX;
++                double y = blockpos.getY() - staticPlayerY;
++                double z = blockpos.getZ() - staticPlayerZ;
++                try (RenderCall call = RenderCall.expect(Entry.TILE_COORDS, this, tileentityIn, view))
++                {
++                    this.render(tileentityIn, x, y, z, partialTicks, destroyStage, 1.0F);
++                }
++            }
++        }
+         }
+     }
+ 
+@@ -152,21 +193,33 @@
+         TileEntity tileEntityIn, double x, double y, double z, float partialTicks, int destroyStage, float p_192854_10_
+     )
+     {
+-        TileEntitySpecialRenderer<TileEntity> tileentityspecialrenderer = this.getRenderer(tileEntityIn);
+-
+-        if (tileentityspecialrenderer != null)
++        RenderView view = RenderCall.take(Entry.TILE_COORDS, this, tileEntityIn);
++        if (destroyStage >= 0 || this.getClass() != TileEntityRendererDispatcher.class) view = RenderView.OTHER;
++        try (RenderView.LayerScope suspended = RenderView.suspendLayers())
          {
-             try
-             {
+-            try
+-            {
++            if (net.minecraftforge.client.render.registry.TileEntityRenderRegistry.render(
++                view, tileEntityIn, x, y, z, partialTicks, destroyStage, p_192854_10_,
++                net.minecraftforge.client.MinecraftForgeClient.getRenderPass()))
++            {
++                return;
++            }
++
++            TileEntitySpecialRenderer<TileEntity> tileentityspecialrenderer = this.getRenderer(tileEntityIn);
++
++            if (tileentityspecialrenderer != null)
++            {
 +                if(drawingBatch && tileEntityIn.hasFastRenderer())
 +                    tileentityspecialrenderer.renderTileEntityFast(tileEntityIn, x, y, z, partialTicks, destroyStage, p_192854_10_, batchBuffer.getBuffer());
 +                else
                  tileentityspecialrenderer.render(tileEntityIn, x, y, z, partialTicks, destroyStage, p_192854_10_);
              }
-             catch (Throwable throwable)
-@@ -183,5 +190,54 @@
+-            catch (Throwable throwable)
+-            {
+-                CrashReport crashreport = CrashReport.makeCrashReport(throwable, "Rendering Block Entity");
+-                CrashReportCategory crashreportcategory = crashreport.makeCategory("Block Entity Details");
+-                tileEntityIn.addInfoToCrashReport(crashreportcategory);
+-                throw new ReportedException(crashreport);
+-            }
++        }
++        catch (Throwable throwable)
++        {
++            CrashReport crashreport = CrashReport.makeCrashReport(throwable, "Rendering Block Entity");
++            CrashReportCategory crashreportcategory = crashreport.makeCategory("Block Entity Details");
++            tileEntityIn.addInfoToCrashReport(crashreportcategory);
++            throw new ReportedException(crashreport);
+         }
+     }
+ 
+@@ -183,5 +236,54 @@
      public FontRenderer getFontRenderer()
      {
          return this.fontRenderer;

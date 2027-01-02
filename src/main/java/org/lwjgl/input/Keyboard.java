@@ -334,7 +334,11 @@ public class Keyboard {
         if (state == null) {
             return false;
         }
-        final int scancode = KeyCodes.lwjglToSdlScancode(key);
+        return isPressed(state, KeyCodes.lwjglToSdlScancode(key))
+            || isPressed(state, KeyCodes.alternateSdlScancode(key));
+    }
+
+    private static boolean isPressed(ByteBuffer state, int scancode) {
         return scancode > 0 && scancode < state.capacity() && state.get(scancode) != 0;
     }
 
