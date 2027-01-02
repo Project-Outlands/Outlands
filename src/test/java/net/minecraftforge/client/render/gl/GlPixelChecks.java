@@ -116,6 +116,7 @@ public final class GlPixelChecks {
                 for (PassDesc desc : List.of(PassDesc.current(), PassDesc.clearing(target, color, 0, 0, 0, 1, null))) {
                     try (Pass pass = api.pass(desc)) {
                         winding(api, pass, failures);
+                        frontFacing(api, pass, failures);
                         twoSamplers(api, pass, failures);
                         samplerIsolation(api, pass, nativeSamplers, failures);
                     }
@@ -134,6 +135,7 @@ public final class GlPixelChecks {
             if (error != GL_NO_ERROR) failures.add("GL error 0x" + Integer.toHexString(error));
             if (!failures.isEmpty()) throw new AssertionError(String.join("\n", failures));
             System.out.println("PASS front-face pixels: fullscreen and model on window and named target");
+            System.out.println("PASS gl_FrontFacing without culling: the same face on window and named target");
             System.out.println("PASS two-sampler pixels and native bindings: first upload and reupload on both targets");
             System.out.println("PASS primitive restart and rasterizer discard: draws, clears and deferred replays");
             System.out.println("PASS uniform declarations, inactive bindings and sealed replay");
@@ -532,6 +534,42 @@ public final class GlPixelChecks {
                         Blend.REPLACE, Depth.OFF, 1, cull);
                 expectPair(where + " model " + cull, cull == Cull.FRONT ? BLACK : WHITE,
                         cull == Cull.BACK ? BLACK : WHITE, failures);
+            }
+        }
+    }
+
+    /**
+     * With Cull.NONE nothing is dropped, but gl_FrontFacing still has to name the same face on every target: the
+     * winding is part of the contract, so a draw sets it rather than inheriting whatever the caller left.
+     */
+    private static void frontFacing(RenderApi api, Pass pass, List<String> failures) {
+        VertexLayout positions = VertexLayout.of(DefaultVertexFormats.POSITION);
+        String fragment = "#version 150\nout vec4 fragColor;\n"
+                + "void main() { fragColor = gl_FrontFacing ? vec4(1.0, 0.0, 0.0, 1.0) : vec4(0.0, 1.0, 0.0, 1.0); }";
+        String where = pass.desc().target() == null ? "window" : "named target";
+        try (Program program = api.program(new ProgramDesc(Map.of(Stage.VERTEX, PASSTHROUGH, Stage.FRAGMENT, fragment), positions));
+             Mesh triangle = api.mesh(new MeshDesc(positions, IndexType.NONE, Topology.TRIANGLES))) {
+            DrawCall call = new DrawCall(program, null, triangle, Blend.REPLACE, Depth.OFF, Cull.NONE, 1, false, null);
+            // Top-left, top-right, bottom-centre in the API's y-down clip space: clockwise on screen, a back face.
+            ByteBuffer clockwise = ByteBuffer.allocateDirect(36).order(ByteOrder.nativeOrder());
+            clockwise.putFloat(-1).putFloat(-1).putFloat(0).putFloat(1).putFloat(-1).putFloat(0).putFloat(0).putFloat(1).putFloat(0);
+            ByteBuffer counter = ByteBuffer.allocateDirect(36).order(ByteOrder.nativeOrder());
+            counter.putFloat(-1).putFloat(-1).putFloat(0).putFloat(0).putFloat(1).putFloat(0).putFloat(1).putFloat(-1).putFloat(0);
+            for (int caller : new int[] {GL_CCW, GL_CW}) {
+                glFrontFace(caller);
+                triangle.upload(clockwise.rewind(), null);
+                clear();
+                api.draw(pass, call);
+                int back = rgb(SIZE / 2);
+                triangle.upload(counter.rewind(), null);
+                clear();
+                api.draw(pass, call);
+                int front = rgb(SIZE / 2);
+                glFrontFace(GL_CCW);
+                if (back != 0x00FF00 || front != 0xFF0000) {
+                    failures.add(String.format("%s: caller glFrontFace=%s gave back RGB %06x and front RGB %06x",
+                            where, caller == GL_CCW ? "CCW" : "CW", back, front));
+                }
             }
         }
     }
