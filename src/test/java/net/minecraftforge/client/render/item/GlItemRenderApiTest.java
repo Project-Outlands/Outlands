@@ -1,15 +1,20 @@
 package net.minecraftforge.client.render.item;
 
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.renderer.block.model.BakedQuad;
 import net.minecraft.client.renderer.block.model.IBakedModel;
 import net.minecraft.client.renderer.block.model.ItemCameraTransforms;
 import net.minecraft.client.renderer.block.model.ItemOverride;
 import net.minecraft.client.renderer.block.model.ItemOverrideList;
+import net.minecraft.client.renderer.color.IItemColor;
+import net.minecraft.client.renderer.vertex.DefaultVertexFormats;
 import net.minecraft.client.renderer.block.model.ItemTransformVec3f;
 import net.minecraft.entity.EntityLivingBase;
 import net.minecraft.entity.item.EntityArmorStand;
 import net.minecraft.init.Enchantments;
 import net.minecraft.init.Items;
 import net.minecraft.item.ItemStack;
+import net.minecraft.util.EnumFacing;
 import net.minecraft.util.ResourceLocation;
 import net.minecraft.world.World;
 import net.minecraftforge.client.model.BakedModelWrapper;
@@ -40,6 +45,7 @@ import java.nio.ByteOrder;
 import java.util.List;
 import java.util.Map;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -288,6 +294,65 @@ public class GlItemRenderApiTest {
     }
 
     @Test
+    public void aTintThatChangesBetweenDrawsIsBakedIntoTheSameCachedMesh() throws Exception {
+        try (Fixture fixture = new Fixture()) {
+            int[] color = {0xFF0000};
+            int[] calls = {0};
+            fixture.register(fixture.model(false, fixture.tinted(0.0f, 0)));
+            fixture.registerColor((stack, index) -> { calls[0]++; return color[0]; });
+
+            fixture.draw(null);
+            assertEquals(0xFF0000, fixture.submittedColor(0));
+            fixture.draw(null);
+            assertEquals(1, fixture.api.meshes.getFirst().uploads.size(), "an unchanged tint is not uploaded again");
+            assertEquals(2, calls[0]);
+
+            color[0] = 0x00FF00;
+            fixture.draw(null);
+            assertEquals(0x00FF00, fixture.submittedColor(0));
+            assertEquals(1, fixture.api.meshes.size(), "a new colour is not a new cache entry");
+            assertEquals(2, fixture.api.meshes.getFirst().uploads.size());
+            assertEquals(0, fixture.api.meshes.getFirst().closes);
+            assertEquals(3, calls[0]);
+        }
+    }
+
+    @Test
+    public void eachTintIndexAsksTheColorHandlerOncePerDrawAndColoursItsOwnQuads() throws Exception {
+        try (Fixture fixture = new Fixture()) {
+            int[] calls = new int[2];
+            fixture.register(fixture.model(false, fixture.tinted(0.0f, 0), fixture.tinted(2.0f, 0),
+                    fixture.tinted(4.0f, 1)));
+            fixture.registerColor((stack, index) -> { calls[index]++; return index == 0 ? 0xFF0000 : 0x0000FF; });
+
+            fixture.draw(null);
+            fixture.draw(null);
+
+            assertArrayEquals(new int[] {2, 2}, calls);
+            assertEquals(0xFF0000, fixture.submittedColor(0));
+            assertEquals(0xFF0000, fixture.submittedColor(1));
+            assertEquals(0x0000FF, fixture.submittedColor(2));
+            assertEquals(1, fixture.api.meshes.getFirst().uploads.size());
+        }
+    }
+
+    @Test
+    public void aModelWithoutTintIndicesNeverAsksAColorHandler() throws Exception {
+        try (Fixture fixture = new Fixture()) {
+            int[] calls = {0};
+            fixture.register(fixture.leaf(0.0f));
+            fixture.registerColor((stack, index) -> { calls[0]++; return 0xFF0000; });
+
+            fixture.draw(null);
+            fixture.draw(null);
+
+            assertEquals(0, calls[0]);
+            assertEquals(0xFFFFFF, fixture.submittedColor(0));
+            assertEquals(1, fixture.api.meshes.getFirst().uploads.size());
+        }
+    }
+
+    @Test
     public void aFailedDrawReleasesAMeshThatIsNotCached() throws Exception {
         RecordingRenderApi failing = new RecordingRenderApi(CapabilityGroup.CORE, CapabilityGroup.ITEM_EFFECT,
                 CapabilityGroup.VANILLA_TEXTURES) {
@@ -337,6 +402,24 @@ public class GlItemRenderApiTest {
 
         IBakedModel leaf(float x) {
             return model(false, quad(x, 0.5f, -1));
+        }
+
+        /** A white quad that takes its colour from tint index {@code index}. */
+        BakedQuad tinted(float x, int index) {
+            return new BakedQuad(quad(x, 0.5f, -1).getVertexData(), index, EnumFacing.SOUTH,
+                    model(false).getParticleTexture(), false, DefaultVertexFormats.ITEM);
+        }
+
+        void registerColor(IItemColor handler) {
+            Minecraft.getMinecraft().getItemColors().registerItemColorHandler(handler, Items.STICK);
+        }
+
+        /** The packed RGB one quad of the last draw's mesh was last uploaded with. */
+        int submittedColor(int quad) {
+            byte[] vertices = ((RecordingRenderApi.RecordingMesh) api.draws.getLast().call().mesh()).uploads.getLast();
+            int offset = quad * 6 * DefaultVertexFormats.POSITION_TEX_COLOR_NORMAL.getSize()
+                    + DefaultVertexFormats.POSITION_TEX_COLOR_NORMAL.getColorOffset();
+            return (vertices[offset] & 0xFF) << 16 | (vertices[offset + 1] & 0xFF) << 8 | (vertices[offset + 2] & 0xFF);
         }
 
         /** A model that answers every perspective with a chosen model and a translation along x. */

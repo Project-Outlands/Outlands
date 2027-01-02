@@ -1,10 +1,15 @@
 package net.minecraftforge.client.render.gl;
 
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.renderer.block.model.BakedQuad;
 import net.minecraft.client.renderer.block.model.IBakedModel;
 import net.minecraft.client.renderer.block.model.ItemCameraTransforms;
 import net.minecraft.client.renderer.texture.DynamicTexture;
 import net.minecraft.client.renderer.texture.TextureMap;
 import net.minecraft.client.renderer.vertex.DefaultVertexFormats;
+import net.minecraft.init.Items;
+import net.minecraft.item.ItemStack;
+import net.minecraft.util.EnumFacing;
 import net.minecraftforge.client.render.api.Blend;
 import net.minecraftforge.client.render.api.CapabilityGroup;
 import net.minecraftforge.client.render.api.Cull;
@@ -128,6 +133,7 @@ public final class GlPixelChecks {
             System.out.println("PASS pause-aware frame interpolation and live legacy timer");
             System.out.println("PASS GUI item depth and colour-only fallback");
             System.out.println("PASS GUI item perspective: depth, built-in refusal and per-draw matrices");
+            System.out.println("PASS GUI item tint: a cached mesh follows the color handler");
             System.out.println(nativeSamplers ? "PASS external sampler isolation and restoration on both targets"
                     : "PASS texture defaults without sampler objects on both targets");
         } finally {
@@ -145,6 +151,7 @@ public final class GlPixelChecks {
             var near = item.quad(0, 0.75f, 0xFF0000FF);
             var far = item.quad(0, 0.25f, 0xFF00FF00);
             var solid = item.model(true, near, far);
+            itemTint(item, layer);
             item.register(solid);
             clear();
             glClearDepth(1);
@@ -327,6 +334,29 @@ public final class GlPixelChecks {
                 centre, vacated, arrived);
         if (centre != 0xFF0000 || vacated != BLACK || arrived != 0xFF0000) {
             throw new AssertionError("a cached item mesh kept the perspective matrix of an earlier draw");
+        }
+    }
+
+    /** A color handler may read anything a stack carries; a cached mesh must not freeze the answer it was built from. */
+    private static void itemTint(ItemRenderFixture item, GuiLayer layer) {
+        Minecraft.getMinecraft().getItemColors().registerItemColorHandler(
+                (stack, index) -> stack.getCount() == 1 ? 0xFF0000 : 0x00FF00, Items.STICK);
+        BakedQuad tinted = new BakedQuad(item.quad(0, 0.5f, 0xFFFFFFFF).getVertexData(), 0, EnumFacing.SOUTH,
+                item.model(false).getParticleTexture(), false, DefaultVertexFormats.ITEM);
+        item.register(item.model(false, tinted));
+        ItemStack two = item.stack.copy();
+        two.setCount(2);
+        int[] seen = new int[3];
+        for (int draw = 0; draw < seen.length; draw++) {
+            clear();
+            try (var window = layer.begin(16, 16)) {
+                window.canvas().item(draw == 1 ? two : item.stack, 0, 0, 1);
+            }
+            seen[draw] = rgb(SIZE / 2);
+        }
+        System.out.printf("GUI item tint by stack count: RGB=%06x, %06x, %06x%n", seen[0], seen[1], seen[2]);
+        if (seen[0] != 0xFF0000 || seen[1] != 0x00FF00 || seen[2] != 0xFF0000) {
+            throw new AssertionError("a cached item mesh froze the color handler's answer");
         }
     }
 

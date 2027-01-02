@@ -47,6 +47,7 @@ import org.jspecify.annotations.Nullable;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.EnumMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -62,6 +63,11 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * the override resolution returned that same object. Anything else can depend on who holds the stack and which world
  * it is in, whatever the selected model reports about itself, so its mesh is rebuilt for each draw and released
  * afterwards. The perspective's matrix is never cached: every draw asks for it, including a cache hit.</p>
+ *
+ * <p><b>Tint is asked for on every draw.</b> A color handler may read anything a stack carries, so the colours a
+ * mesh was baked with are compared with the handler's current answers on every draw, once per tint index the quads
+ * use, and the mesh is uploaded again only when an answer changed. A quad without a tint index never reaches a
+ * handler.</p>
  *
  * <p><b>Lighting.</b> The effect lights a world item with a fixed directional term rather than the lightmap, and a GUI
  * item unlit. That is the current shader's simplification, not part of the effect's contract.</p>
@@ -233,34 +239,64 @@ public final class GlItemRenderApi implements ItemRenderApi, IResourceManagerRel
                 ? new ItemKey(stack.getItem(), stack.getMetadata(), tagKey(stack), placed.transform(), placed.model())
                 : null;
         Entry cached = key == null ? null : cache.get(key);
-        if (cached != null) return cached;
+        if (cached != null) {
+            cached.retint(stack);
+            return cached;
+        }
 
-        Mesh mesh = buildMesh(placed.model(), stack);
-        Entry entry = new Entry(mesh, key != null);
+        List<BakedQuad> quads = quads(placed.model());
+        int[] indices = tintIndices(quads);
+        Entry entry = new Entry(api.mesh(new MeshDesc(layout, IndexType.NONE, Topology.TRIANGLES)), quads, indices,
+                resolve(stack, indices), key != null);
+        try {
+            bake(entry.mesh(), quads, indices, entry.colors());
+        } catch (RuntimeException | Error failure) {
+            entry.mesh().close();
+            throw failure;
+        }
         if (key != null) cache.put(key, entry);
         return entry;
     }
 
-    /**
-     * The stack's NBT as a value.
-     *
-     * <p>{@code NBTTagCompound} compares by identity, so a key holding the compound would miss for every equal stack
-     * that is not the same object - which is every stack. The text form is the value, and building it costs less than
-     * the deep copy the key used to take on every draw.</p>
-     */
-    private static @Nullable String tagKey(ItemStack stack) {
-        return stack.hasTagCompound() ? stack.getTagCompound().toString() : null;
-    }
-
-    private Mesh buildMesh(IBakedModel model, ItemStack stack) {
+    private static List<BakedQuad> quads(IBakedModel model) {
         List<BakedQuad> quads = new ArrayList<>();
         for (EnumFacing facing : EnumFacing.values()) {
             quads.addAll(model.getQuads(null, facing, 0L));
         }
         quads.addAll(model.getQuads(null, null, 0L));
+        return quads;
+    }
+
+    /** The distinct tint indices among the quads, in the order they first appear. */
+    private static int[] tintIndices(List<BakedQuad> quads) {
+        List<Integer> distinct = new ArrayList<>();
+        for (BakedQuad quad : quads) {
+            if (quad.hasTintIndex() && !distinct.contains(quad.getTintIndex())) {
+                distinct.add(quad.getTintIndex());
+            }
+        }
+        int[] indices = new int[distinct.size()];
+        for (int i = 0; i < indices.length; i++) indices[i] = distinct.get(i);
+        return indices;
+    }
+
+    /** The current RGB of every tint index the quads use. Each index asks the color handler once; none asks at all. */
+    private static int[] resolve(ItemStack stack, int[] indices) {
+        int[] colors = new int[indices.length];
+        if (indices.length == 0) return colors;
+        var itemColors = Minecraft.getMinecraft().getItemColors();
+        for (int i = 0; i < indices.length; i++) colors[i] = itemColors.colorMultiplier(stack, indices[i]) & 0xFFFFFF;
+        return colors;
+    }
+
+    private static int indexOf(int[] values, int value) {
+        for (int i = 0; i < values.length; i++) if (values[i] == value) return i;
+        return -1;
+    }
+
+    private void bake(Mesh mesh, List<BakedQuad> quads, int[] indices, int[] colors) {
         ByteBuffer vertices = BufferUtils.createByteBuffer(quads.size() * 6 * layout.stride())
                 .order(ByteOrder.nativeOrder());
-        var itemColors = Minecraft.getMinecraft().getItemColors();
         int[] order = {0, 1, 2, 0, 2, 3};
         for (BakedQuad quad : quads) {
             int[] data = quad.getVertexData();
@@ -271,7 +307,7 @@ public final class GlItemRenderApi implements ItemRenderApi, IResourceManagerRel
             int colorOffset = format.hasColor() ? format.getColorOffset() : -1;
             int uvOffset = format.hasUvOffset(0) ? format.getUvOffsetById(0) : -1;
             var normal = quad.getFace().getDirectionVec();
-            int tint = quad.hasTintIndex() ? itemColors.colorMultiplier(stack, quad.getTintIndex()) : 0xFFFFFF;
+            int tint = quad.hasTintIndex() ? colors[indexOf(indices, quad.getTintIndex())] : 0xFFFFFF;
             int tr = (tint >>> 16) & 0xFF;
             int tg = (tint >>> 8) & 0xFF;
             int tb = tint & 0xFF;
@@ -297,14 +333,18 @@ public final class GlItemRenderApi implements ItemRenderApi, IResourceManagerRel
             }
         }
         vertices.flip();
-        Mesh mesh = api.mesh(new MeshDesc(layout, IndexType.NONE, Topology.TRIANGLES));
-        try {
-            mesh.upload(vertices, null);
-            return mesh;
-        } catch (RuntimeException | Error failure) {
-            mesh.close();
-            throw failure;
-        }
+        mesh.upload(vertices, null);
+    }
+
+    /**
+     * The stack's NBT as a value.
+     *
+     * <p>{@code NBTTagCompound} compares by identity, so a key holding the compound would miss for every equal stack
+     * that is not the same object - which is every stack. The text form is the value, and building it costs less than
+     * the deep copy the key used to take on every draw.</p>
+     */
+    private static @Nullable String tagKey(ItemStack stack) {
+        return stack.hasTagCompound() ? stack.getTagCompound().toString() : null;
     }
 
     static Matrix4f toJoml(javax.vecmath.Matrix4f matrix) {
@@ -426,7 +466,44 @@ public final class GlItemRenderApi implements ItemRenderApi, IResourceManagerRel
         }
     }
 
-    private record Entry(Mesh mesh, boolean cached) {}
+    /**
+     * One mesh and what its vertex colours were baked from. A cached entry keeps its quads: a color handler may read
+     * anything the stack carries, so its colours are asked for again on every draw, and the same answers that are
+     * compared with the baked ones are the ones a new upload is baked from.
+     */
+    private final class Entry {
+        private final Mesh mesh;
+        private final List<BakedQuad> quads;
+        private final int[] indices;
+        private final int[] colors;
+        private final boolean cached;
+
+        Entry(Mesh mesh, List<BakedQuad> quads, int[] indices, int[] colors, boolean cached) {
+            this.mesh = mesh;
+            this.quads = quads;
+            this.indices = indices;
+            this.colors = colors;
+            this.cached = cached;
+        }
+
+        Mesh mesh() { return mesh; }
+
+        boolean cached() { return cached; }
+
+        int[] colors() { return colors; }
+
+        /**
+         * Re-evaluates the tint of a cached entry. The mesh is uploaded again only when an answer changed, and the
+         * entry stays the one the cache holds: neither the count nor the time nor a colour variant adds an entry.
+         * An upload publishes a new version, so draws already submitted keep the colours they were given.
+         */
+        void retint(ItemStack stack) {
+            int[] current = resolve(stack, indices);
+            if (Arrays.equals(current, colors)) return;
+            bake(mesh, quads, indices, current);
+            System.arraycopy(current, 0, colors, 0, colors.length);
+        }
+    }
 
     private static final class ItemMeshCache {
         private final LinkedHashMap<ItemKey, Entry> entries = new LinkedHashMap<>(16, 0.75f, true) {
