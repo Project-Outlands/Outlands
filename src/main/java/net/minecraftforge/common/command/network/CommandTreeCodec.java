@@ -40,6 +40,8 @@ public final class CommandTreeCodec
     private static final int FLAG_EXECUTABLE = 0x04;
     private static final int FLAG_REDIRECT = 0x08;
     private static final int FLAG_SUGGESTIONS = 0x10;
+    private static final int FLAG_FORK = 0x20;
+    private static final int FLAG_SINGLE_REDIRECT = 0x40;
 
     private CommandTreeCodec() {}
 
@@ -95,6 +97,8 @@ public final class CommandTreeCodec
         if (node.getRedirect() != null)
         {
             flags |= FLAG_REDIRECT;
+            if (node.isFork()) flags |= FLAG_FORK;
+            else if (node.getRedirectModifier() != null) flags |= FLAG_SINGLE_REDIRECT;
         }
         if (node.getCommand() != null)
         {
@@ -216,7 +220,20 @@ public final class CommandTreeCodec
                 {
                     if (entry.redirect >= 0)
                     {
-                        entry.builder.redirect(built[entry.redirect]);
+                        if (entry.fork)
+                        {
+                            // Custom execution-only modifiers cannot be serialized. Keep fork parsing on the client
+                            // with a safe single-source modifier; the server remains authoritative for execution.
+                            entry.builder.fork(built[entry.redirect], ctx -> List.of(ctx.getSource()));
+                        }
+                        else if (entry.singleRedirect)
+                        {
+                            entry.builder.redirect(built[entry.redirect], ctx -> ctx.getSource());
+                        }
+                        else
+                        {
+                            entry.builder.redirect(built[entry.redirect]);
+                        }
                     }
                     built[idx] = entry.builder.build();
                 }
@@ -306,9 +323,13 @@ public final class CommandTreeCodec
             }
         }
         int redirect = (flags & FLAG_REDIRECT) != 0 ? buf.readVarInt() : -1;
+        if ((flags & (FLAG_FORK | FLAG_SINGLE_REDIRECT)) != 0 && (flags & FLAG_REDIRECT) == 0)
+        {
+            throw new IllegalArgumentException("Redirect flags without a redirect target");
+        }
 
         int type = flags & TYPE_MASK;
-        if (type == TYPE_ROOT && (flags & (FLAG_REDIRECT | FLAG_SUGGESTIONS | FLAG_EXECUTABLE)) != 0)
+        if (type == TYPE_ROOT && (flags & (FLAG_REDIRECT | FLAG_SUGGESTIONS | FLAG_EXECUTABLE | FLAG_FORK | FLAG_SINGLE_REDIRECT)) != 0)
         {
             throw new IllegalArgumentException("Invalid root command flags");
         }
@@ -340,8 +361,10 @@ public final class CommandTreeCodec
         {
             builder.executes(ctx -> 0);
         }
-        return new RawEntry(builder, children, redirect);
+        return new RawEntry(builder, children, redirect, (flags & FLAG_FORK) != 0,
+                (flags & FLAG_SINGLE_REDIRECT) != 0);
     }
 
-    private record RawEntry(@Nullable ArgumentBuilder<ISuggestionProvider, ?> builder, int[] children, int redirect) {}
+    private record RawEntry(@Nullable ArgumentBuilder<ISuggestionProvider, ?> builder, int[] children, int redirect,
+                            boolean fork, boolean singleRedirect) {}
 }

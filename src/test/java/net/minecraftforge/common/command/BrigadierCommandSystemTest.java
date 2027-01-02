@@ -182,6 +182,24 @@ class BrigadierCommandSystemTest
     }
 
     @Test
+    void nativeExecutionPreservesGreedyArgumentWhitespace()
+    {
+        BrigadierCommandManager manager = new BrigadierCommandManager();
+        AtomicReference<String> captured = new AtomicReference<>();
+        manager.getDispatcher().register(
+                Commands.literal("native")
+                        .then(Commands.argument("text", StringArgumentType.greedyString())
+                                .executes(ctx -> {
+                                    captured.set(StringArgumentType.getString(ctx, "text"));
+                                    return 1;
+                                })));
+
+        CommandSource source = dummySource(4, new ArrayList<>());
+        assertEquals(1, manager.executeNative(source.getSender(), null, "  /native hello  "));
+        assertEquals("hello  ", captured.get());
+    }
+
+    @Test
     void brigadierCommandEventCanCancelNativeExecution()
     {
         BrigadierCommandManager manager = new BrigadierCommandManager();
@@ -219,6 +237,36 @@ class BrigadierCommandSystemTest
         {
             MinecraftForge.EVENT_BUS.removeListener(listener);
         }
+    }
+
+    @Test
+    void legacyCommandsAndAliasesRetainRegisteredCase()
+    {
+        BrigadierCommandManager manager = new BrigadierCommandManager();
+        AtomicInteger completions = new AtomicInteger();
+        ICommand command = new CommandBase()
+        {
+            @Override public String getName() { return "Foo"; }
+            @Override public List<String> getAliases() { return List.of("F", "Alias"); }
+            @Override public String getUsage(ICommandSender sender) { return "/Foo ..."; }
+            @Override public void execute(MinecraftServer server, ICommandSender sender, String[] args) {}
+            @Override
+            public List<String> getTabCompletions(MinecraftServer server, ICommandSender sender, String[] args, @Nullable BlockPos pos)
+            {
+                completions.incrementAndGet();
+                return List.of("legacy");
+            }
+        };
+
+        manager.initializeServer(null, Map.of("Foo", command, "F", command, "Alias", command), Commands.EnvironmentType.ALL);
+        assertNotNull(manager.getDispatcher().getRoot().getChild("Foo"));
+        assertNull(manager.getDispatcher().getRoot().getChild("foo"));
+        assertNotNull(manager.getDispatcher().getRoot().getChild("F"));
+        assertNotNull(manager.getDispatcher().getRoot().getChild("Alias"));
+
+        Suggestions suggestions = manager.getSuggestions(dummySource(4, new ArrayList<>()), "/F ", 3, null).join();
+        assertEquals(List.of("legacy"), suggestions.getList().stream().map(Suggestion::getText).toList());
+        assertEquals(1, completions.get());
     }
 
     @Test
@@ -367,6 +415,58 @@ class BrigadierCommandSystemTest
     }
 
     @Test
+    void aliasesInheritPrimaryFallbackPolicy()
+    {
+        BrigadierCommandManager manager = new BrigadierCommandManager();
+        AtomicInteger strictCalls = new AtomicInteger();
+        AtomicInteger looseCalls = new AtomicInteger();
+        ICommand strict = new CommandBase()
+        {
+            @Override public String getName() { return "strict"; }
+            @Override public List<String> getAliases() { return List.of("s"); }
+            @Override public String getUsage(ICommandSender sender) { return "/strict ..."; }
+            @Override public void execute(MinecraftServer server, ICommandSender sender, String[] args) {}
+            @Override public List<String> getTabCompletions(MinecraftServer server, ICommandSender sender, String[] args, @Nullable BlockPos pos)
+            {
+                strictCalls.incrementAndGet();
+                return List.of("strict-legacy");
+            }
+        };
+        ICommand loose = new CommandBase()
+        {
+            @Override public String getName() { return "loose"; }
+            @Override public List<String> getAliases() { return List.of("l"); }
+            @Override public String getUsage(ICommandSender sender) { return "/loose ..."; }
+            @Override public void execute(MinecraftServer server, ICommandSender sender, String[] args) {}
+            @Override public List<String> getTabCompletions(MinecraftServer server, ICommandSender sender, String[] args, @Nullable BlockPos pos)
+            {
+                looseCalls.incrementAndGet();
+                return List.of("loose-legacy");
+            }
+        };
+        RegisterCommandSchemasEvent schemas = new RegisterCommandSchemasEvent();
+        schemas.describe("strict", root -> root.then(Commands.literal("known")));
+        schemas.describe("loose", root -> root.then(Commands.literal("known")).fallbackToLegacy());
+
+        manager.initializeServer(null, Map.of(), Commands.EnvironmentType.ALL);
+        manager.applySchemasAndProviders(schemas.getSchemas(), schemas.getProviders());
+        manager.onLegacyCommandRegistered(strict, null);
+        manager.onLegacyCommandRegistered(loose, null);
+
+        assertFalse(manager.hasLegacyFallback("s"));
+        assertTrue(manager.hasLegacyFallback("l"));
+        String strictInput = "/s unknown ";
+        assertTrue(manager.getSuggestions(dummySource(4, new ArrayList<>()), strictInput, strictInput.length(), null).join().isEmpty());
+        assertEquals(0, strictCalls.get());
+
+        String looseInput = "/l unknown ";
+        Suggestions looseSuggestions = manager.getSuggestions(
+                dummySource(4, new ArrayList<>()), looseInput, looseInput.length(), null).join();
+        assertEquals(List.of("loose-legacy"), looseSuggestions.getList().stream().map(Suggestion::getText).toList());
+        assertEquals(1, looseCalls.get());
+    }
+
+    @Test
     void nativeCompletionDoesNotExposeDeniedChildOrInvokeProviders()
     {
         BrigadierCommandManager manager = new BrigadierCommandManager();
@@ -471,7 +571,8 @@ class BrigadierCommandSystemTest
                                                 .then(Commands.argument("mode", EnumArgument.enumArgument(TestMode.class))
                                                         .executes(ctx -> 1)))))
         );
-        serverDispatcher.register(Commands.literal("sp").redirect(primary));
+        serverDispatcher.register(Commands.literal("sp").redirect(primary, ctx -> ctx.getSource()));
+        serverDispatcher.register(Commands.literal("spawnfork").fork(primary, ctx -> List.of(ctx.getSource())));
 
         PacketBuffer buf = new PacketBuffer(Unpooled.buffer());
         try
@@ -481,7 +582,13 @@ class BrigadierCommandSystemTest
 
             assertNotNull(decoded.getChild("spawn"));
             assertNotNull(decoded.getChild("sp"));
+            assertNotNull(decoded.getChild("spawnfork"));
             assertSame(decoded.getChild("spawn"), decoded.getChild("sp").getRedirect());
+            assertNotNull(decoded.getChild("sp").getRedirectModifier());
+            assertFalse(decoded.getChild("sp").isFork());
+            assertSame(decoded.getChild("spawn"), decoded.getChild("spawnfork").getRedirect());
+            assertNotNull(decoded.getChild("spawnfork").getRedirectModifier());
+            assertTrue(decoded.getChild("spawnfork").isFork());
 
             CommandDispatcher<ISuggestionProvider> clientDispatcher = new CommandDispatcher<>(decoded);
             ISuggestionProvider clientProvider = dummySource(4, new ArrayList<>());

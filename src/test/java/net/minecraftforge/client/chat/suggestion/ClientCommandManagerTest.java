@@ -86,7 +86,7 @@ class ClientCommandManagerTest
         assertNull(ClientCommandManager.normalizeClientCommandInput("man hello"));
         assertNull(ClientCommandManager.normalizeClientCommandInput(" man hello "));
         assertEquals("man", ClientCommandManager.normalizeClientCommandInput("/man"));
-        assertEquals("man hello", ClientCommandManager.normalizeClientCommandInput(" /man hello "));
+        assertEquals("man hello ", ClientCommandManager.normalizeClientCommandInput(" /man hello "));
     }
 
     @Test

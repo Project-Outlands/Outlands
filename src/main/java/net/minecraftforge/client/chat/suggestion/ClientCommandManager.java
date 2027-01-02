@@ -249,12 +249,12 @@ public final class ClientCommandManager
         {
             return null;
         }
-        String trimmed = rawInput.trim();
-        if (!trimmed.startsWith("/"))
+        String stripped = rawInput.stripLeading();
+        if (!stripped.startsWith("/"))
         {
             return null;
         }
-        return BrigadierCommandManager.stripLeadingSlash(trimmed);
+        return BrigadierCommandManager.stripLeadingSlash(stripped);
     }
 
     static boolean shouldYieldBuiltInManToServer(String commandName, @Nullable RootCommandNode<ISuggestionProvider> serverRoot)

@@ -71,7 +71,15 @@ public class BrigadierCommandManager
 
     public boolean hasLegacyFallback(String commandName)
     {
-        return this.legacyFallbackCommands.contains(normalizeName(commandName));
+        String normalized = normalizeName(commandName);
+        ICommand command = this.legacyCommands.get(normalized);
+        if (command == null)
+        {
+            return this.legacyFallbackCommands.contains(normalized);
+        }
+        String primaryName = normalizeName(command.getName());
+        return this.legacyFallbackCommands.contains(primaryName)
+                || !this.registeredSchemas.containsKey(primaryName);
     }
 
     /**
@@ -85,7 +93,10 @@ public class BrigadierCommandManager
     )
     {
         reset();
-        this.legacyCommands.putAll(existingLegacyCommands);
+        for (Map.Entry<String, ICommand> entry : existingLegacyCommands.entrySet())
+        {
+            this.legacyCommands.put(normalizeName(entry.getKey()), entry.getValue());
+        }
 
         // 1. Fire NeoForge-compatible RegisterCommandsEvent
         RegisterCommandsEvent registerEvent = new RegisterCommandsEvent(
@@ -285,7 +296,7 @@ public class BrigadierCommandManager
             if (effective.isEmpty()
                     && legacyCmd != null
                     && !this.nativeBrigadierCommands.contains(commandName)
-                    && (this.legacyFallbackCommands.contains(commandName) || !this.registeredSchemas.containsKey(commandName))
+                    && this.hasLegacyFallback(commandName)
                     && normalized.indexOf(' ') >= 0
                     && adjustedCursor > normalized.indexOf(' '))
             {
@@ -356,6 +367,7 @@ public class BrigadierCommandManager
     private void bridgeLegacyCommand(ICommand command, @Nullable MinecraftServer server)
     {
         String name = normalizeName(command.getName());
+        String literalName = stripLeadingSlash(command.getName()).trim();
         if (name.isEmpty() || this.nativeBrigadierCommands.contains(name))
         {
             return;
@@ -378,7 +390,7 @@ public class BrigadierCommandManager
 
         if (schemas != null && !schemas.isEmpty())
         {
-            LiteralArgumentBuilder<CommandSource> rootBuilder = Commands.literal(name).requires(permCheck);
+            LiteralArgumentBuilder<CommandSource> rootBuilder = Commands.literal(literalName).requires(permCheck);
             primaryNode = rootBuilder.build();
             boolean anyFallback = false;
             for (CommandSchemaBuilder schema : schemas)
@@ -399,12 +411,12 @@ public class BrigadierCommandManager
         }
         else if (command instanceof CommandTreeBase tree)
         {
-            primaryNode = buildCommandTreeNode(name, tree, permCheck, server);
+            primaryNode = buildCommandTreeNode(literalName, tree, permCheck, server);
             this.legacyFallbackCommands.add(name);
         }
         else
         {
-            primaryNode = Commands.literal(name)
+            primaryNode = Commands.literal(literalName)
                     .requires(permCheck)
                     .then(Commands.argument("args", StringArgumentType.greedyString())
                             .suggests(SuggestionProviders.safelySwap(SuggestionProviders.ASK_SERVER)))
@@ -418,12 +430,13 @@ public class BrigadierCommandManager
         for (String alias : command.getAliases())
         {
             String normalizedAlias = normalizeName(alias);
+            String literalAlias = stripLeadingSlash(alias).trim();
             if (!normalizedAlias.isEmpty()
                     && !normalizedAlias.equals(name)
                     && !this.nativeBrigadierCommands.contains(normalizedAlias)
-                    && this.dispatcher.getRoot().getChild(normalizedAlias) == null)
+                    && this.dispatcher.getRoot().getChild(literalAlias) == null)
             {
-                LiteralCommandNode<CommandSource> aliasNode = Commands.literal(normalizedAlias)
+                LiteralCommandNode<CommandSource> aliasNode = Commands.literal(literalAlias)
                         .requires(permCheck)
                         .redirect(primaryNode)
                         .build();
@@ -443,6 +456,7 @@ public class BrigadierCommandManager
         for (ICommand sub : tree.getSubCommands())
         {
             String subName = normalizeName(sub.getName());
+            String literalSubName = stripLeadingSlash(sub.getName()).trim();
             if (subName.isEmpty())
             {
                 continue;
@@ -461,11 +475,11 @@ public class BrigadierCommandManager
             };
             if (sub instanceof CommandTreeBase subTree)
             {
-                builder.then(buildCommandTreeNode(subName, subTree, subPerm, server));
+                builder.then(buildCommandTreeNode(literalSubName, subTree, subPerm, server));
             }
             else
             {
-                builder.then(Commands.literal(subName)
+                builder.then(Commands.literal(literalSubName)
                         .requires(subPerm)
                         .then(Commands.argument("args", StringArgumentType.greedyString())
                                 .suggests(SuggestionProviders.safelySwap(SuggestionProviders.ASK_SERVER))));
@@ -610,8 +624,8 @@ public class BrigadierCommandManager
         {
             return "";
         }
-        String trimmed = raw.trim();
-        return trimmed.startsWith("/") ? trimmed.substring(1) : trimmed;
+        String stripped = raw.stripLeading();
+        return stripped.startsWith("/") ? stripped.substring(1) : stripped;
     }
 
     public static String extractCommandName(String normalizedInput)
