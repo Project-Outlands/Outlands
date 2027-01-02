@@ -6,8 +6,10 @@ import org.jspecify.annotations.Nullable;
  * One-shot hand-off across an existing vanilla virtual call. Keeping the call instruction, signature and body
  * in place matters: 1.12 mods inject both at those call sites and inside the methods. This is deliberately not
  * an ambient world-view flag. Only the expected entry, receiver and subject can claim the view; a redirected,
- * repeated or unmarked call defaults to {@link RenderView#OTHER}. Callers close each expectation in a finally
- * block, including if an override never called super. Render-thread implementation detail, not a render event.
+ * repeated or unmarked call defaults to {@link RenderView#OTHER}. The claimed call can report one value back
+ * through the same expectation, which is how a virtual call with a fixed signature answers its caller. Callers
+ * close each expectation in a finally block, including if an override never called super. Render-thread
+ * implementation detail, not a render event.
  */
 public final class RenderCall implements AutoCloseable {
     public enum Entry { WORLD_BATCH, ENTITY_STATIC, ENTITY_BODY, LIVING_BODY, TILE_WORLD, TILE_COORDS }
@@ -24,6 +26,8 @@ public final class RenderCall implements AutoCloseable {
     private final @Nullable RenderCall outer;
     private @Nullable RenderCall next;
     private @Nullable Entry entry;
+    private @Nullable Entry claimed;
+    private @Nullable Boolean handled;
     private @Nullable Object receiver, subject;
     private RenderView view = RenderView.OTHER;
 
@@ -68,8 +72,30 @@ public final class RenderCall implements AutoCloseable {
 
     private boolean claim(Entry expected, Object receiver, Object subject) {
         if (entry == null || entry != expected || this.receiver != receiver || this.subject != subject) return false;
+        claimed = expected;
         entry = null;
         return true;
+    }
+
+    /**
+     * Reports back through the expectation that was opened for this very call and has been claimed. A redirected,
+     * nested or unmarked call reports into nothing, and so does a second report.
+     *
+     * @return whether an expectation was waiting for this report
+     */
+    public static boolean report(Entry entry, Object receiver, Object subject, boolean handled) {
+        RenderCall call = CALLS.get().top;
+        if (call.stack == null || call.claimed != entry || call.receiver != receiver || call.subject != subject) {
+            return false;
+        }
+        call.claimed = null;
+        call.handled = handled;
+        return true;
+    }
+
+    /** What the call reported back through this expectation; false when it reported nothing. */
+    public boolean handled() {
+        return Boolean.TRUE.equals(handled);
     }
 
     @Override public void close() {
@@ -77,6 +103,8 @@ public final class RenderCall implements AutoCloseable {
         if (stack.top != this) throw new IllegalStateException("render calls must close in reverse opening order");
         stack.top = outer;
         entry = null;
+        claimed = null;
+        handled = null;
         receiver = subject = null;
         view = RenderView.OTHER;
     }

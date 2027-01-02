@@ -96,19 +96,31 @@
                          boolean flag = this.renderManager.shouldRender(entity2, camera, d0, d1, d2) || entity2.isRidingOrBeingRiddenBy(this.mc.player);
  
                          if (flag)
-@@ -650,7 +671,10 @@
+@@ -650,14 +671,21 @@
                                      ))
                              {
                                  this.countEntitiesRendered++;
 -                                this.renderManager.renderEntityStatic(entity2, partialTicks, false);
++                                boolean handled = false;
 +                                try (RenderCall call = RenderCall.expect(Entry.ENTITY_STATIC, this.renderManager, entity2, view))
 +                                {
 +                                    this.renderManager.renderEntityStatic(entity2, partialTicks, false);
++                                    handled = call.handled();
 +                                }
  
                                  if (this.isOutlineActive(entity2, entity, camera))
                                  {
-@@ -677,6 +701,7 @@
+                                     list1.add(entity2);
+                                 }
+ 
+-                                if (this.renderManager.isRenderMultipass(entity2))
++                                // The model-specific second pass belongs to the legacy body: a body an API renderer
++                                // drew or hid has none, and the old model's mask would not fit it anyway.
++                                if (!handled && this.renderManager.isRenderMultipass(entity2))
+                                 {
+                                     list2.add(entity2);
+                                 }
+@@ -677,6 +705,7 @@
                  }
              }
  
@@ -116,7 +128,7 @@
              if (this.isRenderEntityOutlines() && (!list1.isEmpty() || this.entityOutlinesRendered))
              {
                  this.world.profiler.endStartSection("entityOutlines");
-@@ -693,7 +718,11 @@
+@@ -693,7 +722,11 @@
  
                      for (int j = 0; j < list1.size(); j++)
                      {
@@ -129,7 +141,7 @@
                      }
  
                      this.renderManager.setRenderOutlines(false);
-@@ -714,8 +743,12 @@
+@@ -714,8 +747,12 @@
              }
  
              this.world.profiler.endStartSection("blockentities");
@@ -142,7 +154,7 @@
              for (RenderGlobal.ContainerLocalRenderInformation renderglobal$containerlocalrenderinformation1 : this.renderInfos)
              {
                  List<TileEntity> list3 = renderglobal$containerlocalrenderinformation1.renderChunk.getCompiledChunk().getTileEntities();
-@@ -724,7 +757,11 @@
+@@ -724,7 +761,11 @@
                  {
                      for (TileEntity tileentity2 : list3)
                      {
@@ -155,7 +167,7 @@
                      }
                  }
              }
-@@ -733,9 +770,14 @@
+@@ -733,9 +774,14 @@
              {
                  for (TileEntity tileentity : this.setTileEntities)
                  {
@@ -171,7 +183,7 @@
  
              this.preRenderDamagedBlocks();
  
-@@ -767,15 +809,30 @@
+@@ -767,15 +813,30 @@
  
                      if (tileentity1 != null && iblockstate.hasCustomBreakingProgress())
                      {
@@ -203,7 +215,7 @@
      }
  
      private boolean isOutlineActive(Entity entityIn, Entity viewer, ICamera camera)
-@@ -953,7 +1010,7 @@
+@@ -953,7 +1014,7 @@
                      {
                          RenderChunk renderchunk1 = this.viewFrustum.getRenderChunk(new BlockPos((j << 4) + 8, i, (k << 4) + 8));
  
@@ -212,7 +224,7 @@
                          {
                              renderchunk1.setFrameIndex(frameCount);
                              queue.add(new RenderGlobal.ContainerLocalRenderInformation(renderchunk1, null, 0));
-@@ -1015,7 +1072,7 @@
+@@ -1015,7 +1076,7 @@
                  BlockPos blockpos2 = renderchunk4.getPosition().add(8, 8, 8);
                  boolean flag3 = blockpos2.distanceSq(blockpos1) < 768.0;
  
@@ -221,7 +233,7 @@
                  {
                      this.chunksToUpdate.add(renderchunk4);
                  }
-@@ -1123,6 +1180,9 @@
+@@ -1123,6 +1184,9 @@
  
      public int renderBlockLayer(BlockRenderLayer blockLayerIn, double partialTicks, int pass, Entity entityIn)
      {
@@ -231,7 +243,7 @@
          RenderHelper.disableStandardItemLighting();
  
          if (blockLayerIn == BlockRenderLayer.TRANSLUCENT)
-@@ -1170,9 +1230,15 @@
+@@ -1170,9 +1234,15 @@
          }
  
          this.mc.profiler.func_194339_b(() -> "render_" + blockLayerIn);
@@ -247,7 +259,7 @@
      }
  
      @SuppressWarnings("incomplete-switch")
-@@ -1318,6 +1384,16 @@
+@@ -1318,6 +1388,16 @@
  
      public void renderSky(float partialTicks, int pass)
      {
@@ -264,7 +276,7 @@
          if (this.mc.world.provider.getDimensionType().getId() == 1)
          {
              this.renderSkyEnd();
-@@ -1500,22 +1576,21 @@
+@@ -1500,22 +1580,21 @@
                  float f18 = 1.0F;
                  float f19 = -((float)(d0 + 65.0));
                  float f20 = -1.0F;
@@ -295,7 +307,7 @@
                  bufferbuilder.pos(-1.0, -1.0, 1.0).color(0, 0, 0, 255).endVertex();
                  bufferbuilder.pos(-1.0, -1.0, -1.0).color(0, 0, 0, 255).endVertex();
                  bufferbuilder.pos(-1.0, -1.0, -1.0).color(0, 0, 0, 255).endVertex();
-@@ -1541,10 +1616,19 @@
+@@ -1541,10 +1620,19 @@
              GlStateManager.enableTexture2D();
              GlStateManager.depthMask(true);
          }
@@ -315,7 +327,7 @@
          if (this.mc.world.provider.isSurfaceWorld())
          {
              if (this.mc.gameSettings.shouldRenderClouds() == 2)
-@@ -1584,14 +1668,13 @@
+@@ -1584,14 +1672,13 @@
                  float f9 = 4.8828125E-4F;
                  double d2 = this.cloudTickCounter + partialTicks;
                  double d0 = x + d2 * 0.03F;
@@ -333,7 +345,7 @@
                  bufferbuilder.begin(7, DefaultVertexFormats.POSITION_TEX_COLOR);
  
                  for (int i1 = -256; i1 < 256; i1 += 32)
-@@ -1623,6 +1706,11 @@
+@@ -1623,6 +1710,11 @@
                  GlStateManager.enableCull();
              }
          }
@@ -345,7 +357,7 @@
      }
  
      public boolean hasCloudFog(double x, double y, double z, float partialTicks)
-@@ -1960,8 +2048,8 @@
+@@ -1960,8 +2052,8 @@
              float f6 = 128.0F;
              bufferbuilder.begin(7, DefaultVertexFormats.POSITION_TEX);
              bufferbuilder.setTranslation(-d2, -d3, -d4);
@@ -356,7 +368,7 @@
  
              if (d2 > worldborder.maxX() - d0)
              {
-@@ -1995,8 +2083,8 @@
+@@ -1995,8 +2087,8 @@
                  }
              }
  
@@ -367,7 +379,7 @@
  
              if (d4 > worldborder.maxZ() - d0)
              {
-@@ -2050,7 +2138,7 @@
+@@ -2050,7 +2142,7 @@
          );
          GlStateManager.enableBlend();
          GlStateManager.color(1.0F, 1.0F, 1.0F, 0.5F);
@@ -376,7 +388,7 @@
          GlStateManager.enablePolygonOffset();
          GlStateManager.alphaFunc(516, 0.1F);
          GlStateManager.enableAlpha();
-@@ -2090,8 +2178,13 @@
+@@ -2090,8 +2182,13 @@
                  double d4 = blockpos.getY() - d1;
                  double d5 = blockpos.getZ() - d2;
                  Block block = this.world.getBlockState(blockpos).getBlock();
@@ -391,7 +403,7 @@
                  {
                      if (d3 * d3 + d4 * d4 + d5 * d5 > 1024.0)
                      {
-@@ -2120,6 +2213,9 @@
+@@ -2120,6 +2217,9 @@
  
      public void drawSelectionBox(EntityPlayer player, RayTraceResult movingObjectPositionIn, int execute, float partialTicks)
      {
@@ -401,7 +413,7 @@
          if (execute == 0 && movingObjectPositionIn.typeOfHit == RayTraceResult.Type.BLOCK)
          {
              GlStateManager.enableBlend();
-@@ -2147,6 +2243,11 @@
+@@ -2147,6 +2247,11 @@
              GlStateManager.enableTexture2D();
              GlStateManager.disableBlend();
          }
@@ -413,7 +425,7 @@
      }
  
      public static void drawSelectionBoundingBox(AxisAlignedBB box, float red, float green, float blue, float alpha)
-@@ -2351,9 +2452,11 @@
+@@ -2351,9 +2456,11 @@
                  this.mc.ingameGUI.setRecordPlayingMessage(itemrecord.getRecordNameLocal());
              }
  
@@ -428,7 +440,7 @@
          }
  
          this.setPartying(this.world, pos, soundIn != null);
-@@ -2822,7 +2925,7 @@
+@@ -2822,7 +2929,7 @@
  
                  if (block.getDefaultState().getMaterial() != Material.AIR)
                  {

@@ -79,15 +79,18 @@
          if (entityIn.ticksExisted == 0)
          {
              entityIn.lastTickPosX = entityIn.posX;
-@@ -359,52 +376,74 @@
+@@ -359,52 +376,79 @@
          int k = i / 65536;
          OpenGlHelper.setLightmapTextureCoords(OpenGlHelper.lightmapTexUnit, j, k);
          GlStateManager.color(1.0F, 1.0F, 1.0F, 1.0F);
 -        this.renderEntity(entityIn, d0 - this.renderPosX, d1 - this.renderPosY, d2 - this.renderPosZ, f, partialTicks, p_188388_3_);
++        boolean handled = false;
 +        try (RenderCall call = RenderCall.expect(Entry.ENTITY_BODY, this, entityIn, view))
 +        {
 +            this.renderEntity(entityIn, d0 - this.renderPosX, d1 - this.renderPosY, d2 - this.renderPosZ, f, partialTicks, p_188388_3_);
++            handled = call.handled();
 +        }
++        RenderCall.report(Entry.ENTITY_STATIC, this, entityIn, handled);
 +        }
      }
  
@@ -117,8 +120,10 @@
 +                    {
 +                        render.setRenderOutlines(this.renderOutlines);
 +                    }
-+                    if (!net.minecraftforge.client.render.registry.EntityRenderRegistry.render(
-+                        view, entityIn, x, y, z, yaw, partialTicks) && render != null)
++                    boolean handled = net.minecraftforge.client.render.registry.EntityRenderRegistry.render(
++                        view, entityIn, x, y, z, yaw, partialTicks);
++                    RenderCall.report(Entry.ENTITY_BODY, this, entityIn, handled);
++                    if (!handled && render != null)
 +                    {
 +                        try (RenderCall call = RenderCall.expect(Entry.LIVING_BODY, render, entityIn, view))
 +                        {
@@ -176,7 +181,7 @@
                      }
                  }
              }
-@@ -421,10 +460,13 @@
+@@ -421,10 +465,13 @@
              crashreportcategory1.addCrashSection("Delta", partialTicks);
              throw new ReportedException(crashreport);
          }
@@ -190,7 +195,7 @@
          if (entityIn.ticksExisted == 0)
          {
              entityIn.lastTickPosX = entityIn.posX;
-@@ -452,6 +494,7 @@
+@@ -452,6 +499,7 @@
          if (render != null && this.renderEngine != null)
          {
              render.renderMultipass(entityIn, d0 - this.renderPosX, d1 - this.renderPosY, d2 - this.renderPosZ, f, partialTicks);
