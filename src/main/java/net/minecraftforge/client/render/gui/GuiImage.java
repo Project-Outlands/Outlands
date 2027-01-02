@@ -1,5 +1,6 @@
 package net.minecraftforge.client.render.gui;
 
+import net.minecraftforge.client.render.api.MipChain;
 import net.minecraftforge.client.render.api.RenderApi;
 import net.minecraftforge.client.render.api.SamplerDesc;
 import net.minecraftforge.client.render.api.Texture;
@@ -60,6 +61,11 @@ public final class GuiImage implements AutoCloseable {
      * <p>Alpha is taken as the image's own - straight, not premultiplied - because {@code getRGB} returns it that
      * way whatever the image's raster is.</p>
      *
+     * <p><b>A sampler that reads mip levels gets them.</b> This is the one call that has nothing but the picture to
+     * answer with, so the levels that sampler can reach are generated here, on the CPU, and uploaded above the
+     * base. A sampler without mips, and a one-pixel picture, get the base alone. The low-level
+     * {@link Texture#upload} never generates anything.</p>
+     *
      * @throws net.minecraftforge.client.render.api.UnsupportedCapability when no backend is installed, or this one
      *         cannot create the texture
      */
@@ -71,7 +77,14 @@ public final class GuiImage implements AutoCloseable {
         Texture texture = RenderApi.get().texture(
                 TextureDesc.of(width, height, TextureFormat.RGBA8_UNORM).withSampler(sampler));
         try {
-            texture.upload(pixels(image, width, height), 0);
+            byte[] pixels = pixels(image, width, height);
+            texture.upload(ByteBuffer.wrap(pixels), 0);
+            // The upper bound is clamped before anything is added to it: a mip range may leave it unbounded.
+            SamplerDesc.MipRange mips = sampler.mips();
+            if (mips != null && mips.max() > 0) {
+                int levels = Math.min(mips.max(), MipChain.maxLevels(width, height) - 1) + 1;
+                if (levels > 1) MipChain.of(pixels, width, height, levels).uploadTo(texture);
+            }
         } catch (RuntimeException failure) {
             // A texture that was created and never filled is still a texture the backend is holding.
             texture.close();
@@ -81,13 +94,17 @@ public final class GuiImage implements AutoCloseable {
     }
 
     /** Tightly packed RGBA8, top row first - one {@code getRGB} for the whole image rather than one per pixel. */
-    private static ByteBuffer pixels(BufferedImage image, int width, int height) {
+    private static byte[] pixels(BufferedImage image, int width, int height) {
         int[] argb = image.getRGB(0, 0, width, height, null, 0, width);
-        ByteBuffer pixels = ByteBuffer.allocateDirect(Math.multiplyExact(argb.length, 4));
-        for (int value : argb) {
-            pixels.put((byte) (value >>> 16)).put((byte) (value >>> 8)).put((byte) value).put((byte) (value >>> 24));
+        byte[] pixels = new byte[Math.multiplyExact(argb.length, 4)];
+        for (int index = 0; index < argb.length; index++) {
+            int value = argb[index];
+            pixels[index * 4] = (byte) (value >>> 16);
+            pixels[index * 4 + 1] = (byte) (value >>> 8);
+            pixels[index * 4 + 2] = (byte) value;
+            pixels[index * 4 + 3] = (byte) (value >>> 24);
         }
-        return pixels.flip();
+        return pixels;
     }
 
     static GuiImage shared(Texture texture) {

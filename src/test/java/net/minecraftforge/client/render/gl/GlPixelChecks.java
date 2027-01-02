@@ -23,6 +23,7 @@ import net.minecraftforge.client.render.api.PassDesc;
 import net.minecraftforge.client.render.api.Program;
 import net.minecraftforge.client.render.api.ProgramDesc;
 import net.minecraftforge.client.render.api.RenderApi;
+import net.minecraftforge.client.render.api.SamplerDesc;
 import net.minecraftforge.client.render.api.Stage;
 import net.minecraftforge.client.render.api.Target;
 import net.minecraftforge.client.render.api.TargetDesc;
@@ -31,6 +32,7 @@ import net.minecraftforge.client.render.api.TextureDesc;
 import net.minecraftforge.client.render.api.TextureFormat;
 import net.minecraftforge.client.render.api.Topology;
 import net.minecraftforge.client.render.gui.GuiFrame;
+import net.minecraftforge.client.render.gui.GuiImage;
 import net.minecraftforge.client.render.gui.GuiLayer;
 import net.minecraftforge.client.model.BakedModelWrapper;
 import net.minecraftforge.client.render.gui.GuiOffscreen;
@@ -51,6 +53,7 @@ import org.lwjgl.opengl.GL43;
 import org.lwjgl.opengl.NVPrimitiveRestart;
 import top.outlands.foundation.boot.MainThreadExecutor;
 
+import java.awt.image.BufferedImage;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.ArrayList;
@@ -131,6 +134,7 @@ public final class GlPixelChecks {
                 FrameInterpolationTest.checkClock(() -> api.frameView().partialTicks());
                 itemDepth((GlRenderApi) api, item);
             }
+            imageMips();
             int error = glGetError();
             if (error != GL_NO_ERROR) failures.add("GL error 0x" + Integer.toHexString(error));
             if (!failures.isEmpty()) throw new AssertionError(String.join("\n", failures));
@@ -143,6 +147,7 @@ public final class GlPixelChecks {
             System.out.println("PASS GUI item depth and colour-only fallback");
             System.out.println("PASS GUI item perspective: depth, built-in refusal and per-draw matrices");
             System.out.println("PASS GUI item tint: a cached mesh follows the color handler");
+            System.out.println("PASS GUI image mips: a mipmapped picture draws at every scale");
             System.out.println(nativeSamplers ? "PASS external sampler isolation and restoration on both targets"
                     : "PASS texture defaults without sampler objects on both targets");
         } finally {
@@ -502,6 +507,24 @@ public final class GlPixelChecks {
                 if (pixel != WHITE || !kept) {
                     failures.add(String.format("deferred replay with %s on: RGB %06x, still enabled %s", s.label, pixel, kept));
                 }
+            }
+        }
+    }
+
+    /** A picture uploaded with a mipmapped sampler has the levels that sampler can read, whatever the draw's scale. */
+    private static void imageMips() {
+        BufferedImage picture = new BufferedImage(4, 4, BufferedImage.TYPE_INT_ARGB);
+        for (int y = 0; y < 4; y++) for (int x = 0; x < 4; x++) picture.setRGB(x, y, 0xFFFF0000);
+        try (var layer = GuiLayer.create(); GuiImage image = GuiImage.fromImage(picture, SamplerDesc.LINEAR_MIPPED)) {
+            for (int size : new int[] {16, 2, 1}) { // magnified, about one texel per pixel, minified
+                clear();
+                try (var window = layer.begin(16, 16)) {
+                    window.canvas().quad(image, (16 - size) / 2.0f, (16 - size) / 2.0f, size, size, 0, 0, 1, 1);
+                    window.canvas().flush();
+                }
+                int pixel = rgb(SIZE / 2);
+                System.out.printf("GUI image with mips at %dx%d logical: RGB=%06x%n", size, size, pixel);
+                if (pixel != 0xFF0000) throw new AssertionError("a mipmapped picture drew as " + Integer.toHexString(pixel));
             }
         }
     }

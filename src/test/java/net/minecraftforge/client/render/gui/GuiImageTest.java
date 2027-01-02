@@ -10,6 +10,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
 import java.awt.image.BufferedImage;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -72,6 +73,36 @@ class GuiImageTest {
         GuiImage.fromImage(new BufferedImage(4, 4, BufferedImage.TYPE_INT_ARGB), SamplerDesc.LINEAR_MIPPED);
 
         assertEquals(SamplerDesc.LINEAR_MIPPED, api.textures.get(0).desc.sampler());
+    }
+
+    @Test
+    void aMipmappedSamplerGetsTheLevelsItCanRead() {
+        RecordingRenderApi api = new RecordingRenderApi(CapabilityGroup.CORE);
+        RenderApis.install(api);
+
+        GuiImage.fromImage(new BufferedImage(4, 4, BufferedImage.TYPE_INT_ARGB), SamplerDesc.LINEAR_MIPPED);
+
+        RecordingRenderApi.RecordingTexture texture = api.textures.get(0);
+        assertEquals(List.of(0, 1, 2), texture.levels());
+        assertEquals(4 * 4 * 4, texture.uploads.get(0).bytes().length);
+        assertEquals(2 * 2 * 4, texture.uploads.get(1).bytes().length);
+        assertEquals(1 * 1 * 4, texture.uploads.get(2).bytes().length);
+    }
+
+    @Test
+    void theSamplerDecidesHowManyLevelsAnImageGets() {
+        RecordingRenderApi api = new RecordingRenderApi(CapabilityGroup.CORE);
+        RenderApis.install(api);
+        SamplerDesc twoLevels = new SamplerDesc(SamplerDesc.Filter.LINEAR, SamplerDesc.Filter.LINEAR,
+                SamplerDesc.Wrap.CLAMP, SamplerDesc.Wrap.CLAMP, new SamplerDesc.MipRange(0, 1));
+
+        GuiImage.fromImage(new BufferedImage(4, 4, BufferedImage.TYPE_INT_ARGB), twoLevels);
+        GuiImage.fromImage(new BufferedImage(1, 1, BufferedImage.TYPE_INT_ARGB), SamplerDesc.LINEAR_MIPPED);
+        GuiImage.fromImage(new BufferedImage(4, 4, BufferedImage.TYPE_INT_ARGB), SamplerDesc.NEAREST);
+
+        assertEquals(List.of(0, 1), api.textures.get(0).levels());
+        assertEquals(List.of(0), api.textures.get(1).levels());
+        assertEquals(List.of(0), api.textures.get(2).levels());
     }
 
     @Test
