@@ -119,6 +119,32 @@ public final class ArgumentTypeInfos
             A argument
     )
     {
+        PacketBuffer payload = new PacketBuffer(buf.alloc().buffer());
+        try
+        {
+            serializeArgumentPayload(payload, argument);
+            if (payload.readableBytes() > 1024 * 1024)
+            {
+                throw new IllegalArgumentException("Argument type payload too large");
+            }
+            buf.writeResourceLocation(readArgumentId(payload));
+            buf.writeVarInt(payload.readableBytes());
+            buf.writeBytes(payload, payload.readerIndex(), payload.readableBytes());
+        }
+        finally
+        {
+            payload.release();
+        }
+    }
+
+    private static ResourceLocation readArgumentId(PacketBuffer payload)
+    {
+        return payload.readResourceLocation();
+    }
+
+    @SuppressWarnings("unchecked")
+    private static <A extends ArgumentType<?>, T extends ArgumentTypeInfo.Template<A>> void serializeArgumentPayload(PacketBuffer buf, A argument)
+    {
         ArgumentTypeInfo<A, T> info = (ArgumentTypeInfo<A, T>) byClass(argument);
         if (info == null)
         {
@@ -145,12 +171,22 @@ public final class ArgumentTypeInfos
     public static ArgumentType<?> deserializeArgument(PacketBuffer buf, Commands.CommandBuildContext context)
     {
         ResourceLocation id = buf.readResourceLocation();
+        int length = buf.readVarInt();
+        if (length < 0 || length > 1024 * 1024 || length > buf.readableBytes())
+        {
+            throw new IllegalArgumentException("Invalid argument type payload length: " + length);
+        }
+        PacketBuffer payload = new PacketBuffer(buf.readSlice(length));
         ArgumentTypeInfo<?, ?> info = byId(id);
         if (info == null)
         {
             return StringArgumentType.word();
         }
-        ArgumentTypeInfo.Template<?> template = info.deserializeFromNetwork(buf);
+        ArgumentTypeInfo.Template<?> template = info.deserializeFromNetwork(payload);
+        if (payload.isReadable())
+        {
+            throw new IllegalArgumentException("Argument type payload was not fully consumed: " + id);
+        }
         return template.instantiate(context);
     }
 

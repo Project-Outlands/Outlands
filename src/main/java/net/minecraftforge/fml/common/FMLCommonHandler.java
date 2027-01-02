@@ -526,6 +526,7 @@ public class FMLCommonHandler
     {
         sidedDelegate.serverStopped();
         MinecraftServer server = getMinecraftServerInstance();
+        net.minecraftforge.common.command.ServerCommandBridge.stopServer(server);
         Loader.instance().serverStopped();
         // FORCE the internal server to stop: hello optifine workaround!
         if (server!=null) ObfuscationReflectionHelper.setPrivateValue(MinecraftServer.class, server, false, "field_71316"+"_v");

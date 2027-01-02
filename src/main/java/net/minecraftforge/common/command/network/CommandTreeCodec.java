@@ -30,6 +30,9 @@ import java.util.Queue;
  */
 public final class CommandTreeCodec
 {
+    private static final int MAX_NODES = 65536;
+    private static final int MAX_CHILDREN = 65536;
+    private static final int MAX_DEPTH = 512;
     private static final int TYPE_MASK = 0x03;
     private static final int TYPE_ROOT = 0;
     private static final int TYPE_LITERAL = 1;
@@ -71,9 +74,16 @@ public final class CommandTreeCodec
             }
         }
 
+        if (ordered.size() > MAX_NODES)
+        {
+            throw new IllegalArgumentException("Command tree exceeds maximum node count");
+        }
+
         buf.writeVarInt(ordered.size());
         for (CommandNode<S> node : ordered)
         {
+            if (node.getChildren().size() > MAX_CHILDREN)
+                throw new IllegalArgumentException("Command node exceeds maximum child count");
             writeNode(buf, node, indices);
         }
         buf.writeVarInt(indices.get(root));
@@ -140,12 +150,41 @@ public final class CommandTreeCodec
     public static RootCommandNode<ISuggestionProvider> read(PacketBuffer buf, Commands.CommandBuildContext context)
     {
         int count = buf.readVarInt();
+        if (count < 1 || count > MAX_NODES)
+        {
+            throw new IllegalArgumentException("Invalid command node count: " + count);
+        }
         List<RawEntry> entries = new ArrayList<>(count);
         for (int i = 0; i < count; i++)
         {
             entries.add(readEntry(buf, context));
         }
         int rootIndex = buf.readVarInt();
+        if (rootIndex < 0 || rootIndex >= count)
+        {
+            throw new IllegalArgumentException("Invalid command root index: " + rootIndex);
+        }
+        int roots = 0;
+        for (int i = 0; i < count; i++)
+        {
+            RawEntry entry = entries.get(i);
+            if (entry.builder == null) roots++;
+            if (entry.redirect < -1 || entry.redirect >= count)
+            {
+                throw new IllegalArgumentException("Invalid command redirect index: " + entry.redirect);
+            }
+            for (int child : entry.children)
+            {
+                if (child >= count)
+                {
+                    throw new IllegalArgumentException("Invalid command child index: " + child);
+                }
+            }
+        }
+        if (roots != 1)
+        {
+            throw new IllegalArgumentException("Command tree must contain exactly one root node");
+        }
 
         // Iteratively resolve nodes whose redirect targets are ready
         @SuppressWarnings("unchecked")
@@ -185,12 +224,16 @@ public final class CommandTreeCodec
                 progress = true;
             }
         }
-        // Fallback for any cyclic redirect: build without redirect
-        for (int idx : remaining)
+        if (!remaining.isEmpty())
         {
-            RawEntry entry = entries.get(idx);
-            built[idx] = entry.builder == null ? new RootCommandNode<>() : entry.builder.build();
+            throw new IllegalArgumentException("Cyclic command redirects");
         }
+        if (rootIndex < 0 || rootIndex >= count || !(built[rootIndex] instanceof RootCommandNode))
+        {
+            throw new IllegalArgumentException("Invalid command root index: " + rootIndex);
+        }
+
+        validateChildren(entries, rootIndex, count);
 
         // Attach children
         for (int i = 0; i < count; i++)
@@ -198,18 +241,50 @@ public final class CommandTreeCodec
             CommandNode<ISuggestionProvider> parent = built[i];
             for (int childIdx : entries.get(i).children)
             {
-                if (childIdx >= 0 && childIdx < count && built[childIdx] != null && !(built[childIdx] instanceof RootCommandNode))
+                if (!(built[childIdx] instanceof RootCommandNode))
                 {
                     parent.addChild(built[childIdx]);
                 }
             }
         }
 
-        if (rootIndex >= 0 && rootIndex < count && built[rootIndex] instanceof RootCommandNode<ISuggestionProvider> root)
+        return (RootCommandNode<ISuggestionProvider>) built[rootIndex];
+    }
+
+    private static void validateChildren(List<RawEntry> entries, int rootIndex, int count)
+    {
+        byte[] state = new byte[count];
+        int[] nodes = new int[MAX_DEPTH + 1];
+        int[] nextChild = new int[MAX_DEPTH + 1];
+        int depth = 0;
+        nodes[0] = rootIndex;
+        state[rootIndex] = 1;
+        while (depth >= 0)
         {
-            return root;
+            int node = nodes[depth];
+            int[] children = entries.get(node).children;
+            if (nextChild[depth] >= children.length)
+            {
+                state[node] = 2;
+                depth--;
+                continue;
+            }
+            int child = children[nextChild[depth]++];
+            if (state[child] == 1)
+            {
+                throw new IllegalArgumentException("Cyclic command child graph");
+            }
+            if (state[child] == 0)
+            {
+                if (depth >= MAX_DEPTH)
+                {
+                    throw new IllegalArgumentException("Command tree exceeds maximum depth");
+                }
+                state[child] = 1;
+                nodes[++depth] = child;
+                nextChild[depth] = 0;
+            }
         }
-        return new RootCommandNode<>();
     }
 
     @SuppressWarnings({"rawtypes", "unchecked"})
@@ -217,14 +292,30 @@ public final class CommandTreeCodec
     {
         byte flags = buf.readByte();
         int childCount = buf.readVarInt();
+        if (childCount < 0 || childCount > MAX_CHILDREN || childCount > buf.readableBytes())
+        {
+            throw new IllegalArgumentException("Invalid command child count: " + childCount);
+        }
         int[] children = new int[childCount];
         for (int i = 0; i < childCount; i++)
         {
             children[i] = buf.readVarInt();
+            if (children[i] < 0)
+            {
+                throw new IllegalArgumentException("Invalid command child index: " + children[i]);
+            }
         }
         int redirect = (flags & FLAG_REDIRECT) != 0 ? buf.readVarInt() : -1;
 
         int type = flags & TYPE_MASK;
+        if (type == TYPE_ROOT && (flags & (FLAG_REDIRECT | FLAG_SUGGESTIONS | FLAG_EXECUTABLE)) != 0)
+        {
+            throw new IllegalArgumentException("Invalid root command flags");
+        }
+        if (type == 3)
+        {
+            throw new IllegalArgumentException("Invalid command node type");
+        }
         ArgumentBuilder<ISuggestionProvider, ?> builder = null;
         if (type == TYPE_LITERAL)
         {

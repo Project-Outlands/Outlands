@@ -24,6 +24,8 @@ import static com.google.common.base.Preconditions.checkNotNull;
 import java.util.List;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -60,49 +62,48 @@ final class ConsoleCommandCompleter implements Completer
         }
 
         final String input = buffer;
-        Future<List<Candidate>> tabComplete = this.server.callFromMainThread(() -> {
-            List<Candidate> result = new java.util.ArrayList<>();
-            try
-            {
+        try
+        {
+            java.util.concurrent.CompletableFuture<com.mojang.brigadier.suggestion.Suggestions> suggestionsFuture =
+                    new java.util.concurrent.CompletableFuture<>();
+            Future<?> started = this.server.callFromMainThread(() -> {
                 net.minecraftforge.common.command.CommandSource source =
                         net.minecraftforge.common.command.CommandSource.fromSender(this.server, this.server);
-                com.mojang.brigadier.suggestion.Suggestions suggestions =
-                        net.minecraftforge.common.command.ServerCommandBridge
-                                .getSuggestions(this.server, source, input, input.length(), this.server.getPosition())
-                                .getNow(null);
-                if (suggestions != null && !suggestions.isEmpty())
-                {
-                    for (com.mojang.brigadier.suggestion.Suggestion s : suggestions.getList())
-                    {
-                        String val = s.getText();
-                        if (val != null && !val.isEmpty())
-                        {
-                            boolean hasPrefix = prefix || val.charAt(0) != '/';
-                            String clean = hasPrefix ? val : val.substring(1);
-                            String descr = s.getTooltip() != null ? s.getTooltip().getString() : null;
-                            result.add(new Candidate(clean, clean, null, descr, null, null, true));
-                        }
-                    }
-                    return result;
-                }
-            }
-            catch (Throwable ignored)
+                net.minecraftforge.common.command.ServerCommandBridge
+                        .getSuggestions(this.server, source, input, input.length(), this.server.getPosition())
+                        .whenComplete((value, failure) -> {
+                            if (failure != null) suggestionsFuture.completeExceptionally(failure);
+                            else suggestionsFuture.complete(value);
+                        });
+                return null;
+            });
+            started.get(2, TimeUnit.SECONDS);
+            com.mojang.brigadier.suggestion.Suggestions suggestions = suggestionsFuture.get(2, TimeUnit.SECONDS);
+            if (suggestions != null && !suggestions.isEmpty())
             {
+                for (com.mojang.brigadier.suggestion.Suggestion s : suggestions.getList())
+                {
+                    String val = s.getText();
+                    if (val != null && !val.isEmpty())
+                    {
+                        boolean hasPrefix = prefix || val.charAt(0) != '/';
+                        String clean = hasPrefix ? val : val.substring(1);
+                        String descr = s.getTooltip() != null ? s.getTooltip().getString() : null;
+                        candidates.add(new Candidate(clean, clean, null, descr, null, null, true));
+                    }
+                }
+                return;
             }
-            for (String completion : this.server.getTabCompletions(this.server, input, this.server.getPosition(), false))
+            Future<List<String>> legacy = this.server.callFromMainThread(() ->
+                    this.server.getTabCompletions(this.server, input, this.server.getPosition(), false));
+            for (String completion : legacy.get(2, TimeUnit.SECONDS))
             {
                 if (!completion.isEmpty())
                 {
                     boolean hasPrefix = prefix || completion.charAt(0) != '/';
-                    result.add(new Candidate(hasPrefix ? completion : completion.substring(1)));
+                    candidates.add(new Candidate(hasPrefix ? completion : completion.substring(1)));
                 }
             }
-            return result;
-        });
-
-        try
-        {
-            candidates.addAll(tabComplete.get());
         }
         catch (InterruptedException e)
         {
@@ -111,6 +112,10 @@ final class ConsoleCommandCompleter implements Completer
         catch (ExecutionException e)
         {
             logger.error("Failed to tab complete", e);
+        }
+        catch (TimeoutException e)
+        {
+            logger.debug("Timed out waiting for command suggestions", e);
         }
     }
 

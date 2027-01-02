@@ -27,7 +27,7 @@ public final class SuggestionProviders
     /** Delegates suggestion generation to the server via custom suggestion packet. */
     public static final SuggestionProvider<ISuggestionProvider> ASK_SERVER = register(
             DEFAULT_NAME,
-            (ctx, builder) -> ctx.getSource().customSuggestion(ctx)
+            (ctx, builder) -> ctx.getSource().customSuggestion(ctx, ctx.getRange().getEnd())
     );
 
     public static final SuggestionProvider<ISuggestionProvider> ALL_RECIPES = register(

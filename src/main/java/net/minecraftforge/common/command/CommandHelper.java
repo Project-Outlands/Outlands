@@ -5,7 +5,10 @@ import com.mojang.brigadier.tree.CommandNode;
 import com.mojang.brigadier.tree.RootCommandNode;
 
 import java.util.HashMap;
+import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Function;
 
 /**
@@ -28,40 +31,42 @@ public final class CommandHelper
             Function<CommandNode<S>, ArgumentBuilder<T, ?>> nodeBuilder
     )
     {
+        Set<CommandNode<S>> activePath = Collections.newSetFromMap(new IdentityHashMap<>());
+        activePath.add(sourceNode);
+        mergeCommandNode(sourceNode, resultNode, sourceToResult, canUse, nodeBuilder, activePath);
+    }
+
+    private static <S, T> void mergeCommandNode(
+            CommandNode<S> sourceNode,
+            CommandNode<T> resultNode,
+            Map<CommandNode<S>, CommandNode<T>> sourceToResult,
+            Function<CommandNode<S>, Boolean> canUse,
+            Function<CommandNode<S>, ArgumentBuilder<T, ?>> nodeBuilder,
+            Set<CommandNode<S>> activePath
+    )
+    {
         for (CommandNode<S> sourceChild : sourceNode.getChildren())
         {
-            if (!canUse.apply(sourceChild))
+            if (!canUse.apply(sourceChild) || !activePath.add(sourceChild)) continue;
+            try
             {
-                continue;
-            }
-            ArgumentBuilder<T, ?> builder = nodeBuilder.apply(sourceChild);
-            if (builder == null)
-            {
-                continue;
-            }
-            if (sourceChild.getRedirect() != null)
-            {
-                CommandNode<T> redirect = sourceToResult.get(sourceChild.getRedirect());
-                if (redirect != null)
+                ArgumentBuilder<T, ?> builder = nodeBuilder.apply(sourceChild);
+                if (builder == null) continue;
+                if (sourceChild.getRedirect() != null)
                 {
-                    builder.redirect(redirect);
+                    CommandNode<T> redirect = sourceToResult.get(sourceChild.getRedirect());
+                    if (redirect != null) builder.redirect(redirect);
                 }
+                CommandNode<T> existing = resultNode.getChild(sourceChild.getName());
+                CommandNode<T> targetChild = existing != null ? existing : builder.build();
+                if (existing == null) resultNode.addChild(targetChild);
+                sourceToResult.put(sourceChild, targetChild);
+                if (!sourceChild.getChildren().isEmpty())
+                    mergeCommandNode(sourceChild, targetChild, sourceToResult, canUse, nodeBuilder, activePath);
             }
-            CommandNode<T> existing = resultNode.getChild(sourceChild.getName());
-            CommandNode<T> targetChild;
-            if (existing != null)
+            finally
             {
-                targetChild = existing;
-            }
-            else
-            {
-                targetChild = builder.build();
-                resultNode.addChild(targetChild);
-            }
-            sourceToResult.put(sourceChild, targetChild);
-            if (!sourceChild.getChildren().isEmpty())
-            {
-                mergeCommandNode(sourceChild, targetChild, sourceToResult, canUse, nodeBuilder);
+                activePath.remove(sourceChild);
             }
         }
     }

@@ -280,6 +280,7 @@ public class CommandCompletionSession
 
         ClientCommandManager manager = ClientCommandManager.getInstance();
         CommandDispatcher<ISuggestionProvider> dispatcher = manager.getMergedDispatcher();
+        List<ICommandCompletionProvider> clientProviders = List.copyOf(manager.getClientProviders());
         BlockPos targetPos = this.targetPosSupplier.get();
         ISuggestionProvider provider = manager.createSuggestionProvider(targetPos);
 
@@ -317,13 +318,16 @@ public class CommandCompletionSession
 
         publishSnapshot();
 
-        future.thenAccept(rawSuggestions -> {
-            if (currentGen != this.generation)
-            {
-                return;
-            }
-            applyResolvedSuggestions(rawSuggestions, offset, body, bodyCursor, provider);
-        });
+        future.thenCompose(rawSuggestions -> applyResolvedSuggestions(
+                rawSuggestions, offset, body, bodyCursor, provider, clientProviders, currentGen, safeText, safeCursor))
+                .whenComplete((unused, failure) -> Minecraft.getMinecraft().addScheduledTask(() -> {
+                    if (currentGen != this.generation) return;
+                    if (failure != null)
+                    {
+                        org.apache.logging.log4j.LogManager.getLogger("Outlands Commands")
+                                .debug("Command suggestions failed", failure);
+                    }
+                }));
     }
 
     /**
@@ -558,12 +562,16 @@ public class CommandCompletionSession
         return new TextEdit(newText, newText.length(), false);
     }
 
-    private void applyResolvedSuggestions(
+    private CompletableFuture<Void> applyResolvedSuggestions(
             Suggestions rawSuggestions,
             int offset,
             String body,
             int bodyCursor,
-            ISuggestionProvider provider
+            ISuggestionProvider provider,
+            List<ICommandCompletionProvider> clientProviders,
+            int currentGen,
+            String inputSnapshot,
+            int cursorSnapshot
     )
     {
         // Shift Brigadier StringRange by leading '/' offset
@@ -578,42 +586,47 @@ public class CommandCompletionSession
             shifted.add(new Suggestion(sr, s.getText(), s.getTooltip()));
         }
 
-        // Run client-side ICommandCompletionProviders if any
-        List<ICommandCompletionProvider> clientProviders = ClientCommandManager.getInstance().getClientProviders();
+        // Run asynchronous client providers in priority order before publishing the result.
+        String cmdName = BrigadierCommandManager.extractCommandName(body);
+        String upToCursor = body.substring(0, Math.min(bodyCursor, body.length()));
+        int firstSpace = upToCursor.indexOf(' ');
+        List<String> args = firstSpace < 0 ? List.of() : List.of(upToCursor.substring(firstSpace + 1).split(" ", -1));
+        Suggestions initial = new Suggestions(shiftedRange, shifted);
+        CompletableFuture<Suggestions> chain = CompletableFuture.completedFuture(initial);
         if (!clientProviders.isEmpty())
         {
-            String cmdName = BrigadierCommandManager.extractCommandName(body);
-            String upToCursor = body.substring(0, Math.min(bodyCursor, body.length()));
-            int firstSpace = upToCursor.indexOf(' ');
-            List<String> args = firstSpace < 0 ? List.of() : List.of(upToCursor.substring(firstSpace + 1).split(" ", -1));
-            Suggestions current = new Suggestions(shiftedRange, shifted);
             for (ICommandCompletionProvider cp : clientProviders)
             {
-                if (!cp.targetCommands().isEmpty() && !cp.targetCommands().contains(cmdName))
+                if (cp.targetCommands() != null && !cp.targetCommands().isEmpty() && !cp.targetCommands().contains(cmdName))
                 {
                     continue;
                 }
-                SuggestionsBuilder sb = new SuggestionsBuilder(this.rawInput, shiftedRange.getStart());
-                ICommandCompletionProvider.CompletionContext ctx = new ICommandCompletionProvider.CompletionContext(
-                        cmdName, this.rawInput, this.cursor, args, null, provider, sb, current
-                );
-                Suggestions contributed = cp.suggest(ctx).getNow(null);
-                if (contributed != null)
-                {
-                    current = switch (cp.mode())
-                    {
-                        case REPLACE -> contributed.isEmpty() ? current : contributed;
-                        case DECORATE -> contributed;
-                        case APPEND -> BrigadierCommandManager.mergeSuggestions(this.rawInput, current, contributed);
-                    };
-                }
+                chain = chain.thenCompose(current -> {
+                    SuggestionsBuilder sb = new SuggestionsBuilder(inputSnapshot, shiftedRange.getStart());
+                    ICommandCompletionProvider.CompletionContext ctx = new ICommandCompletionProvider.CompletionContext(
+                            cmdName, inputSnapshot, cursorSnapshot, args, null, provider, sb, current);
+                    return cp.suggest(ctx).thenApply(contributed -> {
+                        if (contributed == null) return current;
+                        return switch (cp.mode())
+                        {
+                            case REPLACE -> contributed.isEmpty() ? current : contributed;
+                            case DECORATE -> contributed;
+                            case APPEND -> BrigadierCommandManager.mergeSuggestions(inputSnapshot, current, contributed);
+                        };
+                    });
+                });
             }
-            shifted = new ArrayList<>(current.getList());
         }
-
-        int start = Math.min(this.cursor, shifted.isEmpty() ? shiftedRange.getStart() : shifted.get(0).getRange().getStart());
-        String typed = this.rawInput.substring(start, Math.min(this.cursor, this.rawInput.length()));
-        finishSuggestionsList(shifted, typed);
+        return chain.thenAccept(current -> Minecraft.getMinecraft().addScheduledTask(() -> {
+            if (currentGen != this.generation || !inputSnapshot.equals(this.rawInput) || cursorSnapshot != this.cursor)
+            {
+                return;
+            }
+            int start = Math.min(cursorSnapshot, current.getList().isEmpty()
+                    ? shiftedRange.getStart() : current.getList().get(0).getRange().getStart());
+            String typed = inputSnapshot.substring(start, Math.min(cursorSnapshot, inputSnapshot.length()));
+            finishSuggestionsList(new ArrayList<>(current.getList()), typed);
+        }));
     }
 
     private void finishSuggestionsList(List<Suggestion> candidates, String typed)

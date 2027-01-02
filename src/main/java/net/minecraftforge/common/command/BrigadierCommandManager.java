@@ -243,12 +243,47 @@ public class BrigadierCommandManager
                     && normalized.indexOf(' ') >= 0
                     && adjustedCursor > normalized.indexOf(' '))
             {
-                effective = queryLegacySuggestions(source, legacyCmd, normalized, adjustedCursor, targetPos);
+                if (canUseLegacyCompletion(legacyCmd, source, normalized, adjustedCursor))
+                {
+                    effective = queryLegacySuggestions(source, legacyCmd, normalized, adjustedCursor, targetPos);
+                }
             }
 
             // Apply registered ICommandCompletionProviders (REPLACE / APPEND / DECORATE)
             return applyCompletionProviders(commandName, normalized, adjustedCursor, legacyCmd, source, effective, targetPos);
         });
+    }
+
+    private boolean canUseLegacyCompletion(ICommand command, ISuggestionProvider source, String input, int cursor)
+    {
+        try
+        {
+            if (!(source instanceof CommandSource commandSource)) return false;
+            MinecraftServer server = commandSource.getServer();
+            if (!command.checkPermission(server, commandSource.getSender()))
+            {
+                return false;
+            }
+            ICommand current = command;
+            String[] args = input.substring(input.indexOf(' ') + 1, cursor).trim().split("\\s+");
+            for (String arg : args)
+            {
+                if (!(current instanceof CommandTreeBase tree)) break;
+                ICommand child = tree.getSubCommands().stream()
+                        .filter(candidate -> candidate.getName().equalsIgnoreCase(arg)
+                                || candidate.getAliases().stream().anyMatch(alias -> alias.equalsIgnoreCase(arg)))
+                        .findFirst().orElse(null);
+                if (child == null) break;
+                if (!child.checkPermission(server, commandSource.getSender())) return false;
+                current = child;
+            }
+            return true;
+        }
+        catch (Throwable failure)
+        {
+            LOGGER.warn("Legacy command permission check failed for {}", command.getName(), failure);
+            return false;
+        }
     }
 
     /**
@@ -284,7 +319,8 @@ public class BrigadierCommandManager
             }
             catch (Throwable t)
             {
-                return true;
+                LOGGER.warn("Legacy command permission check failed for {}", command.getName(), t);
+                return false;
             }
         };
 
@@ -370,7 +406,8 @@ public class BrigadierCommandManager
                 }
                 catch (Throwable t)
                 {
-                    return true;
+                    LOGGER.warn("Legacy subcommand permission check failed for {}", sub.getName(), t);
+                    return false;
                 }
             };
             if (sub instanceof CommandTreeBase subTree)

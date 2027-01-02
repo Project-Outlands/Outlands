@@ -109,13 +109,13 @@ public class EnumArgument<T extends Enum<T>> implements ArgumentType<T>
             String className = buf.readString(32767);
             try
             {
-                Class<?> clazz = Class.forName(className);
+                Class<?> clazz = Class.forName(className, false, EnumArgument.class.getClassLoader());
                 if (clazz.isEnum())
                 {
                     return new Template((Class<E>) clazz);
                 }
             }
-            catch (ClassNotFoundException ignored)
+            catch (ClassNotFoundException | LinkageError | SecurityException ignored)
             {
             }
             return new Template((Class<E>) (Class<?>) FallbackEnum.class);

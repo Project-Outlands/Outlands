@@ -60,6 +60,11 @@ public interface ISuggestionProvider
      */
     CompletableFuture<Suggestions> customSuggestion(CommandContext<?> context);
 
+    default CompletableFuture<Suggestions> customSuggestion(CommandContext<?> context, int cursor)
+    {
+        return customSuggestion(context);
+    }
+
     // ---- Zsh-inspired smart matching & suggestion helpers ----
 
     /**

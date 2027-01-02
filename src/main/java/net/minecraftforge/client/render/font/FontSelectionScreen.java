@@ -15,6 +15,7 @@ import org.lwjgl.input.Keyboard;
 
 /** The client language menu's font chooser. Closing the screen discards its private previews. */
 public final class FontSelectionScreen extends GuiScreen {
+    private static FontSelectionScreen openScreen;
     private final GuiScreen parent;
     private final EnumMap<FontRole, ResourceLocation> selection = new EnumMap<>(FontRole.class);
     private final EnumMap<FontRole, FontRenderer> previews = new EnumMap<>(FontRole.class);
@@ -34,6 +35,7 @@ public final class FontSelectionScreen extends GuiScreen {
     }
 
     @Override public void initGui() {
+        openScreen = this;
         int x = width / 2;
         for (FontRole role : FontRole.values()) {
             selection.putIfAbsent(role, FontRenderers.activeId(role));
@@ -117,6 +119,17 @@ public final class FontSelectionScreen extends GuiScreen {
     }
 
     @Override public void onGuiClosed() {
+        if (openScreen == this) openScreen = null;
+        releasePreviews();
+    }
+
+    static void releaseOpenPreviews() {
+        FontSelectionScreen screen = openScreen;
+        openScreen = null;
+        if (screen != null) screen.releasePreviews();
+    }
+
+    private void releasePreviews() {
         if (pending != null) pending.cancel(false);
         pending = null;
         previews.values().forEach(FontRenderers::release);

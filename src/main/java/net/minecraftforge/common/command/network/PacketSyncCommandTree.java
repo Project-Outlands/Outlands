@@ -26,6 +26,10 @@ public class PacketSyncCommandTree implements IMessage
         try
         {
             CommandTreeCodec.write(buf, filteredRoot);
+            if (buf.readableBytes() > 8 * 1024 * 1024)
+            {
+                throw new IllegalArgumentException("Command tree payload exceeds maximum size");
+            }
             this.payload = new byte[buf.readableBytes()];
             buf.readBytes(this.payload);
         }
@@ -38,11 +42,14 @@ public class PacketSyncCommandTree implements IMessage
     @Override
     public void fromBytes(ByteBuf buf)
     {
-        int len = buf.readInt();
-        if (len < 0 || len > 8 * 1024 * 1024)
+        if (buf.readableBytes() < 4)
         {
-            this.payload = new byte[0];
-            return;
+            throw new IllegalArgumentException("Truncated command tree packet");
+        }
+        int len = buf.readInt();
+        if (len < 0 || len > 8 * 1024 * 1024 || len != buf.readableBytes())
+        {
+            throw new IllegalArgumentException("Invalid command tree payload length: " + len);
         }
         this.payload = new byte[len];
         buf.readBytes(this.payload);
@@ -57,10 +64,19 @@ public class PacketSyncCommandTree implements IMessage
 
     public RootCommandNode<ISuggestionProvider> decodeRoot()
     {
+        if (this.payload.length == 0 || this.payload.length > 8 * 1024 * 1024)
+        {
+            throw new IllegalArgumentException("Invalid command tree payload size: " + this.payload.length);
+        }
         PacketBuffer buf = new PacketBuffer(Unpooled.wrappedBuffer(this.payload));
         try
         {
-            return CommandTreeCodec.read(buf, Commands.CommandBuildContext.client());
+            RootCommandNode<ISuggestionProvider> root = CommandTreeCodec.read(buf, Commands.CommandBuildContext.client());
+            if (buf.isReadable())
+            {
+                throw new IllegalArgumentException("Trailing command tree payload bytes");
+            }
+            return root;
         }
         finally
         {

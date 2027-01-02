@@ -343,11 +343,23 @@ public final class ClientCommandManager
     private void onServerTreePacket(PacketSyncCommandTree packet)
     {
         Minecraft.getMinecraft().addScheduledTask(() -> {
-            ensureConnectionSynced();
-            this.serverSyncedRoot = packet.decodeRoot();
-            this.serverSupportsProtocol = true;
-            rebuildClientCommands();
-            rebuildMergedDispatcher();
+            try
+            {
+                ensureConnectionSynced();
+                RootCommandNode<ISuggestionProvider> decoded = packet.decodeRoot();
+                this.serverSyncedRoot = decoded;
+                this.serverSupportsProtocol = true;
+                rebuildClientCommands();
+                rebuildMergedDispatcher();
+            }
+            catch (RuntimeException | LinkageError failure)
+            {
+                this.serverSyncedRoot = null;
+                this.serverSupportsProtocol = false;
+                rebuildMergedDispatcher();
+                org.apache.logging.log4j.LogManager.getLogger("Outlands Commands")
+                        .warn("Rejected invalid server command tree, using vanilla completion", failure);
+            }
         });
     }
 
@@ -566,8 +578,13 @@ public final class ClientCommandManager
         @Override
         public CompletableFuture<Suggestions> customSuggestion(CommandContext<?> context)
         {
-            String input = context.getInput();
-            return this.manager.requestRemoteSuggestions(input, input.length(), this.targetPos);
+            return customSuggestion(context, context.getRange().getEnd());
+        }
+
+        @Override
+        public CompletableFuture<Suggestions> customSuggestion(CommandContext<?> context, int cursor)
+        {
+            return this.manager.requestRemoteSuggestions(context.getInput(), cursor, this.targetPos);
         }
     }
 }

@@ -74,6 +74,7 @@ public final class CommandHistory
         if (!normalized.isEmpty())
         {
             EXTRA_SENSITIVE_COMMANDS.add(normalized);
+            INSTANCE.removeSensitiveEntries();
         }
     }
 
@@ -159,6 +160,18 @@ public final class CommandHistory
     {
         String key = ForgeEarlyConfig.commandHistoryShared ? GLOBAL_SCOPE : this.activeScope;
         return this.scopes.computeIfAbsent(key, k -> new HistoryBucket());
+    }
+
+    private static boolean isVisible(HistoryEntry entry)
+    {
+        return !ForgeEarlyConfig.commandHistoryPrivacyFilter || !isSensitiveCommand(entry.command());
+    }
+
+    private synchronized void removeSensitiveEntries()
+    {
+        if (!ForgeEarlyConfig.commandHistoryPrivacyFilter) return;
+        for (HistoryBucket bucket : this.scopes.values()) bucket.removeSensitive();
+        saveToDisk();
     }
 
     /**
@@ -358,6 +371,7 @@ public final class CommandHistory
         for (int i = list.size() - 1; i >= 0; i--)
         {
             String cmd = list.get(i).command;
+            if (ForgeEarlyConfig.commandHistoryPrivacyFilter && isSensitiveCommand(cmd)) continue;
             if (cmd.length() > normalizedPrefix.length()
                     && cmd.toLowerCase(Locale.ROOT).startsWith(lowerPrefix))
             {
@@ -383,6 +397,7 @@ public final class CommandHistory
         List<ScoredHistory> scored = new ArrayList<>();
         for (HistoryEntry entry : all)
         {
+            if (!isVisible(entry)) continue;
             int score = ISuggestionProvider.matchScore(query, entry.command);
             if (score >= 0)
             {
@@ -413,6 +428,7 @@ public final class CommandHistory
         for (int i = list.size() - 1; i >= 0; i--)
         {
             String cmd = list.get(i).command;
+            if (ForgeEarlyConfig.commandHistoryPrivacyFilter && isSensitiveCommand(cmd)) continue;
             if (cmd.toLowerCase(Locale.ROOT).startsWith(lower))
             {
                 if (matched == skipCount)
@@ -442,7 +458,7 @@ public final class CommandHistory
 
     public synchronized List<HistoryEntry> getEntries()
     {
-        List<HistoryEntry> list = new ArrayList<>(currentBucket().entries.values());
+        List<HistoryEntry> list = new ArrayList<>(currentBucket().entries.values().stream().filter(CommandHistory::isVisible).toList());
         Collections.reverse(list);
         return Collections.unmodifiableList(list);
     }
@@ -519,6 +535,20 @@ public final class CommandHistory
             this.entries.clear();
             this.tokenFrequency.clear();
             this.sequence = 0L;
+        }
+
+        void removeSensitive()
+        {
+            entries.entrySet().removeIf(entry -> isSensitiveCommand(entry.getKey()));
+            tokenFrequency.clear();
+            for (HistoryEntry entry : entries.values())
+            {
+                String body = entry.command().substring(1);
+                for (String token : body.split("\\s+"))
+                {
+                    if (!token.isEmpty()) tokenFrequency.merge(token.toLowerCase(Locale.ROOT), entry.useCount(), Integer::sum);
+                }
+            }
         }
     }
 

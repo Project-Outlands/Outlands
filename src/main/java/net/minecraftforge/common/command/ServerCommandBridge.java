@@ -53,6 +53,7 @@ public final class ServerCommandBridge
         if (server != null && command != null)
         {
             getManager(server).onLegacyCommandRegistered(command, server);
+            syncAllPlayers(server);
         }
     }
 
@@ -107,6 +108,12 @@ public final class ServerCommandBridge
         {
             syncPlayerCommands(player);
         }
+    }
+
+    public static void stopServer(MinecraftServer server)
+    {
+        if (server == null) MANAGERS.clear();
+        else MANAGERS.remove(server);
     }
 
     /**

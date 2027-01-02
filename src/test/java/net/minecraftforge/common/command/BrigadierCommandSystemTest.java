@@ -41,6 +41,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -178,6 +179,32 @@ class BrigadierCommandSystemTest
     }
 
     @Test
+    void legacyCompletionFallbackRequiresPermissionAndFailsClosed()
+    {
+        AtomicBoolean queried = new AtomicBoolean();
+        ICommand command = new CommandBase()
+        {
+            @Override public String getName() { return "locked"; }
+            @Override public String getUsage(ICommandSender sender) { return "/locked"; }
+            @Override public void execute(MinecraftServer server, ICommandSender sender, String[] args) {}
+            @Override public boolean checkPermission(MinecraftServer server, ICommandSender sender)
+            {
+                throw new IllegalStateException("permission backend unavailable");
+            }
+            @Override public List<String> getTabCompletions(MinecraftServer server, ICommandSender sender, String[] args, @Nullable BlockPos pos)
+            {
+                queried.set(true);
+                return List.of("secret_value");
+            }
+        };
+        BrigadierCommandManager manager = new BrigadierCommandManager();
+        manager.initializeServer(null, Map.of("locked", command), Commands.EnvironmentType.ALL);
+        Suggestions result = manager.getSuggestions(dummySource(4, new ArrayList<>()), "/locked ", 8, null).join();
+        assertTrue(result.isEmpty());
+        assertFalse(queried.get());
+    }
+
+    @Test
     void commandTreeBaseAutoExpandsSubcommands()
     {
         BrigadierCommandManager manager = new BrigadierCommandManager();
@@ -237,6 +264,64 @@ class BrigadierCommandSystemTest
                     .join();
             List<String> modes = enumSuggestions.getList().stream().map(Suggestion::getText).toList();
             assertTrue(modes.containsAll(List.of("alpha", "beta", "gamma")), "Decoded redirect+enum suggestions: " + modes);
+        }
+        finally
+        {
+            buf.release();
+        }
+    }
+
+    @Test
+    void commandTreeCodecRejectsOversizedAndCyclicInput()
+    {
+        PacketBuffer oversized = new PacketBuffer(Unpooled.buffer());
+        try
+        {
+            oversized.writeVarInt(1);
+            oversized.writeByte(0);
+            oversized.writeVarInt(Integer.MAX_VALUE);
+            assertThrows(IllegalArgumentException.class,
+                    () -> CommandTreeCodec.read(oversized, Commands.CommandBuildContext.client()));
+        }
+        finally
+        {
+            oversized.release();
+        }
+
+        PacketBuffer cyclic = new PacketBuffer(Unpooled.buffer());
+        try
+        {
+            cyclic.writeVarInt(2);
+            cyclic.writeByte(0);
+            cyclic.writeVarInt(1);
+            cyclic.writeVarInt(1);
+            cyclic.writeByte(1);
+            cyclic.writeVarInt(1);
+            cyclic.writeVarInt(0);
+            cyclic.writeString("loop");
+            cyclic.writeVarInt(0);
+            assertThrows(IllegalArgumentException.class,
+                    () -> CommandTreeCodec.read(cyclic, Commands.CommandBuildContext.client()));
+        }
+        finally
+        {
+            cyclic.release();
+        }
+    }
+
+    @Test
+    void unknownArgumentPayloadIsSkippedWithoutLosingFollowingFields()
+    {
+        PacketBuffer buf = new PacketBuffer(Unpooled.buffer());
+        try
+        {
+            buf.writeResourceLocation(new net.minecraft.util.ResourceLocation("othermod", "unknown"));
+            buf.writeVarInt(3);
+            buf.writeBytes(new byte[] {1, 2, 3});
+            buf.writeInt(0x12345678);
+            assertNotNull(net.minecraftforge.common.command.argument.ArgumentTypeInfos.deserializeArgument(
+                    buf, Commands.CommandBuildContext.client()));
+            assertEquals(0x12345678, buf.readInt());
         }
         finally
         {
@@ -317,6 +402,32 @@ class BrigadierCommandSystemTest
             ForgeEarlyConfig.commandHistoryPrivacyFilter = prevPrivacy;
             ForgeEarlyConfig.commandHistoryShared = prevShared;
             ForgeEarlyConfig.commandHistoryIgnoredCommands = prevIgnored;
+            history.clearAllScopes();
+        }
+    }
+
+    @Test
+    void addingSensitiveCommandRemovesItFromAllHistoryReadPaths()
+    {
+        CommandHistory history = CommandHistory.getInstance();
+        boolean prevPrivacy = ForgeEarlyConfig.commandHistoryPrivacyFilter;
+        try
+        {
+            ForgeEarlyConfig.commandHistoryPrivacyFilter = false;
+            history.clearAllScopes();
+            history.setActiveScope("server:privacy-test");
+            history.record("/customsecret token-value");
+            ForgeEarlyConfig.commandHistoryPrivacyFilter = true;
+            CommandHistory.addSensitiveCommand("customsecret");
+            assertTrue(history.getEntries().isEmpty());
+            assertTrue(history.search("", 10).isEmpty());
+            assertNull(history.findPrefixMatch("/customsecret", 0, false));
+            assertNull(history.findAutosuggestionSuffix("/customsecret", false));
+        }
+        finally
+        {
+            CommandHistory.removeSensitiveCommand("customsecret");
+            ForgeEarlyConfig.commandHistoryPrivacyFilter = prevPrivacy;
             history.clearAllScopes();
         }
     }

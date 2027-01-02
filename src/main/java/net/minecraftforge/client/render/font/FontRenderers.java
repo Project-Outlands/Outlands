@@ -256,6 +256,7 @@ public final class FontRenderers {
 
     /** Releases active resources before Minecraft destroys the client graphics context. */
     public static void shutdown() {
+        FontSelectionScreen.releaseOpenPreviews();
         FONTS.values().forEach(FontRenderers::release);
         FONTS.clear();
         ACTIVE.clear();
