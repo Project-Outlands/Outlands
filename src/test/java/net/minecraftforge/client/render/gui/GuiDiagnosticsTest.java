@@ -38,6 +38,11 @@ class GuiDiagnosticsTest {
         }
 
         @Override
+        public boolean bidi() {
+            return false;
+        }
+
+        @Override
         public int stringWidth(String text) {
             return text.length() * 6;
         }

@@ -31,6 +31,10 @@ import java.util.Set;
  * clip, tint and alpha like every other primitive. The cache is bounded and keyed by the font's layout version, so
  * switching fonts, toggling the unicode flag or reloading resources drops it.</p>
  *
+ * <p><b>Bidirectional text follows vanilla.</b> When the font's bidi flag is on, the string is shaped and reordered
+ * by the same method vanilla renders with before it is laid out, and the width reported for it is the width of that
+ * visual string. The flag is part of what a run is cached for.</p>
+ *
  * <p><b>Only the vanilla font is portable.</b> A mod-registered {@code FontRenderer} does not expose its atlas or its
  * layout, so text is refused by name rather than drawn with vanilla glyphs. A mod with its own glyphs builds them
  * itself and pushes them into a {@link GuiQuadBlock}.</p>
@@ -53,6 +57,9 @@ public final class GuiText {
 
         int fontHeight();
 
+        /** Whether the font draws text in visual order - vanilla's bidi flag. */
+        boolean bidi();
+
         /** The version of the layout cached meshes were built against; a change invalidates the cache. */
         long layoutVersion();
 
@@ -63,7 +70,7 @@ public final class GuiText {
         void invalidate();
     }
 
-    private record Key(String text, int argb, boolean shadow, long version, long seed) {}
+    private record Key(String text, int argb, boolean shadow, long version, long seed, boolean bidi) {}
 
     private final GuiLayer layer;
     private final Source source;
@@ -92,7 +99,12 @@ public final class GuiText {
     /** The width of {@code text} in the current font, in logical pixels. */
     public int width(String text) {
         ensureOpen();
-        return source.stringWidth(text);
+        return source.stringWidth(visual(text));
+    }
+
+    /** The text in the order it is drawn: shaped and reordered when the font's bidi flag is on, as vanilla does it. */
+    private String visual(String text) {
+        return source.bidi() ? FontRenderer.bidiReorderText(text) : text;
     }
 
     /** The height of a line in the current font, in logical pixels. */
@@ -118,7 +130,7 @@ public final class GuiText {
             layoutVersion = version;
         }
         long seed = obfuscated(text) ? layer.api().frameView().frame() : 0L;
-        Key key = new Key(text, argb, shadow, version, seed);
+        Key key = new Key(text, argb, shadow, version, seed, source.bidi());
         List<Run> cached = cache.get(key);
         if (cached != null) {
             layer.counters().textHits++;
@@ -165,7 +177,7 @@ public final class GuiText {
 
     private List<Run> build(String text, int argb, boolean shadow, long seed) {
         QuadRunBuffer buffer = new QuadRunBuffer();
-        TextLayout.layout(text, argb, shadow, source.font(), new Random(seed), new TextLayout.Sink() {
+        TextLayout.layout(visual(text), argb, shadow, source.font(), new Random(seed), new TextLayout.Sink() {
             @Override
             public void quad(int texture, float x0, float y0, float x1, float y1, float x2, float y2,
                              float x3, float y3, float u0, float v0, float u1, float v1, int color) {
@@ -253,6 +265,11 @@ public final class GuiText {
         @Override
         public int stringWidth(String text) {
             return fontRenderer().getStringWidth(text);
+        }
+
+        @Override
+        public boolean bidi() {
+            return fontRenderer().getBidiFlag();
         }
 
         @Override
