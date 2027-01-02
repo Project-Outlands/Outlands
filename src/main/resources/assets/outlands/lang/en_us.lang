@@ -49,9 +49,10 @@ outlands.config.ignored_dependencies_list=Ignored Dependencies List
 outlands.config.ignored_dependencies_list.tooltip=The list of ignored dependencies' mod ids.\nThey will not be displayed when searching for dependencies/dependants.
 outlands.config.force_default_icon_list=Force Default Icon List
 outlands.config.force_default_icon_list.tooltip=The list of mod ids that should always use the default item icon.\nThey will not have random-picked item icons to avoid crashes.
-# Input method
+# Keybindings
 key.categories.outlands=Outlands
 key.outlands.forceIme=Reach input method (hold Ctrl)
+key.outlands.commandHistorySearch=Search command history
 outlands.font.title=Font Renderers
 outlands.font.default=Interface: %s
 outlands.font.enchanting=Enchanting table: %s

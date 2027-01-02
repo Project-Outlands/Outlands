@@ -19,7 +19,7 @@ import net.minecraftforge.fml.relauncher.SideOnly;
  * <ul>
  *   <li>{@code Tab} / {@code Shift+Tab}: LCP expansion then menu cycling</li>
  *   <li>{@code →} / {@code Ctrl+→} at end-of-line: accept full or next-word ghost autosuggestion</li>
- *   <li>{@code Ctrl+R}: reverse incremental fuzzy search over command history</li>
+ *   <li>Configured history-search key (default {@code Ctrl+R}): reverse incremental fuzzy search over command history</li>
  *   <li>{@code ↑} / {@code ↓}: navigate open menu, or prefix-filtered history when closed</li>
  *   <li>{@code Esc}: first dismisses completion/history overlay, second closes GUI</li>
  * </ul>
@@ -127,8 +127,8 @@ public class CommandCompletionController implements GuiPageButtonList.GuiRespond
             return false;
         }
 
-        // Ctrl+R: toggle zsh reverse-i-search over command history (LWJGL keyCode 19 = R)
-        if (keyCode == 19 && GuiScreen.isCtrlKeyDown())
+        // Configured history-search key (Ctrl+R by default): toggle zsh reverse-i-search over command history.
+        if (CommandHistorySearchKey.matches(keyCode))
         {
             CommandCompletionSession.TextEdit restore = this.session.toggleHistorySearch();
             if (restore != null)

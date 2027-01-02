@@ -19,6 +19,7 @@
 
 package net.minecraftforge.client;
 
+import net.minecraftforge.client.chat.suggestion.CommandHistorySearchKey;
 import net.minecraftforge.client.ime.IMEHandler;
 import net.minecraftforge.client.ime.TextFieldHandler;
 import net.minecraftforge.client.modlist.LegacyModListScreen;
@@ -71,6 +72,8 @@ public class ForgeClientHandler
         // the player gets a key for it. Registered here because that is the first point where the client is far
         // enough along for game settings to exist.
         net.minecraftforge.client.ime.ImeForceKey.register();
+        // This binding is matched by GUI controllers rather than KeyInputEvent, but still belongs in Controls.
+        CommandHistorySearchKey.register();
         // register model for the universal bucket, if it exists
         if (FluidRegistry.isUniversalBucketEnabled())
         {

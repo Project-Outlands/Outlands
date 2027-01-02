@@ -49,9 +49,10 @@ outlands.config.ignored_dependencies_list=忽略前置列表
 outlands.config.ignored_dependencies_list.tooltip=忽略的前置模组的Mod ID列表。\n它们不会在搜索前置/依赖模组时显示。
 outlands.config.force_default_icon_list=强制默认图标列表
 outlands.config.force_default_icon_list.tooltip=总使用默认物品图标的模组的Mod ID列表。\n它们不会有随机选取的物品图标，以避免崩溃。
-# 输入法
+# 按键绑定
 key.categories.outlands=Outlands
 key.outlands.forceIme=启用输入法（按住 Ctrl）
+key.outlands.commandHistorySearch=搜索命令历史
 outlands.font.title=字体渲染器
 outlands.font.default=界面字体：%s
 outlands.font.enchanting=附魔台字体：%s
