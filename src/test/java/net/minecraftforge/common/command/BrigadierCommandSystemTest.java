@@ -4,6 +4,7 @@ import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.LiteralMessage;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
+import com.mojang.brigadier.context.StringRange;
 import com.mojang.brigadier.suggestion.Suggestion;
 import com.mojang.brigadier.suggestion.Suggestions;
 import com.mojang.brigadier.tree.RootCommandNode;
@@ -33,6 +34,7 @@ import net.minecraftforge.common.command.argument.NBTCompoundTagArgument;
 import net.minecraftforge.common.command.argument.ResourceLocationArgument;
 import net.minecraftforge.common.command.argument.StructuredNbtSchemaRegistry;
 import net.minecraftforge.common.command.network.CommandTreeCodec;
+import net.minecraftforge.common.command.network.PacketSuggestionsResponse;
 import net.minecraftforge.event.BrigadierCommandEvent;
 import net.minecraftforge.event.RegisterCommandSchemasEvent;
 import net.minecraftforge.fml.common.eventhandler.EventPriority;
@@ -566,6 +568,75 @@ class BrigadierCommandSystemTest
         finally
         {
             cyclic.release();
+        }
+    }
+
+    @Test
+    void suggestionResponseRejectsMalformedRangesAndCounts()
+    {
+        assertMalformedSuggestionResponse(-1, 0, 0);
+        assertMalformedSuggestionResponse(0, -1, 0);
+        assertMalformedSuggestionResponse(Integer.MAX_VALUE, 1, 0);
+        assertMalformedSuggestionResponse(0, 0, -1);
+        assertMalformedSuggestionResponse(0, 0, 1);
+
+        PacketBuffer trailing = new PacketBuffer(Unpooled.buffer());
+        try
+        {
+            trailing.writeVarInt(1);
+            trailing.writeVarInt(0);
+            trailing.writeVarInt(0);
+            trailing.writeVarInt(0);
+            trailing.writeByte(0);
+            assertThrows(IllegalArgumentException.class,
+                    () -> new PacketSuggestionsResponse().fromBytes(trailing));
+        }
+        finally
+        {
+            trailing.release();
+        }
+    }
+
+    private static void assertMalformedSuggestionResponse(int start, int length, int count)
+    {
+        PacketBuffer buf = new PacketBuffer(Unpooled.buffer());
+        try
+        {
+            buf.writeVarInt(1);
+            buf.writeVarInt(start);
+            buf.writeVarInt(length);
+            buf.writeVarInt(count);
+            assertThrows(IllegalArgumentException.class,
+                    () -> new PacketSuggestionsResponse().fromBytes(buf));
+        }
+        finally
+        {
+            buf.release();
+        }
+    }
+
+    @Test
+    void suggestionResponseRoundTripPreservesRangeTextAndTooltip()
+    {
+        StringRange range = StringRange.between(0, 3);
+        Suggestions expected = new Suggestions(range,
+                List.of(new Suggestion(range, "day", new LiteralMessage("Daytime"))));
+        PacketBuffer buf = new PacketBuffer(Unpooled.buffer());
+        try
+        {
+            new PacketSuggestionsResponse(42, expected).toBytes(buf);
+            PacketSuggestionsResponse decoded = new PacketSuggestionsResponse();
+            decoded.fromBytes(buf);
+            assertEquals(42, decoded.getTransactionId());
+            assertEquals(range, decoded.getSuggestions().getRange());
+            assertEquals(1, decoded.getSuggestions().getList().size());
+            Suggestion suggestion = decoded.getSuggestions().getList().getFirst();
+            assertEquals("day", suggestion.getText());
+            assertEquals("Daytime", suggestion.getTooltip().getString());
+        }
+        finally
+        {
+            buf.release();
         }
     }
 

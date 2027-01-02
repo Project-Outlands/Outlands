@@ -168,6 +168,10 @@ public final class FontSelectionScreen extends GuiScreen {
         FontRenderers.LOG.error("Preview failed for {}: {}", role, selection.get(role), failure);
     }
 
+    static int previewLineHeight(FontRenderer font) {
+        return Math.max(1, Math.round(FontRenderers.lineHeight(font)));
+    }
+
     @Override public void drawScreen(int mouseX, int mouseY, float partialTicks) {
         drawDefaultBackground();
         int x = width / 2;
@@ -180,10 +184,11 @@ public final class FontSelectionScreen extends GuiScreen {
                     FontRenderer sample = FontRenderers.layoutVersion(active) == versions.getLong(role)
                             ? previews.getOrDefault(role, active) : active;
                     String text = I18n.format(role == FontRole.DEFAULT ? "outlands.font.sample" : "outlands.font.glyphs");
+                    int lineHeight = previewLineHeight(sample);
                     for (String line : sample.listFormattedStringToWidth(text, 288)) {
-                        if (y + sample.FONT_HEIGHT > height - 64) break;
+                        if (y + lineHeight > height - 64) break;
                         sample.drawString(line, x - 144, y, 0xffffff);
-                        y += Math.max(1, sample.FONT_HEIGHT) + 1;
+                        y += lineHeight + 1;
                     }
                 }
             } catch (RuntimeException | LinkageError failure) {

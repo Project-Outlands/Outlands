@@ -29,6 +29,13 @@ public record CompletionSnapshot(
         boolean ghostFromHistory
 )
 {
+    public CompletionSnapshot
+    {
+        highlightSpans = List.copyOf(highlightSpans);
+        usageHints = List.copyOf(usageHints);
+        suggestions = List.copyOf(suggestions);
+    }
+
     public static CompletionSnapshot empty(String rawInput, int cursor)
     {
         return new CompletionSnapshot(

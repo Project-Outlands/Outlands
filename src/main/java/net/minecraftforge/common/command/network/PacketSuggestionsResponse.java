@@ -20,6 +20,8 @@ import java.util.List;
  */
 public class PacketSuggestionsResponse implements IMessage
 {
+    private static final int MAX_SUGGESTIONS = 65536;
+
     private int transactionId;
     private Suggestions suggestions = Suggestions.empty().join();
 
@@ -48,14 +50,26 @@ public class PacketSuggestionsResponse implements IMessage
         this.transactionId = pb.readVarInt();
         int start = pb.readVarInt();
         int length = pb.readVarInt();
+        if (start < 0 || length < 0 || start > Integer.MAX_VALUE - length)
+        {
+            throw new IllegalArgumentException("Invalid suggestion range");
+        }
         StringRange range = StringRange.between(start, start + length);
         int count = pb.readVarInt();
+        if (count < 0 || count > MAX_SUGGESTIONS || count > pb.readableBytes() / 2)
+        {
+            throw new IllegalArgumentException("Invalid suggestion count: " + count);
+        }
         List<Suggestion> list = new ArrayList<>(Math.min(count, 2048));
         for (int i = 0; i < count; i++)
         {
             String text = pb.readString(32767);
             Message tooltip = pb.readBoolean() ? new LiteralMessage(pb.readString(32767)) : null;
             list.add(new Suggestion(range, text, tooltip));
+        }
+        if (pb.isReadable())
+        {
+            throw new IllegalArgumentException("Trailing suggestion response bytes");
         }
         this.suggestions = new Suggestions(range, list);
     }

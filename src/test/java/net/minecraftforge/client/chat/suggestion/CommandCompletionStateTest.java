@@ -1,5 +1,7 @@
 package net.minecraftforge.client.chat.suggestion;
 
+import com.mojang.brigadier.context.StringRange;
+import com.mojang.brigadier.suggestion.Suggestion;
 import net.minecraft.client.gui.FontRenderer;
 import net.minecraft.client.gui.GuiTextField;
 import net.minecraftforge.client.ClientCommandHandler;
@@ -15,6 +17,7 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class CommandCompletionStateTest
@@ -75,6 +78,28 @@ class CommandCompletionStateTest
     }
 
     @Test
+    void snapshotDefensivelyCopiesLists()
+    {
+        List<CompletionSnapshot.HighlightSpan> spans = new ArrayList<>();
+        spans.add(new CompletionSnapshot.HighlightSpan(0, 1, CompletionSnapshot.SpanKind.SLASH, 0));
+        List<String> hints = new ArrayList<>(List.of("hint"));
+        List<Suggestion> suggestions = new ArrayList<>(List.of(new Suggestion(StringRange.at(0), "day")));
+
+        CompletionSnapshot snapshot = new CompletionSnapshot(
+                "/time ", 6, true, false, "", spans, null, -1, hints, suggestions, -1, null, false);
+        spans.clear();
+        hints.clear();
+        suggestions.clear();
+
+        assertEquals(1, snapshot.highlightSpans().size());
+        assertEquals(List.of("hint"), snapshot.usageHints());
+        assertEquals(1, snapshot.suggestions().size());
+        assertThrows(UnsupportedOperationException.class, () -> snapshot.suggestions().clear());
+        assertThrows(UnsupportedOperationException.class, () -> snapshot.highlightSpans().clear());
+        assertThrows(UnsupportedOperationException.class, () -> snapshot.usageHints().clear());
+    }
+
+    @Test
     void prefixHistoryNavigationKeepsOriginalSearchPrefix() throws Exception
     {
         CommandHistory history = CommandHistory.getInstance();
@@ -89,6 +114,9 @@ class CommandCompletionStateTest
             CommandCompletionController controller = allocate(CommandCompletionController.class);
             CommandCompletionSession session = allocate(CommandCompletionSession.class);
             setField(CommandCompletionSession.class, session, "listeners", new ArrayList<>());
+            setField(CommandCompletionSession.class, session, "highlightSpans", new ArrayList<>());
+            setField(CommandCompletionSession.class, session, "usageHints", new ArrayList<>());
+            setField(CommandCompletionSession.class, session, "suggestions", new ArrayList<>());
             setField(CommandCompletionSession.class, session, "commandBlockMode", false);
 
             GuiTextField field = new GuiTextField(0, null, 0, 0, 100, 10);
@@ -177,6 +205,9 @@ class CommandCompletionStateTest
     {
         CommandCompletionSession session = allocate(CommandCompletionSession.class);
         setField(CommandCompletionSession.class, session, "listeners", new ArrayList<>());
+        setField(CommandCompletionSession.class, session, "highlightSpans", new ArrayList<>());
+        setField(CommandCompletionSession.class, session, "usageHints", new ArrayList<>());
+        setField(CommandCompletionSession.class, session, "suggestions", new ArrayList<>());
         session.hide();
         setField(CommandCompletionSession.class, session, "rawInput", "/time ");
         setField(CommandCompletionSession.class, session, "cursor", 6);
