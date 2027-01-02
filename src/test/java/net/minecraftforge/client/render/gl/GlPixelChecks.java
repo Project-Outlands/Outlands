@@ -1,5 +1,7 @@
 package net.minecraftforge.client.render.gl;
 
+import net.minecraft.client.renderer.block.model.IBakedModel;
+import net.minecraft.client.renderer.block.model.ItemCameraTransforms;
 import net.minecraft.client.renderer.texture.DynamicTexture;
 import net.minecraft.client.renderer.texture.TextureMap;
 import net.minecraft.client.renderer.vertex.DefaultVertexFormats;
@@ -25,12 +27,14 @@ import net.minecraftforge.client.render.api.TextureFormat;
 import net.minecraftforge.client.render.api.Topology;
 import net.minecraftforge.client.render.gui.GuiFrame;
 import net.minecraftforge.client.render.gui.GuiLayer;
+import net.minecraftforge.client.model.BakedModelWrapper;
 import net.minecraftforge.client.render.gui.GuiOffscreen;
 import net.minecraftforge.client.render.testing.ItemRenderFixture;
 import net.minecraftforge.client.render.vertex.ClipSpaces;
 import net.minecraftforge.client.render.vertex.FrameViews;
 import net.minecraftforge.client.render.vertex.VertexLayout;
 import net.minecraftforge.common.ForgeEarlyConfig;
+import org.apache.commons.lang3.tuple.Pair;
 import org.joml.Matrix4f;
 import org.lwjgl.opengl.Display;
 import org.lwjgl.opengl.DisplayMode;
@@ -123,6 +127,7 @@ public final class GlPixelChecks {
             System.out.println("PASS uniform declarations, inactive bindings and sealed replay");
             System.out.println("PASS pause-aware frame interpolation and live legacy timer");
             System.out.println("PASS GUI item depth and colour-only fallback");
+            System.out.println("PASS GUI item perspective: depth, built-in refusal and per-draw matrices");
             System.out.println(nativeSamplers ? "PASS external sampler isolation and restoration on both targets"
                     : "PASS texture defaults without sampler objects on both targets");
         } finally {
@@ -159,6 +164,7 @@ public final class GlPixelChecks {
             int windowFbo = glGetInteger(GL_DRAW_FRAMEBUFFER_BINDING);
             try (var depth = layer.offscreenWithDepth(SIZE, SIZE)) {
                 depthTarget(api, layer, item, flat, depth);
+                itemPerspective(item, layer, flat, depth);
             }
             if (glGetInteger(GL_DRAW_FRAMEBUFFER_BINDING) != windowFbo) throw new AssertionError("lost window target");
             item.register(solid);
@@ -187,11 +193,7 @@ public final class GlPixelChecks {
             first = depth.begin(16, 16);
         } catch (IllegalStateException unsupported) {
             // GL 2.1 without packed D32F/S8 may reject separate D32 + S8. No silent fallback to D24.
-            var gl = GL.getCapabilities();
-            if (gl.OpenGL30 || gl.GL_ARB_depth_buffer_float || !unsupported.getMessage().contains("DEPTH32")
-                    || !unsupported.getMessage().contains("0x" + Integer.toHexString(GL_FRAMEBUFFER_UNSUPPORTED))) {
-                throw unsupported;
-            }
+            if (!depthTargetRefused(unsupported)) throw unsupported;
             System.out.println("GUI item target explicitly refused: " + unsupported.getMessage());
             return;
         }
@@ -241,6 +243,90 @@ public final class GlPixelChecks {
             }
         } finally {
             glDepthMask(true);
+        }
+    }
+
+    /** A model that answers every perspective with another model and a translation along x. */
+    private static final class Perspective extends BakedModelWrapper<IBakedModel> {
+        private final IBakedModel answer;
+        private float x;
+
+        Perspective(IBakedModel inner, IBakedModel answer) {
+            super(inner);
+            this.answer = answer;
+        }
+
+        @Override
+        public Pair<? extends IBakedModel, javax.vecmath.Matrix4f> handlePerspective(
+                ItemCameraTransforms.TransformType type) {
+            javax.vecmath.Matrix4f matrix = new javax.vecmath.Matrix4f();
+            matrix.setIdentity();
+            matrix.m03 = x;
+            return Pair.of(answer, matrix);
+        }
+    }
+
+    /** Whether an offscreen depth scope was refused for exactly the reason a 2.1 context without packed depth may. */
+    private static boolean depthTargetRefused(IllegalStateException unsupported) {
+        var gl = GL.getCapabilities();
+        return !(gl.OpenGL30 || gl.GL_ARB_depth_buffer_float) && unsupported.getMessage().contains("DEPTH32")
+                && unsupported.getMessage().contains("0x" + Integer.toHexString(GL_FRAMEBUFFER_UNSUPPORTED));
+    }
+
+    /**
+     * The model a perspective answers with decides depth and built-in refusal, and its matrix belongs to one draw:
+     * a cached mesh must not keep the matrix an earlier draw asked for.
+     */
+    private static void itemPerspective(ItemRenderFixture item, GuiLayer layer, GuiOffscreen flat, GuiOffscreen depth) {
+        var red = item.quad(0, 0.75f, 0xFF0000FF);
+        var green = item.quad(0, 0.25f, 0xFF00FF00);
+        IBakedModel solid = item.model(true, red, green);
+        item.register(new Perspective(item.model(false, red), solid));
+        clear();
+        glClearDepth(1);
+        glClear(GL_DEPTH_BUFFER_BIT);
+        try (var window = layer.begin(16, 16)) {
+            expectIcon("perspective 3D window", window.canvas().item(item.stack, 0, 0, 1), true, 0xFF0000);
+        }
+        clear();
+        try (var color = flat.begin(16, 16)) {
+            expectIcon("perspective 3D colour only", color.canvas().item(item.stack, 0, 0, 1), false, BLACK);
+        }
+        try (var deep = depth.begin(16, 16)) {
+            expectIcon("perspective 3D DEPTH32", deep.canvas().item(item.stack, 0, 0, 1), true, 0xFF0000);
+        } catch (IllegalStateException unsupported) {
+            if (!depthTargetRefused(unsupported)) throw unsupported;
+            System.out.println("GUI item target explicitly refused: " + unsupported.getMessage());
+        }
+        item.register(new Perspective(solid, item.model(false, green)));
+        clear();
+        try (var color = flat.begin(16, 16)) {
+            expectIcon("perspective 2D colour only", color.canvas().item(item.stack, 0, 0, 1), true, 0x00FF00);
+        }
+        item.register(new Perspective(item.model(false, red), new BakedModelWrapper<>(item.model(false, red)) {
+            @Override public boolean isBuiltInRenderer() { return true; }
+        }));
+        clear();
+        try (var window = layer.begin(16, 16)) {
+            expectIcon("perspective built-in", window.canvas().item(item.stack, 0, 0, 1), false, BLACK);
+        }
+        Perspective moving = new Perspective(item.model(false, red), item.model(false, red));
+        item.register(moving);
+        clear();
+        try (var window = layer.begin(16, 16)) {
+            window.canvas().item(item.stack, 0, 0, 1);
+        }
+        int centre = rgb(SIZE / 2);
+        moving.x = 0.75f; // three quarters of an icon to the right, with the mesh of the first draw still cached
+        clear();
+        try (var window = layer.begin(16, 16)) {
+            window.canvas().item(item.stack, 0, 0, 1);
+        }
+        int vacated = rgb(SIZE / 2), arrived = rgb(SIZE - 4);
+        System.out.printf("GUI item perspective matrix: centre RGB=%06x, then vacated RGB=%06x and shifted RGB=%06x%n",
+                centre, vacated, arrived);
+        if (centre != 0xFF0000 || vacated != BLACK || arrived != 0xFF0000) {
+            throw new AssertionError("a cached item mesh kept the perspective matrix of an earlier draw");
         }
     }
 

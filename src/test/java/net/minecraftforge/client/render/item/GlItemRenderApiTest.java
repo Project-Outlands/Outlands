@@ -12,7 +12,9 @@ import net.minecraft.init.Items;
 import net.minecraft.item.ItemStack;
 import net.minecraft.util.ResourceLocation;
 import net.minecraft.world.World;
+import net.minecraftforge.client.model.BakedModelWrapper;
 import net.minecraftforge.client.render.api.CapabilityGroup;
+import net.minecraftforge.client.render.api.Depth;
 import net.minecraftforge.client.render.api.DrawCall;
 import net.minecraftforge.client.render.api.Mesh;
 import net.minecraftforge.client.render.api.Pass;
@@ -26,6 +28,7 @@ import net.minecraftforge.client.render.testing.ItemRenderFixture;
 import net.minecraftforge.client.render.testing.RecordingRenderApi;
 import net.minecraftforge.common.model.TRSRTransformation;
 import net.minecraftforge.fml.common.registry.ForgeTestRunner;
+import org.apache.commons.lang3.tuple.Pair;
 import org.joml.Matrix4f;
 import org.joml.Vector4f;
 import org.junit.Test;
@@ -187,6 +190,104 @@ public class GlItemRenderApiTest {
     }
 
     @Test
+    public void aPerspectiveThatAnswersWithA3DModelIsDeclinedBeforeBuildingAMeshOnAColourOnlyTarget() throws Exception {
+        try (Fixture fixture = new Fixture();
+             Texture color = fixture.api.texture(TextureDesc.of(16, 16, TextureFormat.RGBA8_UNORM));
+             Target target = fixture.api.target(TargetDesc.color(color));
+             Pass pass = fixture.api.pass(PassDesc.clearing(target, color, 0, 0, 0, 0, null))) {
+            Fixture.Answering flat = fixture.answering(fixture.leaf(0.0f),
+                    fixture.model(true, fixture.quad(2.0f, 0.75f, -1), fixture.quad(4.0f, 0.25f, -1)));
+            fixture.register(flat);
+
+            assertFalse(fixture.effect.drawGui(pass, fixture.stack, 16, 16, 0, 0, 1, null));
+            assertEquals(1, flat.perspectives);
+            assertTrue(fixture.api.meshes.isEmpty());
+            assertTrue(fixture.api.draws.isEmpty());
+        }
+    }
+
+    @Test
+    public void theModelAPerspectiveAnswersWithSuppliesTheQuadsAndTheDepthMode() throws Exception {
+        try (Fixture fixture = new Fixture()) {
+            Fixture.Answering flat = fixture.answering(fixture.leaf(0.0f),
+                    fixture.model(true, fixture.quad(2.0f, 0.75f, -1), fixture.quad(4.0f, 0.25f, -1)));
+            fixture.register(flat);
+
+            assertTrue(fixture.effect.drawGui(fixture.pass, fixture.stack, 16, 16, 0, 0, 1, null));
+            assertEquals(Depth.READ_WRITE, fixture.api.draws.getLast().call().depth());
+            assertEquals(2.0f, fixture.submittedX());
+
+            Fixture.Answering solid = fixture.answering(fixture.model(true, fixture.quad(0.0f, 0.5f, -1)),
+                    fixture.leaf(6.0f));
+            fixture.register(solid);
+
+            assertTrue(fixture.effect.drawGui(fixture.pass, fixture.stack, 16, 16, 0, 0, 1, null));
+            assertEquals(Depth.OFF, fixture.api.draws.getLast().call().depth());
+            assertEquals(6.0f, fixture.submittedX());
+        }
+    }
+
+    @Test
+    public void aPerspectiveThatAnswersWithABuiltInRendererIsDeclined() throws Exception {
+        try (Fixture fixture = new Fixture()) {
+            Fixture.Answering answering = fixture.answering(fixture.leaf(0.0f),
+                    new BakedModelWrapper<>(fixture.leaf(2.0f)) {
+                        @Override public boolean isBuiltInRenderer() { return true; }
+                    });
+            fixture.register(answering);
+
+            assertTrue(fixture.effect.canRender(fixture.stack, null, null), "the item's own model is not built-in");
+            assertEquals(0, answering.perspectives, "canRender asks for no perspective");
+            assertFalse(fixture.effect.drawGui(fixture.pass, fixture.stack, 16, 16, 0, 0, 1, null));
+            assertFalse(fixture.effect.drawWorld(fixture.pass, fixture.stack, Fixture.IDENTITY, Fixture.IDENTITY,
+                    ItemCameraTransforms.TransformType.GROUND, null, null));
+            assertEquals(2, answering.perspectives);
+            assertTrue(fixture.api.meshes.isEmpty());
+            assertTrue(fixture.api.draws.isEmpty());
+        }
+    }
+
+    @Test
+    public void everyDrawAsksForThePerspectiveAndItsMatrixIsNeverCachedWithTheMesh() throws Exception {
+        try (Fixture fixture = new Fixture()) {
+            Fixture.Answering answering = fixture.answering(fixture.leaf(0.0f), fixture.leaf(2.0f));
+            fixture.register(answering);
+            EntityLivingBase holder = new EntityArmorStand(null);
+
+            assertEquals(2.0f, fixture.draw(holder));
+            answering.x = 3.0f;
+            assertEquals(2.0f, fixture.draw(holder));
+
+            assertEquals(2, answering.perspectives);
+            assertEquals(1, fixture.api.meshes.size(), "one stable answer keeps one mesh");
+            assertEquals(0, fixture.api.meshes.getFirst().closes);
+            assertEquals(-0.5f, modelX(fixture.api.draws.get(0)), 0.0001f);
+            assertEquals(2.5f, modelX(fixture.api.draws.get(1)), 0.0001f);
+
+            fixture.effect.onResourceManagerReload(fixture.resources);
+            assertEquals(1, fixture.api.meshes.getFirst().closes);
+            assertEquals(2.0f, fixture.draw(holder));
+            assertEquals(2, fixture.api.meshes.size());
+            assertEquals(0, fixture.api.meshes.getLast().closes);
+        }
+    }
+
+    @Test
+    public void aDifferentModelThePerspectiveAnswersWithIsNeverServedFromTheCache() throws Exception {
+        try (Fixture fixture = new Fixture()) {
+            Fixture.Answering answering = fixture.answering(fixture.leaf(0.0f), fixture.leaf(2.0f));
+            fixture.register(answering);
+            EntityLivingBase holder = new EntityArmorStand(null);
+            assertEquals(2.0f, fixture.draw(holder));
+
+            // Same item, metadata, NBT, transform and wrapper; another model object answers the perspective.
+            answering.answer = fixture.leaf(4.0f);
+            assertEquals(4.0f, fixture.draw(holder));
+            assertEquals(2, fixture.api.meshes.size());
+        }
+    }
+
+    @Test
     public void aFailedDrawReleasesAMeshThatIsNotCached() throws Exception {
         RecordingRenderApi failing = new RecordingRenderApi(CapabilityGroup.CORE, CapabilityGroup.ITEM_EFFECT,
                 CapabilityGroup.VANILLA_TEXTURES) {
@@ -200,6 +301,11 @@ public class GlItemRenderApiTest {
             assertEquals(1, failing.meshes.size());
             assertEquals(1, failing.meshes.getFirst().closes);
         }
+    }
+
+    /** The x translation of the model matrix one recorded draw submitted. */
+    private static float modelX(RecordingRenderApi.RecordedDraw draw) {
+        return ((float[]) draw.uniforms().get("uModel"))[12];
     }
 
     private static void assertPoint(Matrix4f matrix, float x, float y, float z,
@@ -231,6 +337,39 @@ public class GlItemRenderApiTest {
 
         IBakedModel leaf(float x) {
             return model(false, quad(x, 0.5f, -1));
+        }
+
+        /** A model that answers every perspective with a chosen model and a translation along x. */
+        static final class Answering extends BakedModelWrapper<IBakedModel> {
+            IBakedModel answer;
+            float x;
+            int perspectives;
+
+            Answering(IBakedModel inner, IBakedModel answer) {
+                super(inner);
+                this.answer = answer;
+            }
+
+            @Override
+            public Pair<? extends IBakedModel, javax.vecmath.Matrix4f> handlePerspective(
+                    ItemCameraTransforms.TransformType type) {
+                perspectives++;
+                javax.vecmath.Matrix4f matrix = new javax.vecmath.Matrix4f();
+                matrix.setIdentity();
+                matrix.m03 = x;
+                return Pair.of(answer, matrix);
+            }
+        }
+
+        Answering answering(IBakedModel inner, IBakedModel answer) {
+            return new Answering(inner, answer);
+        }
+
+        /** The first x coordinate of the mesh the last draw actually submitted. */
+        float submittedX() {
+            Mesh submitted = api.draws.getLast().call().mesh();
+            byte[] vertices = ((RecordingRenderApi.RecordingMesh) submitted).uploads.getFirst();
+            return ByteBuffer.wrap(vertices).order(ByteOrder.nativeOrder()).getFloat(0);
         }
 
         /** A model whose override list resolves to another model for one holder, whatever entries it reports. */

@@ -38,7 +38,10 @@ public interface ItemRenderApi {
      */
     boolean isAvailable();
 
-    /** Whether the stack's model is supported. This does not check the destination of a later draw. */
+    /**
+     * Whether the stack's own model is supported. This does not check the destination of a later draw, and it does
+     * not ask the model for a perspective: a draw can still decline the item for its transform or its target.
+     */
     boolean canRender(ItemStack stack, @Nullable World world, @Nullable EntityLivingBase entity);
 
     /** Draws immediately into the current target. Returns false when the caller should use its fallback. */
@@ -65,8 +68,8 @@ public interface ItemRenderApi {
     /**
      * Submits the GUI item to the caller's pass without closing it, or draws immediately if null. Position and
      * GUI dimensions are logical; the optional scissor is in pixels from the top left of the pass viewport.
-     * Returns false without submitting the icon if the effect declines the item or the selected model is 3D
-     * and {@link Pass#hasDepth()} is false. Flat icons do not need a depth attachment.
+     * Returns false without submitting the icon if the effect declines the item or the model the perspective
+     * selected is 3D and {@link Pass#hasDepth()} is false. Flat icons do not need a depth attachment.
      */
     boolean drawGui(@Nullable Pass pass, ItemStack stack, int guiWidth, int guiHeight, float x, float y, float scale,
                     @Nullable Rect scissor);

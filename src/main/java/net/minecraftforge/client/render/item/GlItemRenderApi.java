@@ -57,10 +57,11 @@ import java.util.concurrent.atomic.AtomicBoolean;
 /**
  * GL implementation of the built-in item effect. The shader is an implementation detail of this backend.
  *
- * <p><b>What is cached, and what is not.</b> A mesh is cached per item, damage value, NBT, transform and model
- * object - but only when the item's own model carries vanilla's empty override list and the override resolution
- * returned that same object. Anything else can depend on who holds the stack and which world it is in, whatever
- * the selected model reports about itself, so its mesh is rebuilt for each draw and released afterwards.</p>
+ * <p><b>What is cached, and what is not.</b> A mesh is cached per item, damage value, NBT, transform and the model
+ * object the perspective returned - but only when the item's own model carries vanilla's empty override list and
+ * the override resolution returned that same object. Anything else can depend on who holds the stack and which world
+ * it is in, whatever the selected model reports about itself, so its mesh is rebuilt for each draw and released
+ * afterwards. The perspective's matrix is never cached: every draw asks for it, including a cache hit.</p>
  *
  * <p><b>Lighting.</b> The effect lights a world item with a fixed directional term rather than the lightmap, and a GUI
  * item unlit. That is the current shader's simplification, not part of the effect's contract.</p>
@@ -93,7 +94,10 @@ public final class GlItemRenderApi implements ItemRenderApi, IResourceManagerRel
 
     @Override
     public boolean canRender(ItemStack stack, @Nullable World world, @Nullable EntityLivingBase entity) {
-        return select(stack, world, entity) != null;
+        Selection selection = select(stack, world, entity);
+        // No transform and no destination are known here: a perspective can still answer with a built-in renderer,
+        // and a 3D icon can still meet a target without depth. Only a draw settles those.
+        return selection != null && !selection.model().isBuiltInRenderer();
     }
 
     /** The item's own model and the one its overrides selected for this holder and world. */
@@ -107,22 +111,50 @@ public final class GlItemRenderApi implements ItemRenderApi, IResourceManagerRel
         }
     }
 
-    /** Selects the model once per draw; null declines the item. The draw then builds the mesh for that model. */
+    /** What one draw works with: the selection, the model the requested perspective returned, and its matrix. */
+    private record Placed(Selection selection, ItemCameraTransforms.TransformType transform,
+                          IBakedModel model, Matrix4f perspective) {}
+
+    /** Selects the model once; null declines the item. */
     private @Nullable Selection select(ItemStack stack, @Nullable World world, @Nullable EntityLivingBase entity) {
         if (!isAvailable() || stack == null || stack.isEmpty() || stack.hasEffect()) return null;
         try {
             RenderItem renderItem = Minecraft.getMinecraft().getRenderItem();
             IBakedModel original = renderItem.getItemModelMesher().getItemModel(stack);
             IBakedModel model = renderItem.getItemModelWithOverrides(stack, world, entity);
-            return model == null || model.isBuiltInRenderer() ? null : new Selection(original, model);
+            return model == null ? null : new Selection(original, model);
         } catch (Throwable failure) {
-            // Falling back to the legacy renderer is the right answer; doing it silently is not, because the mod then
-            // sees an item that renders through the old path with no hint as to why.
-            if (REPORTED_LOOKUP_FAILURE.compareAndSet(false, true)) {
-                LOGGER.warn("the built-in item effect could not read an item model and fell back to the legacy"
-                        + " renderer; further failures of this kind are silent", failure);
-            }
+            reportLookupFailure(failure);
             return null;
+        }
+    }
+
+    /**
+     * Asks the selected model for the requested perspective - once per draw, and on a cache hit as well. Null
+     * declines the item. The returned model is the one whose quads are drawn, and the one every decision about this
+     * draw is made on: a perspective that swaps in another model cannot smuggle 3D quads past a colour-only target,
+     * or a built-in renderer past the effect.
+     */
+    private @Nullable Placed place(@Nullable Selection selection, ItemCameraTransforms.TransformType transform) {
+        if (selection == null) return null;
+        try {
+            Pair<? extends IBakedModel, javax.vecmath.Matrix4f> pair = selection.model().handlePerspective(transform);
+            IBakedModel model = pair == null ? null : pair.getLeft();
+            if (model == null || model.isBuiltInRenderer()) return null;
+            Matrix4f perspective = pair.getRight() == null ? new Matrix4f() : toJoml(pair.getRight());
+            return new Placed(selection, transform, model, perspective);
+        } catch (Throwable failure) {
+            reportLookupFailure(failure);
+            return null;
+        }
+    }
+
+    /** Falling back to the legacy renderer is the right answer; doing it silently is not. */
+    private static void reportLookupFailure(Throwable failure) {
+        // The mod would otherwise see an item that renders through the old path with no hint as to why.
+        if (REPORTED_LOOKUP_FAILURE.compareAndSet(false, true)) {
+            LOGGER.warn("the built-in item effect could not read an item model and fell back to the legacy"
+                    + " renderer; further failures of this kind are silent", failure);
         }
     }
 
@@ -130,10 +162,10 @@ public final class GlItemRenderApi implements ItemRenderApi, IResourceManagerRel
     public boolean drawWorld(@Nullable Pass pass, ItemStack stack, Matrix4fc viewProjection, Matrix4fc model,
                              ItemCameraTransforms.TransformType transform, @Nullable World world,
                              @Nullable EntityLivingBase entity) {
-        Selection selection = select(stack, world, entity);
-        if (selection == null) return false;
-        Entry entry = mesh(selection, stack, transform);
-        modelView.set(model).mul(entry.perspective()).translate(-0.5f, -0.5f, -0.5f);
+        Placed placed = place(select(stack, world, entity), transform);
+        if (placed == null) return false;
+        Entry entry = mesh(placed, stack);
+        modelView.set(model).mul(placed.perspective()).translate(-0.5f, -0.5f, -0.5f);
         this.viewProjection.set(viewProjection).mul(modelView);
         draw(pass, entry, this.viewProjection, modelView, Depth.READ_WRITE, 0.0f, null);
         return true;
@@ -142,21 +174,22 @@ public final class GlItemRenderApi implements ItemRenderApi, IResourceManagerRel
     @Override
     public boolean drawGui(@Nullable Pass pass, ItemStack stack, int guiWidth, int guiHeight, float x, float y, float scale,
                            @Nullable Rect scissor) {
+        if (guiWidth <= 0 || guiHeight <= 0) return false;
         // Vanilla asks for a GUI model with no world and no holder, and an override that depends on either would give
         // a different model than the one the legacy path draws.
-        Selection selection = select(stack, null, null);
-        if (selection == null || guiWidth <= 0 || guiHeight <= 0) return false;
+        Placed placed = place(select(stack, null, null), ItemCameraTransforms.TransformType.GUI);
+        if (placed == null) return false;
         // Query and draw through the same pass. Only the implicit current pass belongs to us.
         try (Pass current = pass == null ? api.pass(PassDesc.current()) : null) {
             Pass destination = pass == null ? current : pass;
-            boolean gui3d = selection.model().isGui3d();
+            boolean gui3d = placed.model().isGui3d();
             if (gui3d && !destination.hasDepth()) return false;
 
-            Entry entry = mesh(selection, stack, ItemCameraTransforms.TransformType.GUI);
+            Entry entry = mesh(placed, stack);
             guiProjection(guiWidth, guiHeight, guiProjection);
             guiModel.identity().translate(x, y, -1900.0f).scale(scale, scale, 1.0f)
                     .translate(8.0f, 8.0f, 0.0f).scale(1.0f, -1.0f, 1.0f).scale(16.0f, 16.0f, 16.0f)
-                    .mul(entry.perspective()).translate(-0.5f, -0.5f, -0.5f);
+                    .mul(placed.perspective()).translate(-0.5f, -0.5f, -0.5f);
             viewProjection.set(guiProjection).mul(guiModel);
             draw(destination, entry, viewProjection, guiModel, gui3d ? Depth.READ_WRITE : Depth.OFF, 1.0f, scissor);
             return true;
@@ -193,19 +226,17 @@ public final class GlItemRenderApi implements ItemRenderApi, IResourceManagerRel
         }
     }
 
-    private Entry mesh(Selection selection, ItemStack stack, ItemCameraTransforms.TransformType transform) {
+    private Entry mesh(Placed placed, ItemStack stack) {
         ensureRegistered();
-        IBakedModel model = selection.model();
-        ItemKey key = selection.cacheable()
-                ? new ItemKey(stack.getItem(), stack.getMetadata(), tagKey(stack), transform, model) : null;
+        // The key names the model whose quads the mesh holds; the matrix that placed it is not part of it.
+        ItemKey key = placed.selection().cacheable()
+                ? new ItemKey(stack.getItem(), stack.getMetadata(), tagKey(stack), placed.transform(), placed.model())
+                : null;
         Entry cached = key == null ? null : cache.get(key);
         if (cached != null) return cached;
 
-        Pair<? extends IBakedModel, javax.vecmath.Matrix4f> pair = model.handlePerspective(transform);
-        IBakedModel transformed = pair.getLeft();
-        Matrix4f perspective = pair.getRight() == null ? new Matrix4f() : toJoml(pair.getRight());
-        Mesh mesh = buildMesh(transformed, stack);
-        Entry entry = new Entry(mesh, perspective, key != null);
+        Mesh mesh = buildMesh(placed.model(), stack);
+        Entry entry = new Entry(mesh, key != null);
         if (key != null) cache.put(key, entry);
         return entry;
     }
@@ -395,7 +426,7 @@ public final class GlItemRenderApi implements ItemRenderApi, IResourceManagerRel
         }
     }
 
-    private record Entry(Mesh mesh, Matrix4f perspective, boolean cached) {}
+    private record Entry(Mesh mesh, boolean cached) {}
 
     private static final class ItemMeshCache {
         private final LinkedHashMap<ItemKey, Entry> entries = new LinkedHashMap<>(16, 0.75f, true) {
