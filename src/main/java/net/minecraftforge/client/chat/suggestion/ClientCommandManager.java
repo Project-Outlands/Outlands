@@ -18,6 +18,8 @@ import net.minecraft.util.ResourceLocation;
 import net.minecraft.util.SoundEvent;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.RayTraceResult;
+import net.minecraft.util.math.Vec2f;
+import net.minecraft.util.math.Vec3d;
 import net.minecraftforge.client.ClientCommandHandler;
 import net.minecraftforge.client.event.RegisterClientCommandSchemasEvent;
 import net.minecraftforge.client.event.RegisterClientCommandsEvent;
@@ -510,9 +512,9 @@ public final class ClientCommandManager
     }
 
     /**
-     * Client-side {@link ISuggestionProvider} backed by live {@link Minecraft} state.
+     * Client-side {@link CommandSource} backed by live {@link Minecraft} state.
      */
-    public static final class ClientSuggestionProvider implements ISuggestionProvider
+    public static final class ClientSuggestionProvider extends CommandSource
     {
         private final ClientCommandManager manager;
         @Nullable
@@ -520,8 +522,25 @@ public final class ClientCommandManager
 
         ClientSuggestionProvider(ClientCommandManager manager, @Nullable BlockPos targetPos)
         {
+            this(manager, targetPos, Minecraft.getMinecraft());
+        }
+
+        private ClientSuggestionProvider(ClientCommandManager manager, @Nullable BlockPos targetPos, Minecraft mc)
+        {
+            super(mc.player, mc.getIntegratedServer(), mc.world, position(mc), rotation(mc), mc.player,
+                    Commands.LEVEL_OWNERS, false);
             this.manager = manager;
             this.targetPos = targetPos;
+        }
+
+        private static Vec3d position(Minecraft mc)
+        {
+            return mc.player != null ? mc.player.getPositionVector() : Vec3d.ZERO;
+        }
+
+        private static Vec2f rotation(Minecraft mc)
+        {
+            return mc.player != null ? new Vec2f(mc.player.rotationPitch, mc.player.rotationYaw) : Vec2f.ZERO;
         }
 
         @Override
