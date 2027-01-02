@@ -14,7 +14,11 @@ import java.util.List;
 /**
  * GuiResponder for the {@link GuiTextField} in {@link GuiChat}
  * so that text changes fire completion requests while command completion is enabled.
+ *
+ * @deprecated Superseded by {@link CommandCompletionController} and {@link CommandCompletionSession}.
+ * Retained for binary compatibility.
  */
+@Deprecated
 public class SuggestionUpdater implements GuiPageButtonList.GuiResponder {
 
     private final SuggestionList suggestionList;

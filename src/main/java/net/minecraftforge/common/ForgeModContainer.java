@@ -652,6 +652,12 @@ public class ForgeModContainer extends DummyModContainer implements WorldAccessC
 
         NetworkRegistry.INSTANCE.register(this, this.getClass(), "*", evt.getASMHarvestedData());
         ForgeNetworkHandler.registerChannel(this, evt.getSide());
+        net.minecraftforge.common.command.network.CommandNetworkHandler.register();
+        MinecraftForge.EVENT_BUS.register(new net.minecraftforge.common.command.ServerCommandBridge.SyncListener());
+        if (evt.getSide() == Side.CLIENT)
+        {
+            net.minecraftforge.client.chat.suggestion.ClientCommandManager.getInstance().initListeners();
+        }
         ConfigManager.sync(this.getModId(), Config.Type.INSTANCE);
         MinecraftForge.EVENT_BUS.register(this);
     }

@@ -63,10 +63,17 @@ final class SwitchingFontRenderer extends FontRenderer implements AutoCloseable 
 
     @Override public int getStringWidth(String text) { return current().getStringWidth(text); }
     @Override public int getCharWidth(char ch) { return current().getCharWidth(ch); }
+    @Override public int sizeStringToWidth(String text, int width) { return current().sizeStringToWidth(text, width); }
+    @Override public String wrapFormattedStringToWidth(String text, int width) { return current().wrapFormattedStringToWidth(text, width); }
     @Override public int getWordWrappedHeight(String text, int width) { return current().getWordWrappedHeight(text, width); }
     @Override public List<String> listFormattedStringToWidth(String text, int width) { return current().listFormattedStringToWidth(text, width); }
     @Override public String trimStringToWidth(String text, int width) { return current().trimStringToWidth(text, width); }
     @Override public String trimStringToWidth(String text, int width, boolean reverse) { return current().trimStringToWidth(text, width, reverse); }
+    @Override public int getFormattingColor(int index) { return current().getFormattingColor(index); }
+    @Override public int[] copyFormattingColors() { return current().copyFormattingColors(); }
+    @Override public void setFormattingColor(int index, int rgb) { current().setFormattingColor(index, rgb); }
+    @Override public void setFormattingColors(int[] colors) { current().setFormattingColors(colors); }
+    @Override public void resetFormattingColors() { current().resetFormattingColors(); }
     @Override public int getColorCode(char ch) { return current().getColorCode(ch); }
     @Override public boolean getUnicodeFlag() { return current.getUnicodeFlag(); }
     @Override public boolean getBidiFlag() { return current.getBidiFlag(); }

@@ -19,6 +19,20 @@ class FontChangeTest {
     private final ResourceLocation second = new ResourceLocation("test", "second");
     private final EnumMap<FontRole, ResourceLocation> saved = new EnumMap<>(FontRole.class);
 
+    @Test void defaultsAreStableAndExplicitUnchangedSelectionPersists() throws IOException {
+        var a = new FontRenderers.Candidate(first, 10);
+        var b = new FontRenderers.Candidate(second, 10);
+        assertEquals(a, FontRenderers.Candidate.preferred(b, a));
+        assertEquals(a, FontRenderers.Candidate.preferred(a, b));
+        assertEquals(b, FontRenderers.Candidate.preferred(new FontRenderers.Candidate(first, 1), b));
+        Path file = directory.resolve("fonts.properties");
+        var active = new EnumMap<FontRole, ResourceLocation>(FontRole.class);
+        active.put(FontRole.DEFAULT, first);
+        FontChange.apply(Map.of(FontRole.DEFAULT, first), active, saved, file,
+                (role, id) -> id, (role, id) -> fail(), unused -> fail());
+        assertEquals(active, FontPreferences.load(file));
+    }
+
     @Test void failedSecondCandidateReleasesFirstAndKeepsSavedChoices() throws IOException {
         Path file = directory.resolve("fonts.properties");
         saved.put(FontRole.DEFAULT, first);

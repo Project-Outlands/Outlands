@@ -1,6 +1,19 @@
 --- before/net/minecraft/command/CommandHandler.java
 +++ after/net/minecraft/command/CommandHandler.java
-@@ -51,6 +51,17 @@
+@@ -35,6 +35,12 @@
+ 
+         String[] astring = rawCommand.split(" ");
+         String s = astring[0];
++        if (net.minecraftforge.common.command.ServerCommandBridge.isNativeBrigadierCommand(this.getServer(), s))
++        {
++            int count = net.minecraftforge.common.command.ServerCommandBridge.executeNative(this.getServer(), sender, rawCommand);
++            sender.setCommandStat(CommandResultStats.Type.SUCCESS_COUNT, count);
++            return count;
++        }
+         astring = dropFirstString(astring);
+         ICommand icommand = this.commandMap.get(s);
+         int i = 0;
+@@ -51,6 +57,17 @@
              }
              else if (icommand.checkPermission(this.getServer(), sender))
              {
@@ -18,3 +31,11 @@
                  if (j > -1)
                  {
                      List<Entity> list = EntitySelector.matchEntities(sender, astring[j], Entity.class);
+@@ -151,6 +168,7 @@
+             }
+         }
+ 
++        net.minecraftforge.common.command.ServerCommandBridge.onLegacyCommandRegistered(this.getServer(), command);
+         return command;
+     }
+ 

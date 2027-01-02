@@ -108,6 +108,16 @@ public final class TextInputArea {
             Math.round(guiWidth * windowScale), Math.round(guiHeight * windowScale), Math.round(guiCursor * windowScale));
     }
 
+    /** Custom field renderers supply the visible line and caret offset in scaled GUI coordinates. */
+    public static void update(GuiTextField field, int x, int y, int width, int height, int caret) {
+        if (field == null || !field.isFocused() || !field.getVisible() || !field.isEnabled()
+                || !Display.isCreated() || width <= 0 || height <= 0) return;
+        TextFieldHandler.setFocusedTextField(field);
+        float scale = new ScaledResolution(Minecraft.getMinecraft()).getScaleFactor() / Display.getPixelScaleFactor();
+        publishIfChanged(Math.round(x * scale), Math.round(y * scale), Math.round(width * scale),
+                Math.round(height * scale), Math.round(Math.clamp(caret, 0, width) * scale));
+    }
+
     private static void publishIfChanged(int x, int y, int width, int height, int cursor) {
         if (x == lastX && y == lastY && width == lastWidth && height == lastHeight && cursor == lastCursor) {
             return;

@@ -61,6 +61,16 @@ public class ClientCommandHandler extends CommandHandler
     {
         message = message.trim();
 
+        if (!message.isEmpty() && message.startsWith("/"))
+        {
+            net.minecraftforge.client.chat.suggestion.CommandHistory.getInstance().record(message);
+        }
+
+        if (net.minecraftforge.client.chat.suggestion.ClientCommandManager.getInstance().tryExecuteClientCommand(message))
+        {
+            return 1;
+        }
+
         boolean usedSlash = message.startsWith("/");
         if (usedSlash)
         {
