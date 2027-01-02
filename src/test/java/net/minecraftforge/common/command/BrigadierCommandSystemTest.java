@@ -11,12 +11,17 @@ import io.netty.buffer.Unpooled;
 import net.minecraft.command.CommandBase;
 import net.minecraft.command.ICommand;
 import net.minecraft.command.ICommandSender;
+import net.minecraft.entity.player.EntityPlayerMP;
 import net.minecraft.network.PacketBuffer;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.integrated.IntegratedServer;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Vec2f;
 import net.minecraft.util.math.Vec3d;
 import net.minecraft.util.text.ITextComponent;
+import net.minecraft.world.World;
+import net.minecraft.world.WorldServer;
+import net.minecraft.world.storage.WorldInfo;
 import net.minecraftforge.client.chat.suggestion.CommandHistory;
 import net.minecraftforge.client.chat.suggestion.ManCommand;
 import net.minecraftforge.common.ForgeEarlyConfig;
@@ -31,8 +36,10 @@ import net.minecraftforge.event.RegisterCommandSchemasEvent;
 import net.minecraftforge.server.command.CommandTreeBase;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import sun.misc.Unsafe;
 
 import javax.annotation.Nullable;
+import java.lang.reflect.Field;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -47,7 +54,42 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class BrigadierCommandSystemTest
 {
+    private static final Unsafe UNSAFE = getUnsafe();
+
     enum TestMode { ALPHA, BETA, GAMMA }
+
+    private static Unsafe getUnsafe()
+    {
+        try
+        {
+            Field field = Unsafe.class.getDeclaredField("theUnsafe");
+            field.setAccessible(true);
+            return (Unsafe) field.get(null);
+        }
+        catch (ReflectiveOperationException failure)
+        {
+            throw new ExceptionInInitializerError(failure);
+        }
+    }
+
+    private static <T> T allocate(Class<T> type)
+    {
+        try
+        {
+            return type.cast(UNSAFE.allocateInstance(type));
+        }
+        catch (InstantiationException failure)
+        {
+            throw new RuntimeException(failure);
+        }
+    }
+
+    private static void setField(Class<?> owner, Object target, String name, Object value) throws ReflectiveOperationException
+    {
+        Field field = owner.getDeclaredField(name);
+        field.setAccessible(true);
+        field.set(target, value);
+    }
 
     private static CommandSource dummySource(int permLevel, List<String> capturedMessages)
     {
@@ -60,6 +102,28 @@ class BrigadierCommandSystemTest
             @Override public void sendMessage(ITextComponent component) { capturedMessages.add(component.getUnformattedText()); }
         };
         return new CommandSource(sender, null, null, Vec3d.ZERO, Vec2f.ZERO, null, permLevel, false);
+    }
+
+    @Test
+    void integratedServerCheatFlagDoesNotGrantOwnerPermissions() throws Exception
+    {
+        IntegratedServer server = allocate(IntegratedServer.class);
+        setField(MinecraftServer.class, server, "serverOwner", "host");
+        WorldServer world = allocate(WorldServer.class);
+        setField(World.class, world, "worldInfo", new CheatsWorldInfo());
+        server.worlds = new WorldServer[] { world };
+
+        ProbePlayerMP player = allocate(ProbePlayerMP.class);
+        CommandSource source = CommandSource.fromSender(player, server);
+        assertEquals(Commands.LEVEL_ALL, source.getPermissionLevel());
+        assertFalse(source.hasPermission(Commands.LEVEL_OWNERS));
+        assertFalse(source.canUseCommand(1, "anything"));
+
+        player.allowedLevel = Commands.LEVEL_GAMEMASTERS;
+        source = CommandSource.fromSender(player, server);
+        assertEquals(Commands.LEVEL_GAMEMASTERS, source.getPermissionLevel());
+        assertTrue(source.hasPermission(Commands.LEVEL_GAMEMASTERS));
+        assertFalse(source.hasPermission(Commands.LEVEL_ADMINS));
     }
 
     @Test
@@ -1011,5 +1075,36 @@ class BrigadierCommandSystemTest
         Thread.sleep(60);
         assertEquals(1, executions.get(), "Rapid burst should coalesce into a single debounced dispatch");
         assertEquals("req-5", lastValue.get());
+    }
+
+    private static final class CheatsWorldInfo extends WorldInfo
+    {
+        CheatsWorldInfo()
+        {
+            super();
+            setAllowCommands(true);
+        }
+    }
+
+    private static final class ProbePlayerMP extends EntityPlayerMP
+    {
+        private int allowedLevel;
+
+        ProbePlayerMP()
+        {
+            super(null, null, null, null);
+        }
+
+        @Override
+        public boolean canUseCommand(int permLevel, String commandName)
+        {
+            return this.allowedLevel >= permLevel;
+        }
+
+        @Override
+        public World getEntityWorld()
+        {
+            return null;
+        }
     }
 }
