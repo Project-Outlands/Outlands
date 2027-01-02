@@ -50,7 +50,7 @@ import java.util.Map;
 import java.util.Set;
 
 /** Minimal recording backend used to test API-level code without a GL context. */
-public final class RecordingRenderApi implements RenderApi {
+public class RecordingRenderApi implements RenderApi {
     public final Caps caps;
     public FrameView frameView;
     public final List<RecordedDraw> draws = new ArrayList<>();
@@ -120,19 +120,22 @@ public final class RecordingRenderApi implements RenderApi {
     @Override
     public Pass pass(PassDesc desc) {
         Rect viewport = frameView.viewport();
+        boolean depth = desc.anchor() == null; // the simulated window has depth, an unknown future target may not
         if (desc.target() != null) {
             TargetDesc target = desc.target().desc();
+            depth = target.depth() != null;
             TextureDesc image = (target.colors().isEmpty() ? target.depth() : target.colors().getFirst()).desc();
             viewport = new Rect(0, 0, image.width(), image.height());
         } else if (desc.anchor() == null) {
             for (RecordingPass outer : passes.reversed()) {
                 if (outer.closes == 0 && outer.desc.anchor() == null) {
                     viewport = outer.viewport();
+                    depth = outer.hasDepth();
                     break;
                 }
             }
         }
-        RecordingPass pass = new RecordingPass(desc, viewport);
+        RecordingPass pass = new RecordingPass(desc, viewport, depth);
         passes.add(pass);
         return pass;
     }
@@ -210,12 +213,18 @@ public final class RecordingRenderApi implements RenderApi {
     public static final class RecordingPass implements Pass {
         public final PassDesc desc;
         private final Rect viewport;
+        private final boolean depth;
         public int closes;
-        private RecordingPass(PassDesc desc, Rect viewport) {
+        private RecordingPass(PassDesc desc, Rect viewport, boolean depth) {
             this.desc = desc;
+            this.depth = depth;
             this.viewport = new Rect(0, 0, viewport.width(), viewport.height());
         }
         @Override public PassDesc desc() { return desc; }
+        @Override public boolean hasDepth() {
+            if (closes != 0) throw new IllegalStateException("the pass is closed");
+            return depth;
+        }
         @Override public Rect viewport() {
             if (closes != 0 || desc.target() == null && desc.anchor() != null) {
                 throw new IllegalStateException("the pass has no current viewport");

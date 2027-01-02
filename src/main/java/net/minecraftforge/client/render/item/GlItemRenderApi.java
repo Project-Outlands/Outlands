@@ -146,15 +146,21 @@ public final class GlItemRenderApi implements ItemRenderApi, IResourceManagerRel
         // a different model than the one the legacy path draws.
         Selection selection = select(stack, null, null);
         if (selection == null || guiWidth <= 0 || guiHeight <= 0) return false;
-        Entry entry = mesh(selection, stack, ItemCameraTransforms.TransformType.GUI);
-        guiProjection(guiWidth, guiHeight, guiProjection);
-        guiModel.identity().translate(x, y, -1900.0f).scale(scale, scale, 1.0f)
-                .translate(8.0f, 8.0f, 0.0f).scale(1.0f, -1.0f, 1.0f).scale(16.0f, 16.0f, 16.0f)
-                .mul(entry.perspective()).translate(-0.5f, -0.5f, -0.5f);
-        viewProjection.set(guiProjection).mul(guiModel);
-        Depth depth = entry.gui3d() ? Depth.READ_WRITE : Depth.OFF;
-        draw(pass, entry, viewProjection, guiModel, depth, 1.0f, scissor);
-        return true;
+        // Query and draw through the same pass. Only the implicit current pass belongs to us.
+        try (Pass current = pass == null ? api.pass(PassDesc.current()) : null) {
+            Pass destination = pass == null ? current : pass;
+            boolean gui3d = selection.model().isGui3d();
+            if (gui3d && !destination.hasDepth()) return false;
+
+            Entry entry = mesh(selection, stack, ItemCameraTransforms.TransformType.GUI);
+            guiProjection(guiWidth, guiHeight, guiProjection);
+            guiModel.identity().translate(x, y, -1900.0f).scale(scale, scale, 1.0f)
+                    .translate(8.0f, 8.0f, 0.0f).scale(1.0f, -1.0f, 1.0f).scale(16.0f, 16.0f, 16.0f)
+                    .mul(entry.perspective()).translate(-0.5f, -0.5f, -0.5f);
+            viewProjection.set(guiProjection).mul(guiModel);
+            draw(destination, entry, viewProjection, guiModel, gui3d ? Depth.READ_WRITE : Depth.OFF, 1.0f, scissor);
+            return true;
+        }
     }
 
     /** GUI pixels to Vulkan clip space: origin at the top left, y growing downwards. */
@@ -199,7 +205,7 @@ public final class GlItemRenderApi implements ItemRenderApi, IResourceManagerRel
         IBakedModel transformed = pair.getLeft();
         Matrix4f perspective = pair.getRight() == null ? new Matrix4f() : toJoml(pair.getRight());
         Mesh mesh = buildMesh(transformed, stack);
-        Entry entry = new Entry(mesh, perspective, model.isGui3d(), key != null);
+        Entry entry = new Entry(mesh, perspective, key != null);
         if (key != null) cache.put(key, entry);
         return entry;
     }
@@ -389,7 +395,7 @@ public final class GlItemRenderApi implements ItemRenderApi, IResourceManagerRel
         }
     }
 
-    private record Entry(Mesh mesh, Matrix4f perspective, boolean gui3d, boolean cached) {}
+    private record Entry(Mesh mesh, Matrix4f perspective, boolean cached) {}
 
     private static final class ItemMeshCache {
         private final LinkedHashMap<ItemKey, Entry> entries = new LinkedHashMap<>(16, 0.75f, true) {

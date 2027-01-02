@@ -33,6 +33,15 @@ public interface Pass extends AutoCloseable {
      */
     Rect viewport();
 
+    /**
+     * Whether a draw submitted now can rely on a depth attachment. Named targets answer from their attachments;
+     * an ordinary current pass checks the actual draw destination. An anchored current pass returns false:
+     * the destination at its boundary is not yet known. This says nothing about sampling depth.
+     *
+     * @throws IllegalStateException if the pass is not usable here
+     */
+    boolean hasDepth();
+
     /** Ends the ordinary scope or seals the anchored recording. Idempotent. */
     @Override
     void close();

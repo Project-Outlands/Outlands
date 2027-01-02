@@ -38,7 +38,7 @@ public interface ItemRenderApi {
      */
     boolean isAvailable();
 
-    /** Whether this stack can use the portable effect rather than a legacy built-in renderer or glint pass. */
+    /** Whether the stack's model is supported. This does not check the destination of a later draw. */
     boolean canRender(ItemStack stack, @Nullable World world, @Nullable EntityLivingBase entity);
 
     /** Draws immediately into the current target. Returns false when the caller should use its fallback. */
@@ -56,7 +56,7 @@ public interface ItemRenderApi {
                       ItemCameraTransforms.TransformType transform, @Nullable World world,
                       @Nullable EntityLivingBase entity);
 
-    /** Draws a GUI item immediately into the current target. Returns false when the caller should use its fallback. */
+    /** Draws a GUI item into the current target. Returns false for unsupported items or a 3D icon without depth. */
     default boolean drawGui(ItemStack stack, int guiWidth, int guiHeight, float x, float y, float scale,
                             @Nullable Rect scissor) {
         return drawGui(null, stack, guiWidth, guiHeight, x, y, scale, scissor);
@@ -65,7 +65,8 @@ public interface ItemRenderApi {
     /**
      * Submits the GUI item to the caller's pass without closing it, or draws immediately if null. Position and
      * GUI dimensions are logical; the optional scissor is in pixels from the top left of the pass viewport.
-     * Returns false if the effect declines the item.
+     * Returns false without submitting the icon if the effect declines the item or the selected model is 3D
+     * and {@link Pass#hasDepth()} is false. Flat icons do not need a depth attachment.
      */
     boolean drawGui(@Nullable Pass pass, ItemStack stack, int guiWidth, int guiHeight, float x, float y, float scale,
                     @Nullable Rect scissor);

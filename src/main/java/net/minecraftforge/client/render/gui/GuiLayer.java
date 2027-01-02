@@ -133,10 +133,20 @@ public final class GuiLayer implements IResourceManagerReloadListener, AutoClose
         }
     }
 
-    /** A picture-in-picture target the caller owns and has to close; see {@link GuiOffscreen}. */
+    /** A caller-owned picture-in-picture target without depth. For 3D item icons use {@link #offscreenWithDepth}. */
     public GuiOffscreen offscreen(int width, int height) {
         ensureOpen();
-        return new GuiOffscreen(this, width, height);
+        return new GuiOffscreen(this, width, height, false);
+    }
+
+    /**
+     * A caller-owned picture-in-picture target with a {@link TextureFormat#DEPTH32} attachment. Only the colour
+     * image is sampled; this does not require {@link CapabilityGroup#DEPTH_AS_TEXTURE}. A backend that cannot
+     * render this combination may reject it at creation or on the first {@link GuiOffscreen#begin}.
+     */
+    public GuiOffscreen offscreenWithDepth(int width, int height) {
+        ensureOpen();
+        return new GuiOffscreen(this, width, height, true);
     }
 
     /** What the layer has done so far: cache behaviour, block rebuilds and what is still open. */

@@ -1,5 +1,7 @@
 package net.minecraftforge.client.render.gl;
 
+import net.minecraft.client.renderer.texture.DynamicTexture;
+import net.minecraft.client.renderer.texture.TextureMap;
 import net.minecraft.client.renderer.vertex.DefaultVertexFormats;
 import net.minecraftforge.client.render.api.Blend;
 import net.minecraftforge.client.render.api.CapabilityGroup;
@@ -21,6 +23,10 @@ import net.minecraftforge.client.render.api.Texture;
 import net.minecraftforge.client.render.api.TextureDesc;
 import net.minecraftforge.client.render.api.TextureFormat;
 import net.minecraftforge.client.render.api.Topology;
+import net.minecraftforge.client.render.gui.GuiFrame;
+import net.minecraftforge.client.render.gui.GuiLayer;
+import net.minecraftforge.client.render.gui.GuiOffscreen;
+import net.minecraftforge.client.render.testing.ItemRenderFixture;
 import net.minecraftforge.client.render.vertex.ClipSpaces;
 import net.minecraftforge.client.render.vertex.FrameViews;
 import net.minecraftforge.client.render.vertex.VertexLayout;
@@ -39,6 +45,11 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.FutureTask;
 
+import static org.lwjgl.opengl.ARBFramebufferObject.GL_DRAW_FRAMEBUFFER;
+import static org.lwjgl.opengl.ARBFramebufferObject.GL_DRAW_FRAMEBUFFER_BINDING;
+import static org.lwjgl.opengl.ARBFramebufferObject.GL_FRAMEBUFFER_UNSUPPORTED;
+import static org.lwjgl.opengl.ARBFramebufferObject.GL_READ_FRAMEBUFFER;
+import static org.lwjgl.opengl.ARBFramebufferObject.glBindFramebuffer;
 import static org.lwjgl.opengl.ARBSamplerObjects.*;
 import static org.lwjgl.opengl.GL11.*;
 import static org.lwjgl.opengl.GL13.GL_ACTIVE_TEXTURE;
@@ -58,12 +69,15 @@ public final class GlPixelChecks {
             throw new IllegalArgumentException("Expected a GL compatibility version: 2.1 or 4.6");
         }
         // SDL creates the window on the first thread. Propagate failures on the render thread to Gradle.
-        FutureTask<Void> checks = new FutureTask<>(() -> run(profile), null);
+        FutureTask<Void> checks = new FutureTask<>(() -> {
+            run(profile);
+            return null;
+        });
         MainThreadExecutor.start("gl-pixel-checks", checks);
         checks.get();
     }
 
-    private static void run(String profile) {
+    private static void run(String profile) throws Exception {
         boolean legacy = profile.equals("2.1");
         ForgeEarlyConfig.openglVersionMajor = legacy ? 2 : 4;
         ForgeEarlyConfig.openglVersionMinor = legacy ? 1 : 6;
@@ -95,16 +109,143 @@ public final class GlPixelChecks {
                 }
             }
             uniformBindings((GlRenderApi) api);
+            FrameViews.beginFrame(SIZE, SIZE);
+            itemDepth((GlRenderApi) api);
             int error = glGetError();
             if (error != GL_NO_ERROR) failures.add("GL error 0x" + Integer.toHexString(error));
             if (!failures.isEmpty()) throw new AssertionError(String.join("\n", failures));
             System.out.println("PASS front-face pixels: fullscreen and model on window and named target");
             System.out.println("PASS two-sampler pixels and native bindings: first upload and reupload on both targets");
             System.out.println("PASS uniform declarations, inactive bindings and sealed replay");
+            System.out.println("PASS GUI item depth and colour-only fallback");
             System.out.println(nativeSamplers ? "PASS external sampler isolation and restoration on both targets"
                     : "PASS texture defaults without sampler objects on both targets");
         } finally {
             Display.destroy();
+        }
+    }
+
+    private static void itemDepth(GlRenderApi api) throws Exception {
+        try (var item = new ItemRenderFixture(); var layer = GuiLayer.create(); var flat = layer.offscreen(SIZE, SIZE)) {
+            var white = new DynamicTexture(1, 1);
+            white.getTextureData()[0] = -1;
+            white.updateDynamicTexture();
+            item.textures.loadTexture(TextureMap.LOCATION_BLOCKS_TEXTURE, white);
+            // Near red first, then far green. Without depth testing, submission order wins and we see green.
+            var near = item.quad(0, 0.75f, 0xFF0000FF);
+            var far = item.quad(0, 0.25f, 0xFF00FF00);
+            var solid = item.model(true, near, far);
+            item.register(solid);
+            clear();
+            glClearDepth(1);
+            glClear(GL_DEPTH_BUFFER_BIT);
+            try (var window = layer.begin(16, 16)) {
+                expectIcon("window", window.canvas().item(item.stack, 0, 0, 1), true, 0xFF0000);
+            }
+            clear();
+            try (var color = flat.begin(16, 16)) {
+                expectIcon("colour only", color.canvas().item(item.stack, 0, 0, 1), false, BLACK);
+                try (var borrowed = layer.begin(16, 16)) {
+                    expectIcon("borrowed colour", borrowed.canvas().item(item.stack, 0, 0, 1), false, BLACK);
+                }
+                expectIcon("implicit current", api.itemRender().drawGui(item.stack, 16, 16, 0, 0, 1, null), false, BLACK);
+            }
+            if (rgb(SIZE / 2) != BLACK) throw new AssertionError("declined item touched the window");
+            int windowFbo = glGetInteger(GL_DRAW_FRAMEBUFFER_BINDING);
+            try (var depth = layer.offscreenWithDepth(SIZE, SIZE)) {
+                depthTarget(api, layer, item, flat, depth);
+            }
+            if (glGetInteger(GL_DRAW_FRAMEBUFFER_BINDING) != windowFbo) throw new AssertionError("lost window target");
+            item.register(solid);
+            try (Pass anchored = api.pass(PassDesc.current().at("before:present"))) {
+                if (api.itemRender().drawGui(anchored, item.stack, 16, 16, 0, 0, 1, null)) {
+                    throw new AssertionError("an anchored current pass cannot guarantee depth at replay");
+                }
+                item.register(item.model(false, far));
+                if (!api.itemRender().drawGui(anchored, item.stack, 16, 16, 0, 0, 1, null)) {
+                    throw new AssertionError("declined an anchored 2D icon");
+                }
+            }
+            try (var color = flat.begin(16, 16)) {
+                api.beforePresent();
+                if (rgb(SIZE / 2) != 0x00FF00) throw new AssertionError("anchored 2D icon not drawn");
+                clear();
+                expectIcon("flat 2D", color.canvas().item(item.stack, 0, 0, 1), true, 0x00FF00);
+            }
+        }
+    }
+
+    private static void depthTarget(GlRenderApi api, GuiLayer layer, ItemRenderFixture item,
+                                    GuiOffscreen flat, GuiOffscreen depth) {
+        GuiFrame first;
+        try {
+            first = depth.begin(16, 16);
+        } catch (IllegalStateException unsupported) {
+            // GL 2.1 without packed D32F/S8 may reject separate D32 + S8. No silent fallback to D24.
+            var gl = GL.getCapabilities();
+            if (gl.OpenGL30 || gl.GL_ARB_depth_buffer_float || !unsupported.getMessage().contains("DEPTH32")
+                    || !unsupported.getMessage().contains("0x" + Integer.toHexString(GL_FRAMEBUFFER_UNSUPPORTED))) {
+                throw unsupported;
+            }
+            System.out.println("GUI item target explicitly refused: " + unsupported.getMessage());
+            return;
+        }
+        PassDesc named;
+        try (first) {
+            if (glGetInteger(GL_DEPTH_BITS) != 32) throw new AssertionError("expected DEPTH32");
+            named = first.pass().desc();
+            expectIcon("DEPTH32", first.canvas().item(item.stack, 0, 0, 1), true, 0xFF0000);
+            clear();
+            try (var borrowed = layer.begin(16, 16)) {
+                expectIcon("borrowed depth", borrowed.canvas().item(item.stack, 0, 0, 1), true, 0xFF0000);
+            }
+            clear(); // sampling red below must depend on replay, not this draw
+        }
+        // Record from a colour-only scope. A named pass uses its own attachments, not those bound now.
+        try (var color = flat.begin(16, 16); Pass pass = api.pass(named.at("before:present"))) {
+            if (!api.itemRender().drawGui(pass, item.stack, 16, 16, 0, 0, 1, null)) {
+                throw new AssertionError("declined a named anchored pass with depth");
+            }
+            if (rgb(SIZE / 2) != BLACK) throw new AssertionError("anchored icon drawn early");
+        }
+        api.beforePresent();
+        FrameViews.beginFrame(SIZE, SIZE);
+        try (var window = layer.begin(16, 16)) {
+            window.canvas().quad(depth.image(), 0, 0, 16, 16, 0, 0, 1, 1);
+        }
+        if (rgb(SIZE / 2) != 0xFF0000) throw new AssertionError("could not sample the 3D icon");
+
+        // The far face alone must pass after begin clears the previous near value, even with writes masked.
+        item.register(item.model(true, item.quad(0, 0.25f, 0xFF00FF00)));
+        glDepthMask(false);
+        try (var second = depth.begin(16, 16)) {
+            expectIcon("second begin", second.canvas().item(item.stack, 0, 0, 1), true, 0x00FF00);
+            int deepFbo = glGetInteger(GL_DRAW_FRAMEBUFFER_BINDING);
+            try (var color = flat.begin(16, 16); var borrowed = layer.begin(16, 16)) {
+                // Legacy code may rebind DRAW alone inside an open current pass. READ still has no depth.
+                int colorFbo = glGetInteger(GL_DRAW_FRAMEBUFFER_BINDING);
+                glBindFramebuffer(GL_DRAW_FRAMEBUFFER, deepFbo);
+                clear();
+                boolean accepted = borrowed.canvas().item(item.stack, 0, 0, 1);
+                glBindFramebuffer(GL_DRAW_FRAMEBUFFER, colorFbo);
+                glBindFramebuffer(GL_READ_FRAMEBUFFER, deepFbo);
+                if (!accepted || rgb(SIZE / 2) != 0x00FF00) throw new AssertionError("did not use rebound DRAW depth");
+                if (borrowed.canvas().item(item.stack, 0, 0, 1)) throw new AssertionError("used READ depth for DRAW");
+                glBindFramebuffer(GL_READ_FRAMEBUFFER, colorFbo);
+                if (rgb(SIZE / 2) != BLACK) throw new AssertionError("declined icon modified the colour target");
+            }
+        } finally {
+            glDepthMask(true);
+        }
+    }
+
+    private static void expectIcon(String where, boolean accepted, boolean expected, int color) {
+        int actual = rgb(SIZE / 2);
+        System.out.printf("GUI item %s: depth=%d accepted=%s RGB=%06x%n",
+                where, glGetInteger(GL_DEPTH_BITS), accepted, actual);
+        if (accepted != expected || actual != color) {
+            throw new AssertionError("%s: expected accepted=%s RGB=%06x, got accepted=%s RGB=%06x"
+                    .formatted(where, expected, color, accepted, actual));
         }
     }
 

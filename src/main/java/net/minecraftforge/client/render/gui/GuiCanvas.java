@@ -283,7 +283,10 @@ public final class GuiCanvas {
         restore();
     }
 
-    /** Draws a GUI item through the backend's built-in item effect. */
+    /**
+     * Flushes earlier quads, then draws an icon in this scope. Returns false if the icon is clipped out or the
+     * effect declines it. A 3D icon needs depth; for offscreen icons use {@link GuiLayer#offscreenWithDepth}.
+     */
     public boolean item(ItemStack stack, float x, float y, float scale) {
         ensureOpen();
         requireGuiScope("item icons");

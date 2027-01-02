@@ -276,7 +276,8 @@ tasks.register('glPixelChecks', JavaExec) {
     description = 'Read back pixels from an SDL OpenGL compatibility context (--args=2.1 or --args=4.6)'
     classpath = sourceSets.test.runtimeClasspath
     mainClass = 'net.minecraftforge.client.render.gl.GlPixelChecks'
-    jvmArgs macFirstThreadArgs + ['--enable-native-access=ALL-UNNAMED']
+    // The item checks bootstrap the same vanilla registries as the client and the unit tests.
+    jvmArgs ProjectConstants.JVM_ARGUMENTS + macFirstThreadArgs + ['--enable-native-access=ALL-UNNAMED']
     workingDir = layout.buildDirectory.dir('gl-pixel-checks').get().asFile
     doFirst { workingDir.mkdirs() }
 }

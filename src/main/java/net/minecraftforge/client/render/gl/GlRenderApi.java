@@ -1442,6 +1442,12 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
                     throw new IllegalStateException("GL framebuffer for " + attachments + " is incomplete: 0x"
                             + Integer.toHexString(status));
                 }
+                if (depth != null) {
+                    int bits = GL11.glGetInteger(GL11.GL_DEPTH_BITS);
+                    if (bits < 32) {
+                        throw new IllegalStateException("GL framebuffer requested DEPTH32 but got " + bits + " depth bits");
+                    }
+                }
                 created = true;
             } finally {
                 if (!created) {
@@ -1833,6 +1839,15 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
             int w = viewportQuery.get(2), h = viewportQuery.get(3);
             if (viewport == null || viewport.width() != w || viewport.height() != h) viewport = new Rect(0, 0, w, h);
             return viewport;
+        }
+
+        @Override
+        public boolean hasDepth() {
+            ensureRenderThread("checking a pass depth attachment");
+            requireFrame(FrameViews.frame());
+            if (namedTarget != null) return namedTarget.depth != null;
+            // GL_DEPTH_BITS follows DRAW, even if READ differs or vanilla rebound an FBO inside this pass.
+            return gap < 0 && GL11.glGetInteger(GL11.GL_DEPTH_BITS) > 0;
         }
 
         private void submit(DrawCall call, boolean fullscreen) {
