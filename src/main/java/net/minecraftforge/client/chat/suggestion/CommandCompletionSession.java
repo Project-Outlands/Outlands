@@ -433,6 +433,35 @@ public class CommandCompletionSession
         publishSnapshot();
     }
 
+    /** Moves the selection by a UI page without wrapping at the list boundaries. */
+    public void moveSelection(int delta)
+    {
+        if (!isVisible() || delta == 0)
+        {
+            return;
+        }
+        int target = this.selectedIndex < 0
+                ? (delta > 0 ? delta - 1 : 0)
+                : this.selectedIndex + delta;
+        setSelectedIndex(Math.clamp(target, 0, this.suggestions.size() - 1));
+    }
+
+    public void selectFirst()
+    {
+        if (isVisible())
+        {
+            setSelectedIndex(0);
+        }
+    }
+
+    public void selectLast()
+    {
+        if (isVisible())
+        {
+            setSelectedIndex(this.suggestions.size() - 1);
+        }
+    }
+
     public void setSelectedIndex(int index)
     {
         if (index >= -1 && index < this.suggestions.size())

@@ -100,6 +100,43 @@ class CommandCompletionStateTest
     }
 
     @Test
+    void pageAndBoundaryNavigationClampsToTheSuggestionList() throws Exception
+    {
+        List<Suggestion> suggestions = new ArrayList<>();
+        for (int index = 0; index < 25; index++)
+        {
+            suggestions.add(new Suggestion(StringRange.at(0), "candidate" + index));
+        }
+
+        CommandCompletionSession session = allocate(CommandCompletionSession.class);
+        setField(CommandCompletionSession.class, session, "listeners", new ArrayList<>());
+        setField(CommandCompletionSession.class, session, "highlightSpans", new ArrayList<>());
+        setField(CommandCompletionSession.class, session, "usageHints", new ArrayList<>());
+        setField(CommandCompletionSession.class, session, "suggestions", suggestions);
+        setField(CommandCompletionSession.class, session, "visible", true);
+        setField(CommandCompletionSession.class, session, "selectedIndex", -1);
+        setField(CommandCompletionSession.class, session, "rawInput", "/");
+        setField(CommandCompletionSession.class, session, "cursor", 1);
+        setField(CommandCompletionSession.class, session, "historyQuery", "");
+
+        session.moveSelection(10);
+        assertEquals(9, session.getSnapshot().selectedIndex());
+        session.moveSelection(10);
+        assertEquals(19, session.getSnapshot().selectedIndex());
+        session.moveSelection(10);
+        assertEquals(24, session.getSnapshot().selectedIndex());
+        session.moveSelection(-10);
+        assertEquals(14, session.getSnapshot().selectedIndex());
+
+        session.selectFirst();
+        assertEquals(0, session.getSnapshot().selectedIndex());
+        session.moveSelection(-10);
+        assertEquals(0, session.getSnapshot().selectedIndex());
+        session.selectLast();
+        assertEquals(24, session.getSnapshot().selectedIndex());
+    }
+
+    @Test
     void prefixHistoryNavigationKeepsOriginalSearchPrefix() throws Exception
     {
         CommandHistory history = CommandHistory.getInstance();

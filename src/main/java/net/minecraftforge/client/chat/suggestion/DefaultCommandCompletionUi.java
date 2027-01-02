@@ -72,6 +72,12 @@ public class DefaultCommandCompletionUi implements ICommandCompletionUi
     }
 
     @Override
+    public int getVisibleRowCount(GuiTextField field, CompletionSnapshot snapshot)
+    {
+        return Math.min(maxVisibleRows(field), snapshot.suggestions().size());
+    }
+
+    @Override
     public void renderGhostText(GuiTextField field, FontRenderer fontRenderer, CompletionSnapshot snapshot)
     {
         if (!ForgeEarlyConfig.commandGhostText)

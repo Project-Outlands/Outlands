@@ -19,6 +19,9 @@ public interface ICommandCompletionUi
     /** Return false when another controller owns this field (including its network requests). */
     default boolean usesSession() { return true; }
 
+    /** Number of candidates visible at once; used as the keyboard page size. */
+    default int getVisibleRowCount(GuiTextField field, CompletionSnapshot snapshot) { return 10; }
+
     /**
      * Renders inline ghost autosuggestion text behind/after the cursor.
      */

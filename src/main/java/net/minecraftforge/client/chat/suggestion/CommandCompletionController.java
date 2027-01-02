@@ -9,6 +9,7 @@ import net.minecraft.util.TabCompleter;
 import net.minecraftforge.common.ForgeEarlyConfig;
 import net.minecraftforge.fml.relauncher.Side;
 import net.minecraftforge.fml.relauncher.SideOnly;
+import org.lwjgl.input.Keyboard;
 
 /**
  * Unified GUI adapter binding a {@link GuiTextField} to a headless {@link CommandCompletionSession}
@@ -21,6 +22,8 @@ import net.minecraftforge.fml.relauncher.SideOnly;
  *   <li>{@code →} / {@code Ctrl+→} at end-of-line: accept full or next-word ghost autosuggestion</li>
  *   <li>Configured history-search key (default {@code Ctrl+R}): reverse incremental fuzzy search over command history</li>
  *   <li>{@code ↑} / {@code ↓}: navigate open menu, or prefix-filtered history when closed</li>
+ *   <li>{@code PageUp} / {@code PageDown}: move one visible page through the open menu</li>
+ *   <li>{@code Home} / {@code End}: jump to the first or last candidate</li>
  *   <li>{@code Esc}: first dismisses completion/history overlay, second closes GUI</li>
  * </ul>
  */
@@ -258,6 +261,36 @@ public class CommandCompletionController implements GuiPageButtonList.GuiRespond
                 return true;
             }
             return false;
+        }
+
+        // PageUp / PageDown (201 / 209): move one UI-visible page without wrapping.
+        if (keyCode == Keyboard.KEY_PRIOR || keyCode == Keyboard.KEY_NEXT)
+        {
+            if (!this.session.isVisible())
+            {
+                return false;
+            }
+            int pageSize = Math.max(1, this.ui.getVisibleRowCount(this.field, this.session.getSnapshot()));
+            this.session.moveSelection(keyCode == Keyboard.KEY_PRIOR ? pageSize : -pageSize);
+            return true;
+        }
+
+        // Home / End (199 / 207): jump to the first or last candidate.
+        if (keyCode == Keyboard.KEY_HOME || keyCode == Keyboard.KEY_END)
+        {
+            if (!this.session.isVisible())
+            {
+                return false;
+            }
+            if (keyCode == Keyboard.KEY_HOME)
+            {
+                this.session.selectFirst();
+            }
+            else
+            {
+                this.session.selectLast();
+            }
+            return true;
         }
 
         return false;
