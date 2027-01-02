@@ -4,7 +4,10 @@ import net.minecraftforge.client.render.api.CapabilityGroup;
 import net.minecraftforge.client.render.api.Stage;
 import net.minecraftforge.client.render.api.UnsupportedCapability;
 
+import java.util.Arrays;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Map;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -45,7 +48,10 @@ final class GlShaderSources {
             "\\b(gl_ModelViewProjectionMatrix|gl_ModelViewMatrix|gl_ProjectionMatrix|gl_ModelView|gl_NormalMatrix"
                     + "|gl_Vertex|gl_Normal|gl_Color|gl_MultiTexCoord\\d*|gl_TexCoord\\d*|gl_FogCoord|ftransform)\\b");
     private static final Pattern UNIFORM_DECLARATION =
-            Pattern.compile("\\buniform\\s+(?:(?:highp|mediump|lowp)\\s+)?\\w+\\s+(\\w+)");
+            Pattern.compile("\\buniform\\s+(?:(?:highp|mediump|lowp)\\s+)?(\\w+)\\s+([^;{}]+);");
+    private static final Pattern UNIFORM_NAME = Pattern.compile("\\s*(\\w+)\\s*(\\[)?");
+    private static final Pattern DIRECTIVE = Pattern.compile("\\s*#\\s*(\\w+)(?:\\s+(\\w+))?.*");
+    private static final Pattern LOGICAL_LINE_END = Pattern.compile("\\R");
 
     private GlShaderSources() {}
 
@@ -109,24 +115,101 @@ final class GlShaderSources {
     }
 
     /**
-     * The uniform names the sources declare, whether or not the driver keeps them active.
+     * Names and GLSL types of plain uniform declarations, including ones the linker optimizes away.
      *
      * <p>A uniform the compiler dropped because nothing reads it cannot change the picture, so a draw that writes it
      * is not an error; a name that appears in no declaration at all is a typo, and saying so is the difference between
-     * a mod that fixes its shader and a mod that wonders why a value never arrives.</p>
+     * a mod that fixes its shader and a mod that wonders why a value never arrives. The linker can answer for the
+     * inputs a preprocessed program still reads; inactive ones are only read from unconditional source, at global
+     * scope, with a literal type. A macro body, a discarded branch or a macro argument is not a declaration.</p>
      */
-    static Set<String> declaredUniforms(String... sources) {
-        Set<String> names = new HashSet<>();
+    static Map<String, String> declaredUniforms(String... sources) {
+        Map<String, String> types = new HashMap<>();
         for (String source : sources) {
             if (source == null) {
                 continue;
             }
-            Matcher declarations = UNIFORM_DECLARATION.matcher(code(source));
-            while (declarations.find()) {
-                names.add(declarations.group(1));
+            collectDeclarations(unconditional(source), types);
+        }
+        return types;
+    }
+
+    private record Unconditional(String text, Set<String> macros) {}
+
+    /** The source with directive lines and conditional branches blanked out, character for character. */
+    private static Unconditional unconditional(String source) {
+        String text = code(source.replace("\\\r\n", "").replace("\\\n", ""));
+        char[] plain = new char[text.length()];
+        Arrays.fill(plain, ' ');
+        Set<String> macros = new HashSet<>();
+        int conditionalDepth = 0;
+        Matcher lines = LOGICAL_LINE_END.matcher(text);
+        int from = 0;
+        while (from < text.length()) {
+            boolean hasEnd = lines.find(from);
+            int end = hasEnd ? lines.start() : text.length();
+            Matcher directive = DIRECTIVE.matcher(text.substring(from, end));
+            if (directive.matches()) {
+                switch (directive.group(1)) {
+                    case "if", "ifdef", "ifndef" -> conditionalDepth++;
+                    case "endif" -> conditionalDepth = Math.max(0, conditionalDepth - 1);
+                    case "define" -> macros.add(directive.group(2));
+                    case "undef" -> { if (conditionalDepth == 0) macros.remove(directive.group(2)); }
+                }
+            } else if (conditionalDepth == 0) {
+                text.getChars(from, end, plain, from);
+            }
+            if (hasEnd) {
+                plain[end] = '\n';
+                from = lines.end();
+            } else {
+                from = text.length();
             }
         }
-        return names;
+        return new Unconditional(new String(plain), macros);
+    }
+
+    private static void collectDeclarations(Unconditional source, Map<String, String> types) {
+        String text = source.text();
+        int[] nesting = nestingDepth(text);
+        Matcher declarations = UNIFORM_DECLARATION.matcher(text);
+        while (declarations.find()) {
+            // A macro argument or a function body can spell "uniform"; only global scope declares an input.
+            if (nesting[declarations.start()] != 0) continue;
+            String type = declarations.group(1);
+            if (source.macros().contains(type)) continue; // the type is not written out
+            String declarators = declarations.group(2);
+            Matcher names = UNIFORM_NAME.matcher(declarators);
+            // Commas inside a constructor or array size are not declarator separators.
+            int start = 0, depth = 0;
+            for (int i = 0; i <= declarators.length(); i++) {
+                char ch = i == declarators.length() ? ',' : declarators.charAt(i);
+                if (ch == '(' || ch == '[') depth++;
+                else if (ch == ')' || ch == ']') depth--;
+                else if (ch == ',' && depth == 0) {
+                    if (names.region(start, i).lookingAt() && !source.macros().contains(names.group(1))) {
+                        types.put(names.group(1), names.group(2) == null ? type : type + "[]");
+                    }
+                    start = i + 1;
+                }
+            }
+        }
+    }
+
+    /** Nesting depth at every character: parentheses and braces, so depth zero is global scope. */
+    private static int[] nestingDepth(CharSequence code) {
+        int[] depth = new int[code.length()];
+        int parentheses = 0, braces = 0;
+        for (int i = 0; i < code.length(); i++) {
+            depth[i] = parentheses + braces;
+            switch (code.charAt(i)) {
+                case '(' -> parentheses++;
+                case ')' -> parentheses = Math.max(0, parentheses - 1);
+                case '{' -> braces++;
+                case '}' -> braces = Math.max(0, braces - 1);
+            }
+        }
+        return depth;
     }
 
     /**

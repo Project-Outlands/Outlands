@@ -83,7 +83,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Set;
 import java.util.concurrent.ConcurrentLinkedQueue;
 
 /**
@@ -381,11 +380,7 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
         ensureRenderThread("drawing");
         GlPass glPass = glPass(pass);
         glPass.requireFrame(FrameViews.frame());
-        if (glPass.gap >= 0) {
-            glPass.record(call, false);
-        } else {
-            glPass.drawNow(call, false);
-        }
+        glPass.submit(call, false);
     }
 
     @Override
@@ -403,11 +398,7 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
         ensureRenderThread("drawing a full-screen pass");
         GlPass glPass = glPass(pass);
         glPass.requireFrame(FrameViews.frame());
-        if (glPass.gap >= 0) {
-            glPass.record(call, true);
-        } else {
-            glPass.drawNow(call, true);
-        }
+        glPass.submit(call, true);
     }
 
     @Override
@@ -589,7 +580,6 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
         }
 
         GlUniforms uniforms = call.uniforms() == null ? new GlUniforms() : glUniforms(call.uniforms());
-        program.ensureCompiled();
         // Resolving a vanilla image can run a lazy TextureManager upload. Do that on vanilla's original unit,
         // before the draw temporarily binds its own textures. Only native names cross into the binding loop.
         TextureUnits units = new TextureUnits(program.samplers.size(), samplerObjectsSupported);
@@ -1033,10 +1023,6 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
 
     private static final class GlUniforms implements Uniforms {
         private final Map<String, Object> values = new LinkedHashMap<>();
-        private final boolean submitted;
-
-        GlUniforms() { this(false); }
-        private GlUniforms(boolean submitted) { this.submitted = submitted; }
 
         @Override
         public Uniforms texture(String name, Texture texture, @Nullable Sampler sampler) {
@@ -1098,29 +1084,32 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
             return this;
         }
 
-        GlUniforms copy(GlRenderApi api) {
-            GlUniforms copy = new GlUniforms(true);
-            for (Map.Entry<String, Object> entry : values.entrySet()) {
-                // The setters replace values and already own their arrays; share immutable values, not the map.
+        /** Validate at submission; an anchored draw retains only the inputs the linked program reads. */
+        GlUniforms forDraw(GlProgram program, boolean snapshot) {
+            GlRenderApi api = program.api;
+            GlUniforms result = snapshot ? new GlUniforms() : this;
+            for (var entry : values.entrySet()) {
+                String name = entry.getKey();
                 Object value = entry.getValue();
+                if (!program.activeInput(name, value)) continue;
                 if (value instanceof TextureBinding binding) {
                     if (binding.sampler() != null) throw UnsupportedCapability.of(CapabilityGroup.SEPARATE_SAMPLER,
-                            api.backendId, "sampler object '" + entry.getKey() + "'");
+                            api.backendId, "sampler object '" + name + "'");
                     if (binding.texture() instanceof GlVanillaTextures.Handle borrowed) {
-                        // Retain the location, not the current vanilla image. Reloads remain visible at replay.
-                        value = new TextureBinding(borrowed.snapshot(api), null);
+                        // Ordinary draws resolve below; recorded draws retain the location, not today's image.
+                        if (snapshot) value = new TextureBinding(borrowed.snapshot(api), null);
                     } else {
-                        api.glTexture(binding.texture(), "sampler " + entry.getKey()).requireOpen();
+                        api.glTexture(binding.texture(), "sampler " + name).requireOpen();
                     }
                 }
-                copy.values.put(entry.getKey(), value);
+                if (snapshot) result.values.put(name, value); // setters already own their arrays
             }
-            return copy;
+            return result;
         }
 
         private void prepareVanillaImages(GlProgram program, GlRenderApi api, TextureUnits units) {
             for (int unit = 0; unit < program.samplers.size(); unit++) {
-                Object value = values.get(program.samplers.get(unit));
+                Object value = values.get(program.samplers.get(unit).name());
                 if (value instanceof TextureBinding binding
                         && binding.texture() instanceof GlVanillaTextures.Handle borrowed) {
                     units.stage(unit, borrowed.prepare(api));
@@ -1130,29 +1119,16 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
 
         void apply(GlProgram program, GlRenderApi api, TextureUnits units, @Nullable GlTarget destination) {
             for (int unit = 0; unit < program.samplers.size(); unit++) {
-                String sampler = program.samplers.get(unit);
-                int location = program.uniform(sampler);
-                if (location < 0) {
-                    continue;
-                }
-                Object value = values.get(sampler);
-                Texture texture;
-                if (value instanceof TextureBinding binding) {
-                    texture = binding.texture();
-                    if (binding.sampler() != null) {
-                        throw UnsupportedCapability.of(CapabilityGroup.SEPARATE_SAMPLER, api.backendId,
-                                "sampler object '" + sampler + "'");
-                    }
-                } else {
-                    texture = api.whiteTexture();
-                }
+                var input = program.samplers.get(unit);
+                String sampler = input.name();
+                TextureBinding binding = (TextureBinding) values.get(sampler);
                 int vanillaName = units.staged(unit);
                 if (vanillaName != 0) {
                     units.selectForSampling(unit);
                     GL11.glBindTexture(GL11.GL_TEXTURE_2D, vanillaName);
                 } else {
-                    GlTexture owned = api.glTexture(texture, "sampler " + sampler);
-                    if (!submitted) owned.requireOpen(); // recorded owned bindings were accepted at submission
+                    // forDraw validated this handle; live vanilla images are always staged above.
+                    GlTexture owned = binding == null ? api.whiteTexture() : (GlTexture) binding.texture();
                     if (destination != null && (owned == destination.color || owned == destination.depth)) {
                         throw new IllegalArgumentException("sampler '" + sampler + "' reads an attachment of the"
                                 + " current draw target; sample a different image");
@@ -1166,49 +1142,11 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
                     }
                     owned.bind(unit, units);
                 }
-                GL20.glUniform1i(location, unit);
+                GL20.glUniform1i(input.location(), unit);
             }
-
-            for (Map.Entry<String, Object> entry : values.entrySet()) {
-                String name = entry.getKey();
-                Object value = entry.getValue();
-                if (value instanceof TextureBinding) {
-                    if (!program.samplers.contains(name)) {
-                        throw new IllegalArgumentException(program.declared.contains(name)
-                                ? "uniform '" + name + "' is bound to a texture, but it is not a sampler in this program"
-                                : "the program does not declare a uniform named '" + name + "'; it declares "
-                                        + program.declared);
-                    }
-                    continue;
-                }
-                if (!program.declared.contains(name)) {
-                    throw new IllegalArgumentException("the program does not declare a uniform named '" + name
-                            + "'; it declares " + program.declared);
-                }
-                int location = program.uniform(name);
-                if (location < 0) {
-                    // Declared, but the driver dropped it because nothing reads it: it cannot change the picture.
-                    continue;
-                }
-                if (value instanceof float[] array) {
-                    switch (array.length) {
-                        case 2 -> GL20.glUniform2fv(location, array);
-                        case 3 -> GL20.glUniform3fv(location, array);
-                        case 4 -> GL20.glUniform4fv(location, array);
-                        case 16 -> GL20.glUniformMatrix4fv(location, false, array);
-                        default -> throw new IllegalArgumentException("uniform '" + name + "' has "
-                                + array.length + " floats");
-                    }
-                } else if (value instanceof Float number) {
-                    GL20.glUniform1f(location, number);
-                } else if (value instanceof Integer number) {
-                    GL20.glUniform1i(location, number);
-                } else {
-                    throw new IllegalArgumentException("unsupported uniform value for '" + name + "'");
-                }
+            for (var number : program.numbers) {
+                number.writeNumber(values.get(number.name()));
             }
-
-            program.zeroUnset(values.keySet());
         }
     }
 
@@ -1538,15 +1476,32 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
 
     private static final class GlProgram {
 
-        /** An active non-sampler uniform: what the driver says it is, so an unset one can be zeroed. */
-        private record ActiveUniform(String name, int type, int size) {}
+        /** Source declarations supply the type even when the linker gives an input no location. */
+        private record Input(String name, String type, int location, int nativeType, int size) {
+            Input(String name, String type) { this(name, type, -1, 0, 0); }
+
+            void writeNumber(@Nullable Object value) {
+                if (value == null) {
+                    zero(location, name, nativeType, size);
+                    return;
+                }
+                switch (nativeType) {
+                    case GL11.GL_INT, GL20.GL_BOOL -> GL20.glUniform1i(location, (int) value);
+                    case GL11.GL_FLOAT -> GL20.glUniform1f(location, (float) value);
+                    case GL20.GL_FLOAT_VEC2 -> GL20.glUniform2fv(location, (float[]) value);
+                    case GL20.GL_FLOAT_VEC3 -> GL20.glUniform3fv(location, (float[]) value);
+                    case GL20.GL_FLOAT_VEC4 -> GL20.glUniform4fv(location, (float[]) value);
+                    case GL20.GL_FLOAT_MAT4 -> GL20.glUniformMatrix4fv(location, false, (float[]) value);
+                    default -> throw new IllegalStateException("no numeric setter for '" + name + "' of type " + type);
+                }
+            }
+        }
 
         private final GlRenderApi api;
         private final ProgramDesc desc;
-        private final Map<String, Integer> uniforms = new HashMap<>();
-        private final List<String> samplers = new ArrayList<>();
-        private final List<ActiveUniform> active = new ArrayList<>();
-        private Set<String> declared = Set.of();
+        private final Map<String, Input> inputs = new HashMap<>();
+        private final List<Input> samplers = new ArrayList<>();
+        private final List<Input> numbers = new ArrayList<>();
         private int flipYLocation = -1;
         private int id;
         private boolean compiled;
@@ -1571,35 +1526,43 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
                 GL20.glAttachShader(program, vertex);
                 GL20.glAttachShader(program, fragment);
                 // Assign dense GL slots in layout order, skipping padding. GlMesh uses the same immutable list.
-                List<VertexLayout.Attribute> inputs = desc.layout().shaderAttributes();
-                for (int slot = 0; slot < inputs.size(); slot++) {
-                    GL20.glBindAttribLocation(program, slot, VertexLayout.attributeName(inputs.get(slot)));
+                List<VertexLayout.Attribute> attributes = desc.layout().shaderAttributes();
+                for (int slot = 0; slot < attributes.size(); slot++) {
+                    GL20.glBindAttribLocation(program, slot, VertexLayout.attributeName(attributes.get(slot)));
                 }
                 GL20.glLinkProgram(program);
                 if (GL20.glGetProgrami(program, GL20.GL_LINK_STATUS) == GL11.GL_FALSE) {
                     throw new IllegalStateException("GL program link failed:\n" + GL20.glGetProgramInfoLog(program));
                 }
                 flipYLocation = GL20.glGetUniformLocation(program, GlShaderSources.API_FLIP_Y_UNIFORM);
+                GlShaderSources.declaredUniforms(desc.source(Stage.VERTEX), desc.source(Stage.FRAGMENT))
+                        .forEach((name, type) -> inputs.put(name, new Input(name, type)));
                 int count = GL20.glGetProgrami(program, GL20.GL_ACTIVE_UNIFORMS);
+                int maxName = GL20.glGetProgrami(program, GL20.GL_ACTIVE_UNIFORM_MAX_LENGTH);
+                IntBuffer uniformSize = BufferUtils.createIntBuffer(1), uniformType = BufferUtils.createIntBuffer(1);
                 for (int i = 0; i < count; i++) {
-                    IntBuffer uniformSize = BufferUtils.createIntBuffer(1);
-                    IntBuffer uniformType = BufferUtils.createIntBuffer(1);
-                    String name = GL20.glGetActiveUniform(program, i, 256, uniformSize, uniformType);
-                    int type = uniformType.get(0);
-                    int size = uniformSize.get(0);
-                    if (type == GL20.GL_SAMPLER_2D && size == 1) {
-                        samplers.add(name);
-                    } else if (type == GL20.GL_SAMPLER_2D || type == GL30.GL_SAMPLER_2D_ARRAY) {
+                    String reflected = GL20.glGetActiveUniform(program, i, maxName, uniformSize, uniformType);
+                    if (reflected.equals(GlShaderSources.API_FLIP_Y_UNIFORM)) continue; // not a caller input
+                    int location = GL20.glGetUniformLocation(program, reflected);
+                    if (location < 0) continue;
+                    int type = uniformType.get(0), size = uniformSize.get(0);
+                    boolean firstElement = reflected.endsWith("[0]");
+                    String name = firstElement ? reflected.substring(0, reflected.length() - 3) : reflected;
+                    Input declaration = inputs.get(name);
+                    boolean array = firstElement || size > 1 || (declaration != null && declaration.type().endsWith("[]"));
+                    if ((type == GL20.GL_SAMPLER_2D && array) || type == GL30.GL_SAMPLER_2D_ARRAY) {
                         throw UnsupportedCapability.of(CapabilityGroup.SAMPLER_ARRAYS, api.backendId,
                                 "sampler array '" + name + "'");
                     } else if (type == GL20.GL_SAMPLER_CUBE) {
                         throw UnsupportedCapability.of(CapabilityGroup.TEXTURE_DIMENSIONS, api.backendId,
                                 "cube sampler '" + name + "'");
-                    } else {
-                        active.add(new ActiveUniform(name, type, size));
                     }
+                    // For live inputs the linked type (including after preprocessing) is authoritative.
+                    Input input = new Input(name, typeName(type) + (array ? "[]" : ""), location, type, size);
+                    // Reflected struct/array leaves still need their defaults, not new public setter names.
+                    if (name.indexOf('.') < 0 && name.indexOf('[') < 0) inputs.put(name, input);
+                    (type == GL20.GL_SAMPLER_2D ? samplers : numbers).add(input);
                 }
-                declared = GlShaderSources.declaredUniforms(desc.source(Stage.VERTEX), desc.source(Stage.FRAGMENT));
                 id = program;
                 compiled = true;
             } finally {
@@ -1611,8 +1574,9 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
                 }
                 if (!compiled) {
                     // A retry by another handle must not see partial reflection from this failed link.
+                    inputs.clear();
                     samplers.clear();
-                    active.clear();
+                    numbers.clear();
                     if (program != 0) GL20.glDeleteProgram(program);
                 }
             }
@@ -1631,39 +1595,42 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
             return shader;
         }
 
-        private int uniform(String name) {
-            Integer location = uniforms.get(name);
-            if (location == null) {
-                location = GL20.glGetUniformLocation(id, name);
-                uniforms.put(name, location);
+        /** Type-check even inactive inputs. Only active inputs consume values or resources. */
+        private boolean activeInput(String name, Object value) {
+            Input input = inputs.get(name);
+            if (input == null) throw new IllegalArgumentException("the program does not declare a uniform named '"
+                    + name + "'; it declares " + inputs.keySet());
+            String supplied = switch (value) {
+                case TextureBinding ignored -> "sampler2D";
+                case Integer ignored -> "int";
+                case Float ignored -> "float";
+                case float[] v -> switch (v.length) {
+                    case 2 -> "vec2";
+                    case 3 -> "vec3";
+                    case 4 -> "vec4";
+                    case 16 -> "mat4";
+                    default -> throw new IllegalStateException("unexpected uniform length " + v.length);
+                };
+                default -> throw new IllegalStateException("unexpected uniform value " + value);
+            };
+            if (!input.type().equals(supplied) && !(input.type().equals("bool") && value instanceof Integer)) {
+                throw new IllegalArgumentException("uniform '" + name + "' is " + input.type() + ", not " + supplied);
             }
-            return location;
+            return input.location() >= 0;
         }
 
-        /**
-         * Zeroes every active uniform this draw did not write.
-         *
-         * <p>A GL program keeps its uniform values between draws, so a draw that leaves one out would otherwise
-         * inherit whatever the draw before it set - which is exactly the "current state" the contract says a draw does
-         * not have. Samplers are not here: an unset sampler reads the white texture instead.</p>
-         */
-        private void zeroUnset(Set<String> written) {
-            for (ActiveUniform uniform : active) {
-                String name = baseName(uniform.name());
-                if (written.contains(name) || name.equals(GlShaderSources.API_FLIP_Y_UNIFORM)) {
-                    continue;
-                }
-                int location = uniform(uniform.name());
-                if (location < 0) {
-                    continue;
-                }
-                zero(location, uniform.name(), uniform.type(), uniform.size());
-            }
-        }
-
-        private static String baseName(String name) {
-            int bracket = name.indexOf('[');
-            return bracket < 0 ? name : name.substring(0, bracket);
+        private static String typeName(int nativeType) {
+            return switch (nativeType) {
+                case GL20.GL_SAMPLER_2D -> "sampler2D";
+                case GL11.GL_INT -> "int";
+                case GL20.GL_BOOL -> "bool";
+                case GL11.GL_FLOAT -> "float";
+                case GL20.GL_FLOAT_VEC2 -> "vec2";
+                case GL20.GL_FLOAT_VEC3 -> "vec3";
+                case GL20.GL_FLOAT_VEC4 -> "vec4";
+                case GL20.GL_FLOAT_MAT4 -> "mat4";
+                default -> "GL type 0x" + Integer.toHexString(nativeType);
+            };
         }
 
         private static void zero(int location, String name, int type, int size) {
@@ -1868,12 +1835,22 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
             return viewport;
         }
 
-        private void drawNow(DrawCall call, boolean fullscreen) {
+        private void submit(DrawCall call, boolean fullscreen) {
+            if (namedTarget != null) namedTarget.requireAttachmentsOpen();
             GlProgram program = glProgram(call.program());
-            GlTarget bound = currentTarget();
-            GlTarget destination = namedTarget != null ? namedTarget : bound;
-            if (destination != null) destination.requireAttachmentsOpen();
             GlMeshData version = geometry(call, program, fullscreen);
+            program.ensureCompiled(); // link at first submission to identify the inputs this draw will read
+            boolean deferred = gap >= 0;
+            if (call.uniforms() != null) {
+                GlUniforms uniforms = glUniforms(call.uniforms()).forDraw(program, deferred);
+                if (deferred) call = call.withUniforms(uniforms);
+            }
+            if (deferred) {
+                draws.add(new RecordedDraw(call, program, version));
+                return;
+            }
+            GlTarget bound = currentTarget();
+            if (namedTarget == null && bound != null) bound.requireAttachmentsOpen();
             if (namedTarget != null && bound != namedTarget) {
                 // Vanilla temporarily rebound a native framebuffer. An explicit pass still names its own target;
                 // borrow it for this draw only, without repeating the pass's clear or disturbing vanilla's FBO.
@@ -1899,14 +1876,6 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
             if (gap < 0 && openPasses.peek() != this) {
                 throw new IllegalStateException("only the innermost ordinary pass may draw");
             }
-        }
-
-        private void record(DrawCall call, boolean fullscreen) {
-            if (namedTarget != null) namedTarget.requireAttachmentsOpen();
-            GlProgram program = glProgram(call.program());
-            GlMeshData version = geometry(call, program, fullscreen);
-            DrawCall frozen = call.uniforms() == null ? call : call.withUniforms(glUniforms(call.uniforms()).copy(owner()));
-            draws.add(new RecordedDraw(frozen, program, version));
         }
 
         private void execute() {

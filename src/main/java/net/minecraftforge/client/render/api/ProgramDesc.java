@@ -25,10 +25,16 @@ import java.util.Map;
  * declaration per line: {@code in vec3 position}, {@code in vec2 uv0}, {@code in vec4 color} for
  * {@code POSITION_TEX_COLOR}, matching {@code out}/{@code in} varyings, column-major {@code mat4} transforms,
  * vector and scalar tint uniforms, {@code texture(sampler2D, uv)} and one {@code out vec4} fragment colour.
- * Bind by name, not by native location. Supply transforms explicitly, not via fixed-function built-ins.</p>
+ * Bind by uniform name, not by native location, array index or struct member path. Use plain,
+ * unconditional declarations with literal names and types
+ * for inputs that must remain writable if optimized out. GL reflection alone cannot distinguish a removed
+ * preprocessor branch from a declaration the compiler optimized away. Supply transforms explicitly, not via
+ * fixed-function built-ins.</p>
  *
  * <p>This is a source convention, not a requirement for a native GLSL 1.50 compiler or support for arbitrary
- * GLSL. Compilation may be deferred to first use; failures identify the backend, stage and cause.</p>
+ * GLSL. GL links on first draw submission, even for an anchored pass: linking identifies the resource bindings
+ * to retain; sampling and rasterization still happen at execution. A compilation failure identifies the
+ * backend, stage and cause.</p>
  */
 public record ProgramDesc(Map<Stage, String> sources, VertexLayout layout) {
 

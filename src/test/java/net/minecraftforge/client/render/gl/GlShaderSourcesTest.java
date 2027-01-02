@@ -5,7 +5,7 @@ import net.minecraftforge.client.render.api.Stage;
 import net.minecraftforge.client.render.api.UnsupportedCapability;
 import org.junit.jupiter.api.Test;
 
-import java.util.Set;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -159,7 +159,7 @@ class GlShaderSourcesTest {
     }
 
     @Test
-    void declaredUniformsAreReadFromTheSourcesAndNotFromComments() {
+    void uniformDeclarationsKeepTheirTypesIndependentlyOfShaderUse() {
         String vertex = """
                 #version 120
                 // uniform vec4 commented;
@@ -170,13 +170,22 @@ class GlShaderSourcesTest {
                 """;
         String fragment = """
                 #version 120
-                uniform sampler2D image;
+                uniform sampler2D image, /* uniform int fake; */ unusedImage;
                 uniform highp float uUnlit;
+                uniform vec2 origin = vec2(1.0, 2.0), stepSize;
+                #if 0
+                uniform sampler2D ghost;
+                #endif
+                #define HIDDEN uniform sampler2D alsoNotDeclared;
+                #define DROP(x)
+                DROP(uniform sampler2D macroGhost;)
+                uniform sampler2D keptAfterMacro;
                 void main() { gl_FragColor = texture2D(image, vec2(0.0)) * uUnlit; }
                 """;
 
-        Set<String> declared = GlShaderSources.declaredUniforms(vertex, fragment);
-
-        assertEquals(Set.of("uViewProj", "uTint", "image", "uUnlit"), declared);
+        assertEquals(Map.of("uViewProj", "mat4", "uTint", "vec4[]", "image", "sampler2D",
+                        "unusedImage", "sampler2D", "uUnlit", "float", "origin", "vec2", "stepSize", "vec2",
+                        "keptAfterMacro", "sampler2D"),
+                GlShaderSources.declaredUniforms(vertex, fragment));
     }
 }

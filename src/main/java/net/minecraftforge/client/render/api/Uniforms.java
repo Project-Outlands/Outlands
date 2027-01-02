@@ -10,7 +10,7 @@ import java.util.Objects;
  *
  * <p><b>By name, because the alternative is by offset.</b> A mod that had to compute std140 offsets would be a mod
  * implementing half a shader compiler, and the offsets would change with the backend. The name is the one in the
- * source; the backend reflects the block once when the program is made.</p>
+ * source, not a native binding or location.</p>
  *
  * <p><b>Textures are bound here too.</b> {@code uniforms.texture("albedo", tex, sampler)} binds the sampler called
  * {@code albedo} in the shader. Binding it anywhere else would split "what the draw reads" into two places, and the
@@ -18,8 +18,10 @@ import java.util.Objects;
  *
  * <p><b>Render thread only.</b> A draw takes the current values and bindings without clearing them. Reuse
  * this object after submission; {@link #clear()} starts afresh. Unset numbers default to zero and unset samplers
- * to white, never to values from an earlier draw. Undeclared names are errors; a declared uniform optimized
- * away by the compiler has no effect.</p>
+ * to white, never to values from an earlier draw. At submission, even for an anchored pass, the name must be
+ * declared and the setter must match its type. A correctly typed write to an input optimized away by the
+ * compiler has no effect on the draw. An inactive sampler consumes no texture unit; the draw does not access
+ * its image or retain it for replay.</p>
  */
 public interface Uniforms {
 

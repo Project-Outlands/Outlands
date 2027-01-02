@@ -94,11 +94,13 @@ public final class GlPixelChecks {
                     }
                 }
             }
+            uniformBindings((GlRenderApi) api);
             int error = glGetError();
             if (error != GL_NO_ERROR) failures.add("GL error 0x" + Integer.toHexString(error));
             if (!failures.isEmpty()) throw new AssertionError(String.join("\n", failures));
             System.out.println("PASS front-face pixels: fullscreen and model on window and named target");
             System.out.println("PASS two-sampler pixels and native bindings: first upload and reupload on both targets");
+            System.out.println("PASS uniform declarations, inactive bindings and sealed replay");
             System.out.println(nativeSamplers ? "PASS external sampler isolation and restoration on both targets"
                     : "PASS texture defaults without sampler objects on both targets");
         } finally {
@@ -237,14 +239,16 @@ public final class GlPixelChecks {
                 expectSamplers(label, external, entryUnit, failures);
             }
             // Also start on a sampled unit: its texture is remembered before its sampler is displaced.
-            // Both samplers are in use by the time the extra uniform is rejected.
+            // An unwritten texture fails its mip check after its sampler unit has been selected.
             glActiveTexture(GL_TEXTURE0 + 1);
-            var invalid = api.uniforms().texture("a", stripes, null).i32("notDeclared", 1);
-            try {
-                api.fullscreenPass(pass, DrawCall.of(program, invalid, unused).noDepth());
-                failures.add(where + ": accepted undeclared uniform");
-            } catch (IllegalArgumentException expected) {
-                if (!expected.getMessage().contains("notDeclared")) throw expected;
+            try (Texture unwritten = api.texture(TextureDesc.of(1, 1, TextureFormat.RGBA8_UNORM))) {
+                var invalid = api.uniforms().texture("a", stripes, null).texture("b", unwritten, null);
+                try {
+                    api.fullscreenPass(pass, DrawCall.of(program, invalid, unused).noDepth());
+                    failures.add(where + ": accepted an uninitialized sampled texture");
+                } catch (IllegalStateException expected) {
+                    if (!expected.getMessage().contains("mip")) throw expected;
+                }
             }
             expectSamplers(where + " rejected draw", external, 1, failures);
         } finally {
@@ -269,6 +273,74 @@ public final class GlPixelChecks {
             }
         }
         glActiveTexture(GL_TEXTURE0 + entryUnit);
+    }
+
+    private static void uniformBindings(GlRenderApi api) {
+        VertexLayout layout = VertexLayout.of(DefaultVertexFormats.POSITION);
+        String fragment = """
+                #version 150
+                uniform sampler2D usedImage;
+                uniform sampler2D unusedImage;
+                uniform sampler2D unusedArray[1];
+                uniform vec4 tint;
+                uniform float unusedNumber = 1.0;
+                #if 0
+                uniform sampler2D ghost;
+                #endif
+                #define DROP(x)
+                DROP(uniform sampler2D macroGhost;)
+                struct Light { vec4 color; };
+                uniform Light lights[1];
+                out vec4 fragColor;
+                void main() { fragColor = texture(usedImage, vec2(0.5)) * tint + lights[0].color; }
+                """;
+        try (Mesh unusedMesh = api.mesh(new MeshDesc(layout, IndexType.NONE, Topology.TRIANGLES))) {
+            for (boolean deferred : new boolean[] {true, false}) {
+                clear();
+                try (Program p = api.program(new ProgramDesc(Map.of(Stage.VERTEX, PASSTHROUGH, Stage.FRAGMENT, fragment), layout));
+                     Texture used = api.texture(TextureDesc.of(1, 1, TextureFormat.RGBA8_UNORM));
+                     Texture dead = api.texture(TextureDesc.of(1, 1, TextureFormat.RGBA8_UNORM));
+                     Pass pass = api.pass(deferred ? PassDesc.current().at("before:present") : PassDesc.current())) {
+                    used.upload(rgba(0xFF0000FF), 0);
+                    dead.close(); // No access, snapshot or upload is needed for the optimized-out binding.
+                    var u = api.uniforms().texture("unusedImage", dead, null).f32("unusedNumber", 1)
+                            .texture("usedImage", used, null).vec4("tint", 1, 1, 1, 1);
+                    api.fullscreenPass(pass, DrawCall.of(p, u, unusedMesh).noDepth());
+                    u.clear(); // Cannot change an accepted draw.
+                    // The same errors must be reported on submit, not while delivering the anchor.
+                    for (var bad : List.of(
+                            Map.entry("typo", api.uniforms().texture("typo", used, null)),
+                            Map.entry("ghost", api.uniforms().texture("ghost", used, null)),
+                            Map.entry("macroGhost", api.uniforms().texture("macroGhost", used, null)),
+                            Map.entry("uOutlandsApiFlipY", api.uniforms().i32("uOutlandsApiFlipY", 0)),
+                            Map.entry("lights[0].color", api.uniforms().vec4("lights[0].color", 1, 1, 1, 1)),
+                            Map.entry("tint", api.uniforms().texture("tint", used, null)),
+                            Map.entry("tint", api.uniforms().vec3("tint", 1, 1, 1)),
+                            Map.entry("unusedNumber", api.uniforms().texture("unusedNumber", used, null)),
+                            Map.entry("unusedNumber", api.uniforms().i32("unusedNumber", 1)),
+                            Map.entry("usedImage", api.uniforms().i32("usedImage", 0)),
+                            Map.entry("unusedImage", api.uniforms().i32("unusedImage", 0)),
+                            Map.entry("unusedArray", api.uniforms().texture("unusedArray", used, null)))) {
+                        try {
+                            api.fullscreenPass(pass, DrawCall.of(p, bad.getValue(), unusedMesh).noDepth());
+                            throw new AssertionError("accepted invalid binding " + bad.getKey() + ", deferred=" + deferred);
+                        } catch (IllegalArgumentException e) {
+                            if (!e.getMessage().contains(bad.getKey())) throw e;
+                        }
+                    }
+                    if (!deferred) {
+                        if (rgb(SIZE / 2) != 0xFF0000) throw new AssertionError("ordinary draw did not sample red");
+                        api.fullscreenPass(pass, DrawCall.of(p, u, unusedMesh).noDepth());
+                        if (rgb(SIZE / 2) != BLACK) throw new AssertionError("unset tint retained the last draw's value");
+                    }
+                }
+                if (deferred) {
+                    if (rgb(SIZE / 2) != BLACK) throw new AssertionError("anchored draw ran during submission");
+                    api.beforePresent(); // pass sealed and both the live texture and program handle already closed
+                    if (rgb(SIZE / 2) != 0xFF0000) throw new AssertionError("replay did not sample red");
+                }
+            }
+        }
     }
 
     private static void expectMix(String label, int expected, List<String> failures) {
