@@ -937,10 +937,6 @@ class BrigadierCommandSystemTest
             assertEquals(1, history.getEntries().size());
             assertEquals("/gamemode creative", history.getEntries().get(0).command());
             assertEquals(2, history.getEntries().get(0).useCount());
-
-            // Non-command chat autosuggestion helper works for ALWAYS mode
-            history.recordChatMessage("hello everyone");
-            assertEquals(" everyone", history.findChatAutosuggestionSuffix("hello"));
         }
         finally
         {

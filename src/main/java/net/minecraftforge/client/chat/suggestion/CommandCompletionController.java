@@ -202,14 +202,10 @@ public class CommandCompletionController implements GuiPageButtonList.GuiRespond
                 return true;
             }
             String submitted = this.field.getText();
-            // Chat commands are recorded once in ClientCommandHandler#executeCommand; record command-block inputs and regular chat here
+            // Chat commands are recorded once in ClientCommandHandler#executeCommand; record command-block inputs here.
             if (this.session.isCommandBlockMode())
             {
                 onCommandSubmitted(submitted);
-            }
-            else if (submitted != null && !submitted.isBlank() && !submitted.trim().startsWith("/"))
-            {
-                CommandHistory.getInstance().recordChatMessage(submitted);
             }
             return false;
         }
@@ -386,8 +382,7 @@ public class CommandCompletionController implements GuiPageButtonList.GuiRespond
 
     private static boolean isGhostAcceptEnabled()
     {
-        return ForgeEarlyConfig.commandGhostText
-                && ForgeEarlyConfig.commandGhostTextMode != ForgeEarlyConfig.GhostTextMode.OFF;
+        return ForgeEarlyConfig.commandGhostText;
     }
 
     private void resetPrefixHistory()

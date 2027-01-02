@@ -80,8 +80,7 @@ public class DefaultCommandCompletionUi implements ICommandCompletionUi
     public void renderGhostText(GuiTextField field, FontRenderer fontRenderer, CompletionSnapshot snapshot)
     {
         if (!ForgeEarlyConfig.commandCompletion
-                || !ForgeEarlyConfig.commandGhostText
-                || ForgeEarlyConfig.commandGhostTextMode == ForgeEarlyConfig.GhostTextMode.OFF)
+                || !ForgeEarlyConfig.commandGhostText)
         {
             return;
         }

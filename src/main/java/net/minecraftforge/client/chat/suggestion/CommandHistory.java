@@ -53,7 +53,6 @@ public final class CommandHistory
     private static final Set<String> EXTRA_SENSITIVE_COMMANDS = ConcurrentHashMap.newKeySet();
 
     private final Map<String, HistoryBucket> scopes = new HashMap<>();
-    private final LinkedHashMap<String, Long> chatMessages = new LinkedHashMap<>(64, 0.75F, true);
     private String activeScope = GLOBAL_SCOPE;
     @Nullable
     private Path storagePath;
@@ -277,55 +276,6 @@ public final class CommandHistory
     }
 
     /**
-     * Records a non-command chat message for {@link ForgeEarlyConfig.GhostTextMode#ALWAYS} ghost predictions.
-     */
-    public synchronized void recordChatMessage(String rawMessage)
-    {
-        if (rawMessage == null)
-        {
-            return;
-        }
-        String trimmed = rawMessage.trim();
-        if (trimmed.isEmpty() || trimmed.startsWith("/"))
-        {
-            return;
-        }
-        this.chatMessages.put(trimmed, System.currentTimeMillis());
-        while (this.chatMessages.size() > MAX_ENTRIES)
-        {
-            var it = this.chatMessages.entrySet().iterator();
-            if (it.hasNext())
-            {
-                it.next();
-                it.remove();
-            }
-        }
-    }
-
-    /**
-     * Finds a chat message ghost suffix when {@link ForgeEarlyConfig.GhostTextMode#ALWAYS} is enabled.
-     */
-    @Nullable
-    public synchronized String findChatAutosuggestionSuffix(String prefix)
-    {
-        if (prefix == null || prefix.length() < 2 || prefix.startsWith("/"))
-        {
-            return null;
-        }
-        String lower = prefix.toLowerCase(Locale.ROOT);
-        List<String> list = new ArrayList<>(this.chatMessages.keySet());
-        for (int i = list.size() - 1; i >= 0; i--)
-        {
-            String msg = list.get(i);
-            if (msg.length() > prefix.length() && msg.toLowerCase(Locale.ROOT).startsWith(lower))
-            {
-                return msg.substring(prefix.length());
-            }
-        }
-        return null;
-    }
-
-    /**
      * Records a submitted command (with or without leading '/') into the active history scope.
      * Sensitive commands are skipped when {@link ForgeEarlyConfig#commandHistoryPrivacyFilter} is enabled.
      */
@@ -479,7 +429,6 @@ public final class CommandHistory
     public synchronized void clearAllScopes()
     {
         this.scopes.clear();
-        this.chatMessages.clear();
         this.activeScope = GLOBAL_SCOPE;
         saveToDisk();
     }

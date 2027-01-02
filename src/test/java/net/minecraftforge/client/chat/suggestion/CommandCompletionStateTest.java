@@ -13,6 +13,7 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class CommandCompletionStateTest
@@ -109,6 +110,49 @@ class CommandCompletionStateTest
             ForgeEarlyConfig.commandHistoryPrivacyFilter = previousPrivacy;
             ForgeEarlyConfig.commandHistoryPersist = previousPersist;
             ForgeEarlyConfig.commandCompletion = previousCompletion;
+            history.setStoragePath(null);
+            history.clearAllScopes();
+        }
+    }
+
+    @Test
+    void ghostTextRemainsCommandOnlyAfterModeRemoval() throws Exception
+    {
+        CommandHistory history = CommandHistory.getInstance();
+        boolean previousGhost = ForgeEarlyConfig.commandGhostText;
+        boolean previousPrivacy = ForgeEarlyConfig.commandHistoryPrivacyFilter;
+        boolean previousPersist = ForgeEarlyConfig.commandHistoryPersist;
+        try
+        {
+            ForgeEarlyConfig.commandGhostText = true;
+            ForgeEarlyConfig.commandHistoryPrivacyFilter = false;
+            ForgeEarlyConfig.commandHistoryPersist = false;
+            history.setStoragePath(null);
+            history.clearAllScopes();
+            history.setActiveScope("test:command-ghost");
+            history.record("/give @p minecraft:diamond_sword 1");
+
+            CommandCompletionSession chat = allocate(CommandCompletionSession.class);
+            setField(CommandCompletionSession.class, chat, "listeners", new ArrayList<>());
+            chat.updateInput("hello", 5, true);
+            assertNull(chat.getSnapshot().ghostSuffix());
+
+            CommandCompletionSession command = allocate(CommandCompletionSession.class);
+            setField(CommandCompletionSession.class, command, "listeners", new ArrayList<>());
+            setField(CommandCompletionSession.class, command, "commandBlockMode", false);
+            setField(CommandCompletionSession.class, command, "rawInput", "/giv");
+            setField(CommandCompletionSession.class, command, "cursor", 4);
+            Method computeGhost = CommandCompletionSession.class.getDeclaredMethod("computeHistoryGhost", String.class, int.class);
+            computeGhost.setAccessible(true);
+            computeGhost.invoke(command, "/giv", 4);
+            assertEquals("e @p minecraft:diamond_sword 1",
+                    getField(CommandCompletionSession.class, command, "ghostSuffix"));
+        }
+        finally
+        {
+            ForgeEarlyConfig.commandGhostText = previousGhost;
+            ForgeEarlyConfig.commandHistoryPrivacyFilter = previousPrivacy;
+            ForgeEarlyConfig.commandHistoryPersist = previousPersist;
             history.setStoragePath(null);
             history.clearAllScopes();
         }

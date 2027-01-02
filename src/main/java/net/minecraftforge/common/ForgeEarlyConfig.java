@@ -78,7 +78,6 @@ public final class ForgeEarlyConfig
     /** Render backend id, or {@code auto} to probe the registered candidates. */
     public static String renderBackend = "auto";
     public static boolean commandGhostText = true;
-    public static GhostTextMode commandGhostTextMode = GhostTextMode.COMMANDS_ONLY;
     public static GhostAcceptKey commandGhostAcceptKey = GhostAcceptKey.RIGHT;
     public static boolean commandFuzzyMatching = true;
     public static boolean commandSegmentFolding = true;
@@ -106,14 +105,6 @@ public final class ForgeEarlyConfig
     public static String[] loadingPluginBlacklist = DEFAULT_LOADING_PLUGIN_BLACKLIST.clone();
 
     public static ModernWindowsStyles modernWindowsStyles = new ModernWindowsStyles();
-
-    /** When inline ghost autosuggestions are active in chat. */
-    public enum GhostTextMode
-    {
-        OFF,
-        COMMANDS_ONLY,
-        ALWAYS
-    }
 
     /** Which key accepts inline ghost autosuggestions. */
     public enum GhostAcceptKey
@@ -347,20 +338,10 @@ public final class ForgeEarlyConfig
         commandGhostText = p.getBoolean(true);
         order.add(p.getName());
 
-        p = cfg.get(CATEGORY, "commandGhostTextMode", "COMMANDS_ONLY", comment(
-                "Scope of inline ghost autosuggestions in chat: OFF, COMMANDS_ONLY, or ALWAYS.",
-                "COMMANDS_ONLY (default) predicts only for commands starting with '/'; ALWAYS also predicts regular chat messages from history."));
-        p.setValidValues(new String[] { "OFF", "COMMANDS_ONLY", "ALWAYS" });
-        p.setLanguageKey("forge.configgui.early." + p.getName());
-        try
+        if (cfg.getCategory(CATEGORY).containsKey("commandGhostTextMode"))
         {
-            commandGhostTextMode = GhostTextMode.valueOf(p.getString().trim().toUpperCase(Locale.ENGLISH));
+            cfg.getCategory(CATEGORY).remove("commandGhostTextMode");
         }
-        catch (IllegalArgumentException e)
-        {
-            commandGhostTextMode = GhostTextMode.COMMANDS_ONLY;
-        }
-        order.add(p.getName());
 
         p = cfg.get(CATEGORY, "commandGhostAcceptKey", "RIGHT", comment(
                 "Key used to accept inline ghost autosuggestions at the end of the line: RIGHT, TAB, or BOTH.",

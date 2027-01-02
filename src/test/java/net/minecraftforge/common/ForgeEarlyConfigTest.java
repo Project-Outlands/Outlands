@@ -97,6 +97,19 @@ class ForgeEarlyConfigTest {
     }
 
     @Test
+    void obsoleteGhostTextModeIsRemoved(@TempDir Path root) throws IOException {
+        Path dir = configDir(root);
+        write(dir.resolve("forge.cfg"), "early {\n    S:commandGhostTextMode=ALWAYS\n}\n");
+
+        ForgeEarlyConfig.loadEarly(dir.toFile());
+        Configuration cfg = ForgeConfig.get(dir.toFile());
+        assertFalse(cfg.getCategory("early").containsKey("commandGhostTextMode"));
+
+        ForgeEarlyConfig.sync(cfg, true);
+        assertFalse(Files.readString(cfg.getConfigFile().toPath()).contains("commandGhostTextMode"));
+    }
+
+    @Test
     void backendAndCacheDefaultsMatchTheHistoricalBehaviour(@TempDir Path root) throws IOException {
         Path dir = configDir(root);
         ForgeEarlyConfig.loadEarly(dir.toFile());

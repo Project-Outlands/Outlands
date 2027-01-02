@@ -258,20 +258,8 @@ public class CommandCompletionSession
             this.selectedIndex = -1;
             this.visible = false;
             this.lastLegacyPrefix = "";
-            if (ForgeEarlyConfig.commandGhostText
-                    && ForgeEarlyConfig.commandGhostTextMode == ForgeEarlyConfig.GhostTextMode.ALWAYS
-                    && safeCursor == safeText.length()
-                    && safeText.length() >= 2)
-            {
-                String chatSuffix = CommandHistory.getInstance().findChatAutosuggestionSuffix(safeText);
-                this.ghostSuffix = chatSuffix;
-                this.ghostFromHistory = chatSuffix != null;
-            }
-            else
-            {
-                this.ghostSuffix = null;
-                this.ghostFromHistory = false;
-            }
+            this.ghostSuffix = null;
+            this.ghostFromHistory = false;
             publishSnapshot();
             return;
         }
@@ -669,8 +657,7 @@ public class CommandCompletionSession
 
     private void computeHistoryGhost(String safeText, int safeCursor)
     {
-        if (!ForgeEarlyConfig.commandGhostText
-                || ForgeEarlyConfig.commandGhostTextMode == ForgeEarlyConfig.GhostTextMode.OFF)
+        if (!ForgeEarlyConfig.commandGhostText)
         {
             this.ghostSuffix = null;
             this.ghostFromHistory = false;

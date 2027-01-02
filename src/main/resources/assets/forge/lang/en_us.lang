@@ -80,7 +80,6 @@ forge.configgui.early.inputKeybindAllMatching=Fire All Matching Keybinds
 forge.configgui.early.commandCompletion=Modern Command Completion
 forge.configgui.early.renderBackend=Render Backend
 forge.configgui.early.commandGhostText=Command Ghost Autosuggestions
-forge.configgui.early.commandGhostTextMode=Ghost Autosuggestion Scope
 forge.configgui.early.commandGhostAcceptKey=Ghost Autosuggestion Accept Key
 forge.configgui.early.commandFuzzyMatching=Fuzzy & Acronym Command Matching
 forge.configgui.early.commandSegmentFolding=Hierarchical Path Segment Folding

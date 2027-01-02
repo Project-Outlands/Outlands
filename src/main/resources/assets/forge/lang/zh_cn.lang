@@ -80,7 +80,6 @@ forge.configgui.early.inputKeybindAllMatching=触发所有匹配按键
 forge.configgui.early.commandCompletion=现代命令补全
 forge.configgui.early.renderBackend=渲染后端
 forge.configgui.early.commandGhostText=命令幽灵文本预测
-forge.configgui.early.commandGhostTextMode=幽灵文本生效范围
 forge.configgui.early.commandGhostAcceptKey=幽灵文本采纳按键
 forge.configgui.early.commandFuzzyMatching=模糊与缩写命令匹配
 forge.configgui.early.commandSegmentFolding=长路径分段折叠补全
