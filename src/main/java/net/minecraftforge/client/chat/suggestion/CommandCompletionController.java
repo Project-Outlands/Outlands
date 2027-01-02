@@ -351,9 +351,7 @@ public class CommandCompletionController implements GuiPageButtonList.GuiRespond
         {
             String original = this.historySearchPrefix;
             resetPrefixHistory();
-            this.field.setText(original);
-            this.field.setCursorPositionEnd();
-            this.onTextMutated.run();
+            applyHistoryText(original);
             return true;
         }
         String match = CommandHistory.getInstance().findPrefixMatch(
@@ -366,10 +364,24 @@ public class CommandCompletionController implements GuiPageButtonList.GuiRespond
             return false;
         }
         this.historyPrefixIndex = nextIdx;
-        this.field.setText(match);
-        this.field.setCursorPositionEnd();
-        this.onTextMutated.run();
+        applyHistoryText(match);
         return true;
+    }
+
+    private void applyHistoryText(String text)
+    {
+        this.applyingEdit = true;
+        try
+        {
+            this.field.setText(text);
+            this.field.setCursorPositionEnd();
+            this.onTextMutated.run();
+        }
+        finally
+        {
+            this.applyingEdit = false;
+        }
+        this.refresh();
     }
 
     private static boolean isGhostAcceptEnabled()

@@ -144,6 +144,7 @@ public class CommandCompletionSession
         this.savedDraftCursor = 0;
         this.suggestions = Collections.emptyList();
         this.selectedIndex = -1;
+        this.lastLegacyPrefix = "";
         publishSnapshot();
     }
 
@@ -256,6 +257,7 @@ public class CommandCompletionSession
             this.suggestions = Collections.emptyList();
             this.selectedIndex = -1;
             this.visible = false;
+            this.lastLegacyPrefix = "";
             if (ForgeEarlyConfig.commandGhostText
                     && ForgeEarlyConfig.commandGhostTextMode == ForgeEarlyConfig.GhostTextMode.ALWAYS
                     && safeCursor == safeText.length()
@@ -352,6 +354,11 @@ public class CommandCompletionSession
             }
         }
         if (manager.isServerProtocolActive())
+        {
+            return;
+        }
+        String currentPrefix = this.rawInput.substring(0, this.cursor);
+        if (!currentPrefix.equals(this.lastLegacyPrefix))
         {
             return;
         }
