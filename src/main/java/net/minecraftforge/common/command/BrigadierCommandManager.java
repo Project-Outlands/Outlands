@@ -258,7 +258,8 @@ public class BrigadierCommandManager
             if (child instanceof LiteralCommandNode<?> literal)
             {
                 if (literal.getLiteral().equals(token)) return Suggestions.empty();
-                if (!token.isEmpty() && literal.getLiteral().startsWith(remaining)) restricted = true;
+                // An empty prefix requests every sibling, including hidden literals.
+                if (literal.getLiteral().startsWith(remaining)) restricted = true;
             }
             else if (!(parent.getChild(token) instanceof LiteralCommandNode<?>))
             {

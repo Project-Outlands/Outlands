@@ -222,6 +222,40 @@ class BrigadierCommandSystemTest
     }
 
     @Test
+    void redirectOnlyTargetsRemainFilteredAfterSync()
+    {
+        BrigadierCommandManager manager = new BrigadierCommandManager();
+        var target = Commands.literal("target")
+                .then(Commands.literal("public"))
+                .then(Commands.literal("secret").requires(ignored -> false)).build();
+        var denied = Commands.literal("denied").requires(ignored -> false).build();
+        manager.getDispatcher().register(Commands.literal("alias").redirect(target));
+        manager.getDispatcher().register(Commands.literal("blocked").redirect(denied));
+        CommandSource source = dummySource(4, new ArrayList<>());
+        var filtered = manager.getFilteredRoot(source);
+        assertNotNull(filtered.getChild("alias"));
+        assertNotSame(target, filtered.getChild("alias").getRedirect());
+        assertNull(filtered.getChild("blocked"));
+        var suggestions = manager.getSuggestions(source, "/alias ", 7, null).join();
+        assertEquals(List.of("public"), suggestions.getList().stream().map(s -> s.getText()).toList());
+
+        PacketBuffer buf = new PacketBuffer(Unpooled.buffer());
+        try
+        {
+            CommandTreeCodec.write(buf, filtered);
+            var decoded = CommandTreeCodec.read(buf, Commands.CommandBuildContext.client());
+            assertNull(decoded.getChild("target"));
+            var redirected = decoded.getChild("alias").getRedirect();
+            assertNotNull(redirected.getChild("public"));
+            assertNull(redirected.getChild("secret"));
+        }
+        finally
+        {
+            buf.release();
+        }
+    }
+
+    @Test
     void nativeCompletionDoesNotExposeDeniedChildOrInvokeProviders()
     {
         BrigadierCommandManager manager = new BrigadierCommandManager();
@@ -254,7 +288,7 @@ class BrigadierCommandSystemTest
 
         Suggestions partial = manager.getSuggestions(dummySource(4, new ArrayList<>()), "/guarded sec", 12, null).join();
         assertTrue(partial.isEmpty());
-        for (String input : List.of("/privatearg ", "/mixed secret "))
+        for (String input : List.of("/guarded ", "/mixed ", "/privatearg ", "/mixed secret "))
         {
             assertTrue(manager.getSuggestions(dummySource(4, new ArrayList<>()), input, input.length(), null).join().isEmpty());
         }

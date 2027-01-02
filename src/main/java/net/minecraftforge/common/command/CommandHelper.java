@@ -43,9 +43,17 @@ public final class CommandHelper
         queue.add(source);
         while (!queue.isEmpty())
         {
-            for (CommandNode<S> child : queue.remove().getChildren())
+            CommandNode<S> node = queue.remove();
+            for (CommandNode<S> child : node.getChildren())
             {
                 if (!included.contains(child) && canUse.test(child) && included.add(child)) queue.add(child);
+            }
+            // A redirect may be the only edge to its target. Keep it separate from the child list.
+            CommandNode<S> target = node.getRedirect();
+            if (target != null && !included.contains(target) && canUse.test(target))
+            {
+                included.add(target);
+                queue.add(target);
             }
         }
 
@@ -68,7 +76,11 @@ public final class CommandHelper
                 CommandNode<S> node = pending.pop();
                 CommandNode<S> redirect = copies.get(node.getRedirect());
                 // Redirects are immutable. Drop aliases to excluded targets or a redirect cycle.
-                if (node.getRedirect() == null || redirect != null)
+                if (node instanceof RootCommandNode<?>)
+                {
+                    copies.put(node, new RootCommandNode<>());
+                }
+                else if (node.getRedirect() == null || redirect != null)
                 {
                     ArgumentBuilder<S, ?> builder = node.createBuilder().requires(ignored -> true);
                     if (redirect != null) builder.forward(redirect, node.getRedirectModifier(), node.isFork());
