@@ -45,6 +45,10 @@ import org.lwjgl.opengl.Display;
 import org.lwjgl.opengl.DisplayMode;
 import org.lwjgl.opengl.GL;
 import org.lwjgl.opengl.GL20;
+import org.lwjgl.opengl.GL30;
+import org.lwjgl.opengl.GL31;
+import org.lwjgl.opengl.GL43;
+import org.lwjgl.opengl.NVPrimitiveRestart;
 import top.outlands.foundation.boot.MainThreadExecutor;
 
 import java.nio.ByteBuffer;
@@ -117,6 +121,8 @@ public final class GlPixelChecks {
                     }
                 }
             }
+            silencing((GlRenderApi) api, failures);
+            FrameViews.beginFrame(SIZE, SIZE); // the replays above crossed the boundary
             uniformBindings((GlRenderApi) api);
             FrameViews.beginFrame(SIZE, SIZE);
             if (api.frameView().partialTicks() != 0.0f) throw new AssertionError("interpolation before client startup");
@@ -129,6 +135,7 @@ public final class GlPixelChecks {
             if (!failures.isEmpty()) throw new AssertionError(String.join("\n", failures));
             System.out.println("PASS front-face pixels: fullscreen and model on window and named target");
             System.out.println("PASS two-sampler pixels and native bindings: first upload and reupload on both targets");
+            System.out.println("PASS primitive restart and rasterizer discard: draws, clears and deferred replays");
             System.out.println("PASS uniform declarations, inactive bindings and sealed replay");
             System.out.println("PASS pause-aware frame interpolation and live legacy timer");
             System.out.println("PASS GUI item depth and colour-only fallback");
@@ -367,6 +374,133 @@ public final class GlPixelChecks {
         if (accepted != expected || actual != color) {
             throw new AssertionError("%s: expected accepted=%s RGB=%06x, got accepted=%s RGB=%06x"
                     .formatted(where, expected, color, accepted, actual));
+        }
+    }
+
+    /** One state another renderer can leave on that drops a whole draw without an error. */
+    private record Silencer(String label, int bit, boolean clientState, int index, Mesh mesh) {}
+
+    private static void setEnabled(Silencer s, boolean on) {
+        if (s.clientState) {
+            if (on) glEnableClientState(s.bit); else glDisableClientState(s.bit);
+        } else if (on) {
+            glEnable(s.bit);
+        } else {
+            glDisable(s.bit);
+        }
+    }
+
+    private static boolean isEnabled(Silencer s) {
+        return glIsEnabled(s.bit); // LWJGL 3 has no glIsEnabledClientState; Mesa reports the NV enable here
+    }
+
+    private static ByteBuffer indices(int... values) {
+        ByteBuffer buffer = ByteBuffer.allocateDirect(values.length * 2).order(ByteOrder.nativeOrder());
+        for (int value : values) buffer.putShort((short) value);
+        return buffer.flip();
+    }
+
+    /**
+     * Primitive restart and rasterizer discard another renderer left on must not silence an API draw, a clear or a
+     * deferred replay - and must still be on, with the same restart index, when the API is done with them.
+     */
+    private static void silencing(GlRenderApi api, List<String> failures) {
+        var gl = GL.getCapabilities();
+        VertexLayout layout = VertexLayout.of(DefaultVertexFormats.POSITION);
+        String fragment = "#version 150\nout vec4 fragColor;\nvoid main() { fragColor = vec4(1.0); }";
+        String sampled = "#version 150\nuniform sampler2D image;\nout vec4 fragColor;\n"
+                + "void main() { fragColor = texture(image, vec2(0.5)); }";
+        try (Program program = api.program(new ProgramDesc(Map.of(Stage.VERTEX, PASSTHROUGH, Stage.FRAGMENT, fragment), layout));
+             Program reader = api.program(new ProgramDesc(Map.of(Stage.VERTEX, PASSTHROUGH, Stage.FRAGMENT, sampled), layout));
+             Mesh restartable = api.mesh(new MeshDesc(layout, IndexType.U16, Topology.TRIANGLES));
+             Mesh fixed = api.mesh(new MeshDesc(layout, IndexType.U16, Topology.TRIANGLES));
+             Texture color = api.texture(TextureDesc.of(SIZE, SIZE, TextureFormat.RGBA8_UNORM));
+             Target target = api.target(TargetDesc.color(color))) {
+            ByteBuffer vertices = ByteBuffer.allocateDirect(36).order(ByteOrder.nativeOrder());
+            vertices.putFloat(-1).putFloat(-1).putFloat(0).putFloat(1).putFloat(-1).putFloat(0).putFloat(0).putFloat(1).putFloat(0);
+            restartable.upload(vertices.flip(), indices(0, 1, 2));
+            // A triangle whose last index is 65535: a legal U16 vertex, and the fixed restart index.
+            ByteBuffer wide = ByteBuffer.allocateDirect(65536 * 12).order(ByteOrder.nativeOrder());
+            wide.putFloat(-1).putFloat(-1).putFloat(0).putFloat(1).putFloat(-1).putFloat(0);
+            wide.position(65535 * 12);
+            wide.putFloat(0).putFloat(1).putFloat(0);
+            fixed.upload(wide.flip(), indices(0, 1, 65535));
+
+            List<Silencer> silencers = new ArrayList<>();
+            if (gl.OpenGL31) silencers.add(new Silencer("primitive restart", GL31.GL_PRIMITIVE_RESTART, false,
+                    GL31.GL_PRIMITIVE_RESTART_INDEX, restartable));
+            if (gl.OpenGL43 || gl.GL_ARB_ES3_compatibility) silencers.add(new Silencer("fixed-index restart",
+                    GL43.GL_PRIMITIVE_RESTART_FIXED_INDEX, false, 0, fixed));
+            if (gl.GL_NV_primitive_restart) silencers.add(new Silencer("NV primitive restart",
+                    NVPrimitiveRestart.GL_PRIMITIVE_RESTART_NV, true, NVPrimitiveRestart.GL_PRIMITIVE_RESTART_INDEX_NV,
+                    restartable));
+            if (gl.OpenGL30 || gl.GL_EXT_transform_feedback || gl.GL_NV_transform_feedback) silencers.add(
+                    new Silencer("rasterizer discard", GL30.GL_RASTERIZER_DISCARD, false, 0, restartable));
+            System.out.println("Silencing states on this context: " + silencers.stream().map(Silencer::label).toList());
+
+            for (boolean named : new boolean[] {false, true}) {
+                try (Pass pass = api.pass(named ? PassDesc.clearing(target, color, 0, 0, 0, 1, null) : PassDesc.current())) {
+                    String where = named ? "named target" : "window";
+                    for (Silencer s : silencers) {
+                        if (s.index != 0) {
+                            if (s.clientState) NVPrimitiveRestart.glPrimitiveRestartIndexNV(1);
+                            else GL31.glPrimitiveRestartIndex(1);
+                        }
+                        setEnabled(s, true);
+                        clear();
+                        api.draw(pass, new DrawCall(program, null, s.mesh, Blend.REPLACE, Depth.OFF, Cull.NONE, 1, false, null));
+                        int pixel = rgb(SIZE / 2);
+                        boolean kept = isEnabled(s);
+                        int index = s.index == 0 ? 1 : glGetInteger(s.index);
+                        if (pixel != WHITE || !kept || index != 1) {
+                            failures.add(String.format("%s: %s left on: RGB %06x, still enabled %s, restart index %d",
+                                    where, s.label, pixel, kept, index));
+                        }
+                        // A draw that fails halfway must leave the state as it found it as well.
+                        try (Texture unwritten = api.texture(TextureDesc.of(1, 1, TextureFormat.RGBA8_UNORM))) {
+                            try {
+                                api.draw(pass, new DrawCall(reader, api.uniforms().texture("image", unwritten, null),
+                                        s.mesh, Blend.REPLACE, Depth.OFF, Cull.NONE, 1, false, null));
+                                failures.add(where + ": drew with a texture that was never written");
+                            } catch (IllegalStateException expected) {
+                                if (!expected.getMessage().contains("mip")) throw expected;
+                            }
+                        }
+                        if (!isEnabled(s)) failures.add(where + ": " + s.label + " was not put back after a failed draw");
+                        setEnabled(s, false);
+                    }
+                }
+            }
+            for (Silencer s : silencers) {
+                try (Pass red = api.pass(PassDesc.clearing(target, color, 1, 0, 0, 1, null))) {
+                    // An empty pass: the clear is all it does.
+                }
+                setEnabled(s, true);
+                int pixel;
+                try (Pass green = api.pass(PassDesc.clearing(target, color, 0, 1, 0, 1, null))) {
+                    pixel = rgb(SIZE / 2);
+                }
+                boolean kept = isEnabled(s);
+                setEnabled(s, false);
+                if (pixel != 0x00FF00 || !kept) {
+                    failures.add(String.format("a clear was lost with %s on: RGB %06x, still enabled %s", s.label, pixel, kept));
+                }
+            }
+            for (Silencer s : silencers) {
+                FrameViews.beginFrame(SIZE, SIZE); // one boundary per replay
+                setEnabled(s, true);
+                try (Pass anchored = api.pass(PassDesc.current().at("before:present"))) {
+                    api.draw(anchored, new DrawCall(program, null, s.mesh, Blend.REPLACE, Depth.OFF, Cull.NONE, 1, false, null));
+                }
+                clear();
+                api.beforePresent();
+                int pixel = rgb(SIZE / 2);
+                boolean kept = isEnabled(s);
+                setEnabled(s, false);
+                if (pixel != WHITE || !kept) {
+                    failures.add(String.format("deferred replay with %s on: RGB %06x, still enabled %s", s.label, pixel, kept));
+                }
+            }
         }
     }
 

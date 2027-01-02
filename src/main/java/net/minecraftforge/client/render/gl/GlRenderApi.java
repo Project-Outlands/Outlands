@@ -69,7 +69,10 @@ import org.lwjgl.opengl.GL15;
 import org.lwjgl.opengl.GL20;
 import org.lwjgl.opengl.GL21;
 import org.lwjgl.opengl.GL30;
+import org.lwjgl.opengl.GL31;
 import org.lwjgl.opengl.GL32;
+import org.lwjgl.opengl.GL43;
+import org.lwjgl.opengl.NVPrimitiveRestart;
 import org.lwjgl.opengl.GLCapabilities;
 
 import java.nio.ByteBuffer;
@@ -105,6 +108,10 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
     private final int vao;
     private final int maxClipPlanes;
     private final boolean depthClampSupported;
+    private final boolean primitiveRestartSupported;
+    private final boolean fixedIndexRestartSupported;
+    private final boolean nvPrimitiveRestartSupported;
+    private final boolean rasterizerDiscardSupported;
     private final boolean samplerObjectsSupported;
     private final boolean packedDepth32Supported;
     private final boolean framebufferSrgbSupported;
@@ -141,6 +148,10 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
         maxVertexAttributes = GL11.glGetInteger(GL20.GL_MAX_VERTEX_ATTRIBS);
         maxClipPlanes = Math.max(0, GL11.glGetInteger(GL11.GL_MAX_CLIP_PLANES));
         depthClampSupported = gl.OpenGL32 || gl.GL_ARB_depth_clamp;
+        primitiveRestartSupported = gl.OpenGL31;
+        fixedIndexRestartSupported = gl.OpenGL43 || gl.GL_ARB_ES3_compatibility;
+        nvPrimitiveRestartSupported = gl.GL_NV_primitive_restart;
+        rasterizerDiscardSupported = gl.OpenGL30 || gl.GL_EXT_transform_feedback || gl.GL_NV_transform_feedback;
         samplerObjectsSupported = gl.OpenGL33 || gl.GL_ARB_sampler_objects;
         packedDepth32Supported = gl.OpenGL30 || gl.GL_ARB_depth_buffer_float;
         int maxTextureSize = GL11.glGetInteger(GL11.GL_MAX_TEXTURE_SIZE);
@@ -592,7 +603,9 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
         float previousLineWidth = GL11.glGetFloat(GL11.GL_LINE_WIDTH);
         GL11.glPushAttrib(ALL_ATTRIB_BITS);
         GL11.glPushClientAttrib(GL11.GL_CLIENT_VERTEX_ARRAY_BIT);
+        int silenced = 0;
         try {
+            silenced = silenceExternalState();
             GL20.glUseProgram(program.id);
             if (program.flipYLocation >= 0) {
                 GL20.glUniform1i(program.flipYLocation, flipY ? 1 : 0);
@@ -609,6 +622,7 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
             uniforms.apply(program, this, units, destination);
             if (mesh.draw(call, version) && destination != null) destination.markDrawn(call);
         } finally {
+            restoreExternalState(silenced);
             units.restore();
             GL20.glUseProgram(previousProgram);
             GL13.glActiveTexture(previousActiveTexture);
@@ -618,6 +632,52 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
             GL11.glPopAttrib();
             GL11.glLineWidth(previousLineWidth);
         }
+    }
+
+    private static final int SILENCED_RESTART = 1;
+    private static final int SILENCED_FIXED_INDEX = 2;
+    private static final int SILENCED_NV_RESTART = 4;
+    private static final int SILENCED_DISCARD = 8;
+
+    /**
+     * Switches off the states another renderer can leave on that drop a draw's primitives, or its pixels, with no
+     * error to show for it: primitive restart in its core, fixed-index and NV forms, and rasterizer discard.
+     *
+     * <p>Each is saved, switched off for the duration of one draw or one clear, and switched back on by
+     * {@link #restoreExternalState(int)} - the pushed attribute mask does not cover all of them, and a caller that
+     * enabled one still expects it on afterwards. A restart index is the caller's and is left alone. Only the
+     * entries this context has are touched, so a GL 2.1 context never sees an enum it does not know.</p>
+     *
+     * @return which of the states were on, as the bits {@link #restoreExternalState(int)} takes
+     */
+    private int silenceExternalState() {
+        int silenced = 0;
+        if (primitiveRestartSupported && GL11.glIsEnabled(GL31.GL_PRIMITIVE_RESTART)) {
+            GL11.glDisable(GL31.GL_PRIMITIVE_RESTART);
+            silenced |= SILENCED_RESTART;
+        }
+        if (fixedIndexRestartSupported && GL11.glIsEnabled(GL43.GL_PRIMITIVE_RESTART_FIXED_INDEX)) {
+            GL11.glDisable(GL43.GL_PRIMITIVE_RESTART_FIXED_INDEX);
+            silenced |= SILENCED_FIXED_INDEX;
+        }
+        if (nvPrimitiveRestartSupported) {
+            // The NV form is a client-state enable. It is switched off either way; the client's attribute stack
+            // is what puts it back, so a driver that does not report it to glIsEnabled cannot lose it.
+            if (GL11.glIsEnabled(NVPrimitiveRestart.GL_PRIMITIVE_RESTART_NV)) silenced |= SILENCED_NV_RESTART;
+            GL11.glDisableClientState(NVPrimitiveRestart.GL_PRIMITIVE_RESTART_NV);
+        }
+        if (rasterizerDiscardSupported && GL11.glIsEnabled(GL30.GL_RASTERIZER_DISCARD)) {
+            GL11.glDisable(GL30.GL_RASTERIZER_DISCARD);
+            silenced |= SILENCED_DISCARD;
+        }
+        return silenced;
+    }
+
+    private static void restoreExternalState(int silenced) {
+        if ((silenced & SILENCED_RESTART) != 0) GL11.glEnable(GL31.GL_PRIMITIVE_RESTART);
+        if ((silenced & SILENCED_FIXED_INDEX) != 0) GL11.glEnable(GL43.GL_PRIMITIVE_RESTART_FIXED_INDEX);
+        if ((silenced & SILENCED_NV_RESTART) != 0) GL11.glEnableClientState(NVPrimitiveRestart.GL_PRIMITIVE_RESTART_NV);
+        if ((silenced & SILENCED_DISCARD) != 0) GL11.glEnable(GL30.GL_RASTERIZER_DISCARD);
     }
 
     private static GlUniforms glUniforms(Uniforms uniforms) {
@@ -696,7 +756,8 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
         // Everything a draw does not say, it must not inherit. The state an earlier draw - vanilla's, a mod's or this
         // API's - left enabled is exactly what makes two identical draws produce two different pictures, so the raster
         // state this API has no vocabulary for is switched off rather than sampled. Every one of these is an enable bit
-        // or a value the pushed attribute mask covers, so popping restores them.
+        // or a value the pushed attribute mask covers, so popping restores them; the states that would drop the whole
+        // draw are saved and restored by hand around it.
         GL11.glDisable(GL11.GL_ALPHA_TEST);
         GL11.glDisable(GL11.GL_LIGHTING);
         GL11.glDisable(GL11.GL_FOG);
@@ -1931,7 +1992,9 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
                 if (op.content() != Content.CLEAR) continue;
                 GL11.glPushAttrib(GL11.GL_COLOR_BUFFER_BIT | GL11.GL_DEPTH_BUFFER_BIT | GL11.GL_STENCIL_BUFFER_BIT
                         | GL11.GL_SCISSOR_BIT);
+                int silenced = 0;
                 try {
+                    silenced = silenceExternalState(); // rasterizer discard drops a clear as silently as a draw
                     GL11.glDisable(GL11.GL_SCISSOR_TEST);
                     float[] value = op.clearValue();
                     if (op.target() == namedTarget.depth) {
@@ -1947,6 +2010,7 @@ public final class GlRenderApi implements RenderApi, RenderStages.Listener {
                     }
                     ((GlTexture) op.target()).markAttachmentWritten();
                 } finally {
+                    restoreExternalState(silenced);
                     GL11.glPopAttrib();
                 }
             }
