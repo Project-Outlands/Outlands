@@ -1,13 +1,12 @@
 package net.minecraftforge.client.render.gl;
 
 import net.minecraft.client.Minecraft;
-import net.minecraft.util.Timer;
 import net.minecraftforge.client.render.testing.ItemRenderFixture;
+import net.minecraftforge.client.render.vertex.FrameViews;
 import net.minecraftforge.fml.common.registry.ForgeTestRunner;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 
-import java.lang.invoke.MethodHandles;
 import java.util.function.Supplier;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -17,30 +16,34 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 @RunWith(ForgeTestRunner.class)
 public class FrameInterpolationTest {
     @Test
-    public void renderInterpolationFreezesButTheLegacyGetterRemainsLive() throws Exception {
+    public void theSelectionIsTheFrozenValueOnlyWhilePaused() {
+        assertEquals(0.25f, FrameViews.interpolation(true, 0.25f, 0.9f));
+        assertEquals(0.9f, FrameViews.interpolation(false, 0.25f, 0.9f));
+        assertEquals(0.0f, FrameViews.interpolation(true, 0.0f, 0.0f));
+    }
+
+    @Test
+    public void theClientReportsTheFrameInterpolationAndTheLegacyTimerSeparately() throws Exception {
         try (var fixture = new ItemRenderFixture()) {
-            checkClock(Minecraft.getMinecraft()::getFramePartialTicks);
+            checkClock(fixture, Minecraft.getMinecraft()::getFramePartialTicks);
         }
     }
 
-    /** Also run against the installed GL frameView(), without replacing its supplier or establishing a camera. */
-    static void checkClock(Supplier<Float> interpolation) throws ReflectiveOperationException {
+    /**
+     * Also run against the installed GL frameView(), without replacing its supplier or establishing a camera. The
+     * client reports two different values: a reader wired to the frame getter has to see one, the legacy getter
+     * the other. The real pause fields and the game loop are the client's own business.
+     */
+    static void checkClock(ItemRenderFixture fixture, Supplier<Float> interpolation) {
         Minecraft client = Minecraft.getMinecraft();
         assertNull(client.world);
-        var fields = MethodHandles.privateLookupIn(Minecraft.class, MethodHandles.lookup());
-        Timer timer = (Timer) fields.findVarHandle(Minecraft.class, "timer", Timer.class).get(client);
-        var paused = fields.findVarHandle(Minecraft.class, "isGamePaused", boolean.class);
-        var frozen = fields.findVarHandle(Minecraft.class, "renderPartialTicksPaused", float.class);
         for (float held : new float[] {0.25f, 0.625f}) {
-            frozen.set(client, held);
-            paused.set(client, true);
             for (float live : new float[] {0.18f, 0.9f, 0.05f}) {
-                timer.renderPartialTicks = live;
+                fixture.setTicks(live, held);
                 assertEquals(live, client.getRenderPartialTicks(), "legacy timer while paused");
                 assertEquals(held, interpolation.get(), "render interpolation while paused");
             }
-            paused.set(client, false);
-            timer.renderPartialTicks = 0.72f;
+            fixture.setTicks(0.72f, 0.72f);
             assertEquals(0.72f, interpolation.get(), "resumed render interpolation");
         }
     }

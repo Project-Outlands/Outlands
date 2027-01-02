@@ -132,7 +132,7 @@ public final class GlPixelChecks {
             FrameViews.beginFrame(SIZE, SIZE);
             if (api.frameView().partialTicks() != 0.0f) throw new AssertionError("interpolation before client startup");
             try (var item = new ItemRenderFixture()) {
-                FrameInterpolationTest.checkClock(() -> api.frameView().partialTicks());
+                FrameInterpolationTest.checkClock(item, () -> api.frameView().partialTicks());
                 itemDepth((GlRenderApi) api, item);
             }
             imageMips();

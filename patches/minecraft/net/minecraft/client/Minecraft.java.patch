@@ -1108,7 +1108,7 @@
 +    /** Interpolation passed to the renderer. Unlike {@link #getRenderPartialTicks()}, this freezes while paused. */
 +    public float getFramePartialTicks()
 +    {
-+        return this.isGamePaused ? this.renderPartialTicksPaused : this.timer.renderPartialTicks;
++        return net.minecraftforge.client.render.vertex.FrameViews.interpolation(this.isGamePaused, this.renderPartialTicksPaused, this.timer.renderPartialTicks);
 +    }
 +
      public boolean isReducedDebug()

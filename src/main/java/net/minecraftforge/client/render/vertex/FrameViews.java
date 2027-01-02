@@ -70,6 +70,14 @@ public final class FrameViews {
      * Supplies the same interpolation factor the game uses for rendering, including its frozen value while
      * paused. The timer advances after {@link #beginFrame}, so read the source when a snapshot is requested.
      */
+    /**
+     * The interpolation the renderer is to use: the frozen one while the game is paused, the live timer otherwise.
+     * The game's own getter is the only caller that has the real fields; a test calls this with its own.
+     */
+    public static float interpolation(boolean paused, float frozen, float live) {
+        return paused ? frozen : live;
+    }
+
     public static void partialTicksFrom(Supplier<Float> source) {
         if (source == null) {
             throw new IllegalArgumentException("the source of the frame's partial ticks must not be null");

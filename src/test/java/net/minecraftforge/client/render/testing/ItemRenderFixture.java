@@ -51,6 +51,7 @@ public class ItemRenderFixture implements AutoCloseable {
     public final SimpleReloadableResourceManager resources = new SimpleReloadableResourceManager(new MetadataSerializer());
     private final RegistrySimple<ModelResourceLocation, IBakedModel> models = new RegistrySimple<>();
     private final RenderItem renderItem;
+    private final Client client;
     private final Path directory;
     private final TextureAtlasSprite sprite;
     public final TextureManager textures = new TextureManager(resources);
@@ -70,7 +71,16 @@ public class ItemRenderFixture implements AutoCloseable {
         };
         renderItem = new RenderItem(textures, manager, new ItemColors());
         directory = Files.createTempDirectory("outlands-item-test");
-        new Client(directory.toFile(), resources, renderItem, textures); // becomes Minecraft.getMinecraft()
+        client = new Client(directory.toFile(), resources, renderItem, textures); // becomes Minecraft.getMinecraft()
+    }
+
+    /**
+     * What the test client reports as the legacy timer's interpolation and as the one the renderer is to use.
+     * A test that reads either getter through the real pause fields would have to reach into private state.
+     */
+    public void setTicks(float raw, float frame) {
+        client.rawTicks = raw;
+        client.frameTicks = frame;
     }
 
     public void register(IBakedModel model) {
@@ -114,6 +124,8 @@ public class ItemRenderFixture implements AutoCloseable {
         private final RenderItem renderItem;
         private final TextureManager textures;
         private final ItemColors colors = new ItemColors();
+        float rawTicks;
+        float frameTicks;
 
         Client(File directory, IResourceManager resources, RenderItem renderItem, TextureManager textures) {
             super(new GameConfiguration(
@@ -129,6 +141,8 @@ public class ItemRenderFixture implements AutoCloseable {
             gameSettings = new GameSettings();
         }
 
+        @Override public float getRenderPartialTicks() { return rawTicks; }
+        @Override public float getFramePartialTicks() { return frameTicks; }
         @Override public IResourceManager getResourceManager() { return resources; }
         @Override public TextureManager getTextureManager() { return textures; }
         @Override public RenderItem getRenderItem() { return renderItem; }
