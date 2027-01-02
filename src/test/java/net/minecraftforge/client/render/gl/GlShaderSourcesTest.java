@@ -159,6 +159,34 @@ class GlShaderSourcesTest {
     }
 
     @Test
+    void aMacroOnlyCountsWhereTheDeclarationCanSeeIt() {
+        String declared = "uniform sampler2D icon;\n";
+        String define = "#define icon changed\n";
+        String undef = "#undef icon\n";
+        String dead = "#if 0\n" + define + "#endif\n";
+        String alive = "#if 1\n" + define + "#endif\n";
+        Map<String, String> icon = Map.of("icon", "sampler2D");
+
+        assertEquals(icon, GlShaderSources.declaredUniforms(declared));
+        assertEquals(icon, GlShaderSources.declaredUniforms(declared + define), "a define after the declaration");
+        assertEquals(icon, GlShaderSources.declaredUniforms(dead + declared), "an inactive define before it");
+        assertEquals(icon, GlShaderSources.declaredUniforms(declared + dead), "an inactive define after it");
+        assertEquals(Map.of(), GlShaderSources.declaredUniforms(define + declared + undef),
+                "a define before the declaration, undefined only after it");
+        assertEquals(icon, GlShaderSources.declaredUniforms(define + undef + declared), "undefined again before it");
+        assertEquals(icon, GlShaderSources.declaredUniforms("#ifdef OTHER\n" + define + "#endif\n" + declared),
+                "a define in a branch that is not taken");
+        assertEquals(Map.of(), GlShaderSources.declaredUniforms(define + declared), "a define before the declaration");
+        assertEquals(Map.of(), GlShaderSources.declaredUniforms(alive + declared), "a define in a taken branch");
+        assertEquals(Map.of(), GlShaderSources.declaredUniforms("#define OTHER 1\n#ifdef OTHER\n" + define
+                + "#endif\n" + declared), "a define in a branch that is taken");
+        assertEquals(Map.of(), GlShaderSources.declaredUniforms("#if 0\n" + define + "#else\n" + define
+                + "#endif\n" + declared), "a define in the else branch");
+        assertEquals(Map.of(), GlShaderSources.declaredUniforms("#if SOMETHING\n" + define + "#endif\n" + declared),
+                "a define in a branch whose condition is not known");
+    }
+
+    @Test
     void uniformDeclarationsKeepTheirTypesIndependentlyOfShaderUse() {
         String vertex = """
                 #version 120

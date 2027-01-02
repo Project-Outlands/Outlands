@@ -718,6 +718,10 @@ public final class GlPixelChecks {
                 uniform sampler2D unusedArray[1];
                 uniform vec4 tint;
                 uniform float unusedNumber = 1.0;
+                uniform sampler2D shadowedLater;
+                #if 0
+                #define shadowedLater nowhere
+                #endif
                 #if 0
                 uniform sampler2D ghost;
                 #endif
@@ -738,6 +742,7 @@ public final class GlPixelChecks {
                     used.upload(rgba(0xFF0000FF), 0);
                     dead.close(); // No access, snapshot or upload is needed for the optimized-out binding.
                     var u = api.uniforms().texture("unusedImage", dead, null).f32("unusedNumber", 1)
+                            .texture("shadowedLater", dead, null)
                             .texture("usedImage", used, null).vec4("tint", 1, 1, 1, 1);
                     api.fullscreenPass(pass, DrawCall.of(p, u, unusedMesh).noDepth());
                     u.clear(); // Cannot change an accepted draw.

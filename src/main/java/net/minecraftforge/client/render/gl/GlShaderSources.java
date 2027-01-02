@@ -4,9 +4,13 @@ import net.minecraftforge.client.render.api.CapabilityGroup;
 import net.minecraftforge.client.render.api.Stage;
 import net.minecraftforge.client.render.api.UnsupportedCapability;
 
+import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.regex.Matcher;
@@ -121,7 +125,8 @@ final class GlShaderSources {
      * is not an error; a name that appears in no declaration at all is a typo, and saying so is the difference between
      * a mod that fixes its shader and a mod that wonders why a value never arrives. The linker can answer for the
      * inputs a preprocessed program still reads; inactive ones are only read from unconditional source, at global
-     * scope, with a literal type. A macro body, a discarded branch or a macro argument is not a declaration.</p>
+     * scope, with a literal type. A macro body, a discarded branch or a macro argument is not a declaration, and a
+     * name is a macro only where the directives before the declaration made it one.</p>
      */
     static Map<String, String> declaredUniforms(String... sources) {
         Map<String, String> types = new HashMap<>();
@@ -134,15 +139,49 @@ final class GlShaderSources {
         return types;
     }
 
-    private record Unconditional(String text, Set<String> macros) {}
+    /** One directive that changed whether a name is a macro, at the offset of the line that did it. */
+    private record MacroChange(int offset, String name, boolean defined) {}
 
-    /** The source with directive lines and conditional branches blanked out, character for character. */
+    private record Unconditional(String text, List<MacroChange> changes) {}
+
+    /** What is known about the branch of one open conditional. */
+    private enum Branch {
+        /** It runs. */
+        TAKEN,
+        /** It certainly does not: nothing inside it changes anything. */
+        SKIPPED,
+        /** Its condition could not be read; it is treated as running, because a name it defines may be a macro. */
+        UNKNOWN;
+
+        boolean runs() {
+            return this != SKIPPED;
+        }
+
+        Branch otherwise() {
+            return switch (this) {
+                case TAKEN -> SKIPPED;
+                case SKIPPED -> TAKEN;
+                case UNKNOWN -> UNKNOWN;
+            };
+        }
+    }
+
+    /**
+     * The source with directive lines and conditional branches blanked out, character for character, and the macro
+     * changes a declaration can be affected by, in source order.
+     *
+     * <p>Only unconditional declarations are read, as before. A directive counts where it stands: a branch that
+     * certainly does not run ({@code #if 0}, a false {@code #ifdef}, the {@code #else} of a taken branch, anything
+     * nested in them) changes nothing, a running branch changes what the lines after it see, and a branch whose
+     * condition cannot be read is treated as running.</p>
+     */
     private static Unconditional unconditional(String source) {
         String text = code(source.replace("\\\r\n", "").replace("\\\n", ""));
         char[] plain = new char[text.length()];
         Arrays.fill(plain, ' ');
+        List<MacroChange> changes = new ArrayList<>();
         Set<String> macros = new HashSet<>();
-        int conditionalDepth = 0;
+        Deque<Branch> branches = new ArrayDeque<>();
         Matcher lines = LOGICAL_LINE_END.matcher(text);
         int from = 0;
         while (from < text.length()) {
@@ -150,13 +189,44 @@ final class GlShaderSources {
             int end = hasEnd ? lines.start() : text.length();
             Matcher directive = DIRECTIVE.matcher(text.substring(from, end));
             if (directive.matches()) {
-                switch (directive.group(1)) {
-                    case "if", "ifdef", "ifndef" -> conditionalDepth++;
-                    case "endif" -> conditionalDepth = Math.max(0, conditionalDepth - 1);
-                    case "define" -> macros.add(directive.group(2));
-                    case "undef" -> { if (conditionalDepth == 0) macros.remove(directive.group(2)); }
+                String name = directive.group(1);
+                String argument = directive.group(2);
+                switch (name) {
+                    case "if", "ifdef", "ifndef", "elif" -> {
+                        Branch previous = "elif".equals(name) ? branches.poll() : null;
+                        Branch branch;
+                        if (previous == Branch.TAKEN) {
+                            branch = Branch.SKIPPED; // an earlier branch of this chain already ran
+                        } else if (previous == Branch.UNKNOWN) {
+                            branch = Branch.UNKNOWN;
+                        } else if ("ifdef".equals(name)) {
+                            branch = macros.contains(argument) ? Branch.TAKEN : Branch.SKIPPED;
+                        } else if ("ifndef".equals(name)) {
+                            branch = macros.contains(argument) ? Branch.SKIPPED : Branch.TAKEN;
+                        } else if ("0".equals(argument)) {
+                            branch = Branch.SKIPPED;
+                        } else if ("1".equals(argument)) {
+                            branch = Branch.TAKEN;
+                        } else {
+                            branch = Branch.UNKNOWN;
+                        }
+                        branches.push(branch);
+                    }
+                    case "else" -> {
+                        Branch previous = branches.poll();
+                        if (previous != null) branches.push(previous.otherwise());
+                    }
+                    case "endif" -> branches.poll();
+                    case "define", "undef" -> {
+                        if (argument != null && branches.stream().allMatch(Branch::runs)) {
+                            boolean defined = "define".equals(name);
+                            if (defined) macros.add(argument); else macros.remove(argument);
+                            changes.add(new MacroChange(from, argument, defined));
+                        }
+                    }
+                    default -> { }
                 }
-            } else if (conditionalDepth == 0) {
+            } else if (branches.isEmpty()) {
                 text.getChars(from, end, plain, from);
             }
             if (hasEnd) {
@@ -166,18 +236,26 @@ final class GlShaderSources {
                 from = text.length();
             }
         }
-        return new Unconditional(new String(plain), macros);
+        return new Unconditional(new String(plain), changes);
     }
 
     private static void collectDeclarations(Unconditional source, Map<String, String> types) {
         String text = source.text();
         int[] nesting = nestingDepth(text);
+        List<MacroChange> changes = source.changes();
+        Map<String, Boolean> macros = new HashMap<>();
+        int applied = 0;
         Matcher declarations = UNIFORM_DECLARATION.matcher(text);
         while (declarations.find()) {
             // A macro argument or a function body can spell "uniform"; only global scope declares an input.
             if (nesting[declarations.start()] != 0) continue;
+            // What a macro is here is what the directives before this line made it.
+            while (applied < changes.size() && changes.get(applied).offset() < declarations.start()) {
+                MacroChange change = changes.get(applied++);
+                macros.put(change.name(), change.defined());
+            }
             String type = declarations.group(1);
-            if (source.macros().contains(type)) continue; // the type is not written out
+            if (Boolean.TRUE.equals(macros.get(type))) continue; // the type is not written out
             String declarators = declarations.group(2);
             Matcher names = UNIFORM_NAME.matcher(declarators);
             // Commas inside a constructor or array size are not declarator separators.
@@ -187,7 +265,7 @@ final class GlShaderSources {
                 if (ch == '(' || ch == '[') depth++;
                 else if (ch == ')' || ch == ']') depth--;
                 else if (ch == ',' && depth == 0) {
-                    if (names.region(start, i).lookingAt() && !source.macros().contains(names.group(1))) {
+                    if (names.region(start, i).lookingAt() && !Boolean.TRUE.equals(macros.get(names.group(1)))) {
                         types.put(names.group(1), names.group(2) == null ? type : type + "[]");
                     }
                     start = i + 1;
