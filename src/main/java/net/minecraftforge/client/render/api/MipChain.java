@@ -148,13 +148,21 @@ public final class MipChain {
     }
 
     /**
-     * One level down, by a box filter that weights colour by alpha.
+     * One level down, by a box filter over the source area each destination pixel covers.
      *
-     * <p>An odd edge is clamped rather than dropped: the last row or column is read twice, which keeps the level's
-     * size at {@code max(1, size >> 1)} - the size the texture says the level has - instead of a size no texture
-     * could be uploaded with.</p>
+     * <p>The level's size is {@code max(1, size >> 1)}, the size the texture says it has. An odd edge is shared by
+     * the blocks on both sides of it rather than dropped, so no texel falls outside the filter: a 3x1 image whose
+     * only opaque texel is the last one does not come out transparent. Colour is weighted by alpha and by area,
+     * alpha is the plain area average, and a block with no alpha at all comes out transparent black.</p>
      */
     private static byte[] downsample(byte[] source, int width, int height, int nextWidth, int nextHeight) {
+        return width == 2 * nextWidth && height == 2 * nextHeight
+                ? downsampleAligned(source, width, height, nextWidth, nextHeight)
+                : downsampleShared(source, width, height, nextWidth, nextHeight);
+    }
+
+    /** The common case: every destination pixel is exactly one 2x2 block of source texels. */
+    private static byte[] downsampleAligned(byte[] source, int width, int height, int nextWidth, int nextHeight) {
         byte[] result = new byte[nextWidth * nextHeight * 4];
         for (int y = 0; y < nextHeight; y++) {
             int y0 = y * 2;
@@ -182,15 +190,60 @@ public final class MipChain {
                     }
                 }
 
-                int offset = (y * nextWidth + x) * 4;
-                if (weight > 0.0f) {
-                    result[offset] = (byte) Math.round(red / weight);
-                    result[offset + 1] = (byte) Math.round(green / weight);
-                    result[offset + 2] = (byte) Math.round(blue / weight);
-                }
-                result[offset + 3] = (byte) Math.round(alpha / samples * 255.0f);
+                write(result, (y * nextWidth + x) * 4, red, green, blue, alpha, weight, samples);
             }
         }
         return result;
+    }
+
+    /** An odd axis: a destination pixel covers 2.5 source texels on it, and the edge texel is in both neighbours. */
+    private static byte[] downsampleShared(byte[] source, int width, int height, int nextWidth, int nextHeight) {
+        byte[] result = new byte[nextWidth * nextHeight * 4];
+        for (int y = 0; y < nextHeight; y++) {
+            int firstY = (int) ((long) y * height / nextHeight);
+            int lastY = (int) (((long) y + 1) * height + nextHeight - 1) / nextHeight - 1;
+            for (int x = 0; x < nextWidth; x++) {
+                int firstX = (int) ((long) x * width / nextWidth);
+                int lastX = (int) (((long) x + 1) * width + nextWidth - 1) / nextWidth - 1;
+
+                float red = 0.0f;
+                float green = 0.0f;
+                float blue = 0.0f;
+                float alpha = 0.0f;
+                float weight = 0.0f;
+                float area = 0.0f;
+                for (int sy = firstY; sy <= lastY; sy++) {
+                    // Shares are in units of 1 / (nextWidth * nextHeight), which every texel of a pixel shares.
+                    long shareY = Math.min((long) (y + 1) * height, (long) (sy + 1) * nextHeight)
+                            - Math.max((long) y * height, (long) sy * nextHeight);
+                    for (int sx = firstX; sx <= lastX; sx++) {
+                        long shareX = Math.min((long) (x + 1) * width, (long) (sx + 1) * nextWidth)
+                                - Math.max((long) x * width, (long) sx * nextWidth);
+                        float share = (float) (shareX * shareY);
+                        int offset = (sy * width + sx) * 4;
+                        float a = (source[offset + 3] & 0xFF) / 255.0f * share;
+                        red += (source[offset] & 0xFF) * a;
+                        green += (source[offset + 1] & 0xFF) * a;
+                        blue += (source[offset + 2] & 0xFF) * a;
+                        alpha += a;
+                        weight += a;
+                        area += share;
+                    }
+                }
+
+                write(result, (y * nextWidth + x) * 4, red, green, blue, alpha, weight, area);
+            }
+        }
+        return result;
+    }
+
+    private static void write(byte[] result, int offset, float red, float green, float blue,
+                              float alpha, float weight, float area) {
+        if (weight > 0.0f) {
+            result[offset] = (byte) Math.round(red / weight);
+            result[offset + 1] = (byte) Math.round(green / weight);
+            result[offset + 2] = (byte) Math.round(blue / weight);
+        }
+        result[offset + 3] = (byte) Math.round(alpha / area * 255.0f);
     }
 }

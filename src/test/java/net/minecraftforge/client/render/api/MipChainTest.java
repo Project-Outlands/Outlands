@@ -96,8 +96,8 @@ class MipChainTest {
     }
 
     @Test
-    void anOddEdgeDropsTheTexelNoBlockCovers() {
-        // Five texels in a row, red 10 20 30 40 50, all opaque: two blocks cover texels 0..3 and the fifth is in none.
+    void anOddEdgeIsSharedByTheBlocksOnBothSidesOfIt() {
+        // Five texels in a row, red 10 20 30 40 50, all opaque: the third lies in both blocks, half in each.
         byte[] base = new byte[5 * 4];
         for (int texel = 0; texel < 5; texel++) {
             base[texel * 4] = (byte) (10 * (texel + 1));
@@ -109,12 +109,38 @@ class MipChainTest {
         assertEquals(3, chain.levelCount());
         assertEquals(2, chain.width(1));
         assertEquals(1, chain.width(2));
-        assertEquals(15, chain.pixels(1)[0]);
+        assertEquals(18, chain.pixels(1)[0]);
         assertEquals((byte) 255, chain.pixels(1)[3]);
-        assertEquals(35, chain.pixels(1)[4]);
+        assertEquals(42, chain.pixels(1)[4]);
         assertEquals((byte) 255, chain.pixels(1)[7]);
-        assertEquals(25, chain.pixels(2)[0]);
+        assertEquals(30, chain.pixels(2)[0]);
         assertEquals((byte) 255, chain.pixels(2)[3]);
+    }
+
+    @Test
+    void theLastTexelOfAnOddLevelIsNeverOutsideTheFilter() {
+        // 3x1 and 1x3, two transparent texels and an opaque red one at the far end: nothing may drop it.
+        byte[] row = new byte[3 * 4];
+        row[8] = (byte) 255;
+        row[11] = (byte) 255;
+        byte[] column = new byte[3 * 4];
+        column[8] = (byte) 255;
+        column[11] = (byte) 255;
+
+        assertArrayEquals(new byte[] {(byte) 255, 0, 0, 85}, MipChain.of(row, 3, 1).pixels(1));
+        assertArrayEquals(new byte[] {(byte) 255, 0, 0, 85}, MipChain.of(column, 1, 3).pixels(1));
+    }
+
+    @Test
+    void anOddLevelWeightsColourAndAlphaByArea() {
+        // Opaque red, transparent, opaque red: equal thirds, so alpha is 170 and the colour is the opaque one's.
+        byte[] base = {
+                (byte) 255, 0, 0, (byte) 255,
+                0, 0, 0, 0,
+                (byte) 255, 0, 0, (byte) 255,
+        };
+
+        assertArrayEquals(new byte[] {(byte) 255, 0, 0, (byte) 170}, MipChain.of(base, 3, 1).pixels(1));
     }
 
     @Test
