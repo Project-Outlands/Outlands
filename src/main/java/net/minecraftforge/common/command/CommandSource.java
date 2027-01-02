@@ -81,30 +81,18 @@ public class CommandSource implements ISuggestionProvider
         Entity entity = sender.getCommandSenderEntity();
         Vec3d pos = sender.getPositionVector();
         Vec2f rot = entity != null ? new Vec2f(entity.rotationPitch, entity.rotationYaw) : Vec2f.ZERO;
-        int permLevel = computePermissionLevel(sender, effectiveServer);
+        int permLevel = computePermissionLevel(sender);
         return new CommandSource(sender, effectiveServer, world, pos, rot, entity, permLevel, false);
     }
 
-    private static int computePermissionLevel(ICommandSender sender, @Nullable MinecraftServer server)
+    private static int computePermissionLevel(ICommandSender sender)
     {
         if (sender instanceof MinecraftServer)
         {
             return Commands.LEVEL_OWNERS;
         }
-        if (sender instanceof EntityPlayerMP player && server != null)
-        {
-            if (server.isSinglePlayer() && server.worlds.length > 0 && server.worlds[0].getWorldInfo().areCommandsAllowed())
-            {
-                return Commands.LEVEL_OWNERS;
-            }
-            if (server.getPlayerList().canSendCommands(player.getGameProfile()))
-            {
-                var entry = server.getPlayerList().getOppedPlayers().getEntry(player.getGameProfile());
-                return entry != null ? entry.getPermissionLevel() : server.getOpPermissionLevel();
-            }
-            return Commands.LEVEL_ALL;
-        }
-        // Probe standard levels 4..1 via ICommandSender.canUseCommand
+        // Probe the sender itself. In particular, an integrated server's cheat flag must not grant
+        // every connected player owner permissions; EntityPlayerMP still applies its own op checks.
         for (int level = Commands.LEVEL_OWNERS; level >= 1; level--)
         {
             if (sender.canUseCommand(level, ""))

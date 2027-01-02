@@ -103,7 +103,7 @@ public interface ISuggestionProvider
         {
             return 1;
         }
-        if (!ForgeEarlyConfig.commandFuzzyMatching)
+        if (!ForgeEarlyConfig.commandSmartMatching)
         {
             return -1;
         }
@@ -201,7 +201,7 @@ public interface ISuggestionProvider
         List<ResourceLocation> matched = new ArrayList<>();
         filterResources(resources, remaining, Function.identity(), matched::add);
 
-        if (ForgeEarlyConfig.commandSegmentFolding && matched.size() > 12)
+        if (ForgeEarlyConfig.commandSmartMatching && matched.size() > 12)
         {
             if (tryEmitFoldedSegments(matched, remaining, builder))
             {

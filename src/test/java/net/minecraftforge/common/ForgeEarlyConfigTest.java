@@ -78,22 +78,74 @@ class ForgeEarlyConfigTest {
 
         Configuration cfg = ForgeConfig.get(dir.toFile());
         prop(cfg, "early", "openglVersionMajor").setValue("3");
-        prop(cfg, "early", "commandCompletion").setValue("true");
+        prop(cfg, "early", "commandSmartMatching").setValue("false");
         ForgeEarlyConfig.sync(cfg, true);
 
         assertEquals(3, ForgeEarlyConfig.openglVersionMajor);
-        assertTrue(ForgeEarlyConfig.commandCompletion);
+        assertFalse(ForgeEarlyConfig.commandSmartMatching);
 
         String text = Files.readString(cfg.getConfigFile().toPath());
         assertTrue(text.contains("early {"), text);
         assertTrue(text.contains("I:openglVersionMajor=3"), text);
-        assertTrue(text.contains("B:commandCompletion=true"), text);
+        assertTrue(text.contains("B:commandSmartMatching=false"), text);
 
         ForgeConfig.reset();
         Configuration reread = new Configuration(cfg.getConfigFile());
         reread.load();
         assertEquals(3, prop(reread, "early", "openglVersionMajor").getInt());
-        assertTrue(prop(reread, "early", "commandCompletion").getBoolean());
+        assertFalse(prop(reread, "early", "commandSmartMatching").getBoolean());
+    }
+
+    @Test
+    void obsoleteGhostTextModeIsRemoved(@TempDir Path root) throws IOException {
+        Path dir = configDir(root);
+        write(dir.resolve("forge.cfg"), "early {\n    S:commandGhostTextMode=ALWAYS\n}\n");
+
+        ForgeEarlyConfig.loadEarly(dir.toFile());
+        Configuration cfg = ForgeConfig.get(dir.toFile());
+        assertFalse(cfg.getCategory("early").containsKey("commandGhostTextMode"));
+
+        ForgeEarlyConfig.sync(cfg, true);
+        assertFalse(Files.readString(cfg.getConfigFile().toPath()).contains("commandGhostTextMode"));
+    }
+
+    @Test
+    void obsoleteCompletionSettingsAreMigrated(@TempDir Path root) throws IOException {
+        Path dir = configDir(root);
+        write(dir.resolve("forge.cfg"), "early {\n"
+                + "    B:commandCompletion=false\n"
+                + "    B:commandFuzzyMatching=true\n"
+                + "    B:commandSegmentFolding=false\n"
+                + "    B:commandHistoryPrivacyFilter=false\n"
+                + "    B:commandHistoryShared=true\n"
+                + "    B:commandHistoryPersist=false\n"
+                + "    S:commandSuggestionStyle=COMPACT\n"
+                + "}\n");
+
+        ForgeEarlyConfig.loadEarly(dir.toFile());
+        Configuration cfg = ForgeConfig.get(dir.toFile());
+        assertFalse(ForgeEarlyConfig.commandSmartMatching);
+        assertTrue(ForgeEarlyConfig.commandSuggestionCompact);
+        for (String obsolete : new String[] {
+                "commandCompletion", "commandFuzzyMatching", "commandSegmentFolding",
+                "commandHistoryPrivacyFilter", "commandHistoryShared", "commandHistoryPersist",
+                "commandSuggestionStyle"
+        }) {
+            assertFalse(cfg.getCategory("early").containsKey(obsolete), obsolete);
+        }
+
+        ForgeEarlyConfig.sync(cfg, true);
+        String text = Files.readString(cfg.getConfigFile().toPath());
+        assertTrue(text.contains("B:commandSmartMatching=false"), text);
+        assertTrue(text.contains("B:commandSuggestionCompact=true"), text);
+    }
+
+    @Test
+    void compactSuggestionsAndSmartMatchingDefaultOn(@TempDir Path root) throws IOException {
+        Path dir = configDir(root);
+        ForgeEarlyConfig.loadEarly(dir.toFile());
+        assertTrue(ForgeEarlyConfig.commandSmartMatching);
+        assertTrue(ForgeEarlyConfig.commandSuggestionCompact);
     }
 
     @Test

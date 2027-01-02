@@ -7,7 +7,6 @@ import net.minecraft.client.gui.GuiTextField;
 import net.minecraft.network.play.client.CPacketTabComplete;
 import net.minecraft.util.TabCompleter;
 import net.minecraftforge.client.ClientCommandHandler;
-import net.minecraftforge.common.ForgeEarlyConfig;
 
 import java.util.List;
 
@@ -35,7 +34,7 @@ public class SuggestionUpdater implements GuiPageButtonList.GuiResponder {
         this.field = field;
         this.commandBlockMode = commandBlockMode;
         Minecraft mc = Minecraft.getMinecraft();
-        if (ForgeEarlyConfig.commandCompletion && mc.player != null && mc.player.connection != null) {
+        if (mc.player != null && mc.player.connection != null) {
             mc.player.connection.sendPacket(new CPacketTabComplete("/", null, false));
             this.pendingReplies++;
         }
@@ -58,12 +57,6 @@ public class SuggestionUpdater implements GuiPageButtonList.GuiResponder {
      * deduplicates on the cursor-relative prefix so a no-op move is basically free
      */
     public void refresh() {
-        if (!ForgeEarlyConfig.commandCompletion) {
-            this.lastRequest = "";
-            this.pendingReplies = 0;
-            this.suggestionList.hide();
-            return;
-        }
         Minecraft mc = Minecraft.getMinecraft();
         if (mc.player == null) {
             return;
@@ -102,12 +95,6 @@ public class SuggestionUpdater implements GuiPageButtonList.GuiResponder {
      * Stale replies are dropped so the suggestions list isn't outdated.
      */
     public void onServerCompletions(String... completions) {
-        if (!ForgeEarlyConfig.commandCompletion) {
-            this.lastRequest = "";
-            this.pendingReplies = 0;
-            this.suggestionList.hide();
-            return;
-        }
         this.tabCompleter.resetRequested();
         List<String> suggestions = this.suggestionList.buildSuggestions(completions);
         if (this.pendingReplies > 0) {

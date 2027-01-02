@@ -54,7 +54,7 @@ public class CommandCompletionController implements GuiPageButtonList.GuiRespond
 
     public boolean isEnabled()
     {
-        return ForgeEarlyConfig.commandCompletion && this.ui.usesSession();
+        return this.ui.usesSession();
     }
 
     public boolean isBoundTo(GuiTextField input)
@@ -202,14 +202,10 @@ public class CommandCompletionController implements GuiPageButtonList.GuiRespond
                 return true;
             }
             String submitted = this.field.getText();
-            // Chat commands are recorded once in ClientCommandHandler#executeCommand; record command-block inputs and regular chat here
+            // Chat commands are recorded once in ClientCommandHandler#executeCommand; record command-block inputs here.
             if (this.session.isCommandBlockMode())
             {
                 onCommandSubmitted(submitted);
-            }
-            else if (submitted != null && !submitted.isBlank() && !submitted.trim().startsWith("/"))
-            {
-                CommandHistory.getInstance().recordChatMessage(submitted);
             }
             return false;
         }
@@ -351,9 +347,7 @@ public class CommandCompletionController implements GuiPageButtonList.GuiRespond
         {
             String original = this.historySearchPrefix;
             resetPrefixHistory();
-            this.field.setText(original);
-            this.field.setCursorPositionEnd();
-            this.onTextMutated.run();
+            applyHistoryText(original);
             return true;
         }
         String match = CommandHistory.getInstance().findPrefixMatch(
@@ -366,16 +360,29 @@ public class CommandCompletionController implements GuiPageButtonList.GuiRespond
             return false;
         }
         this.historyPrefixIndex = nextIdx;
-        this.field.setText(match);
-        this.field.setCursorPositionEnd();
-        this.onTextMutated.run();
+        applyHistoryText(match);
         return true;
+    }
+
+    private void applyHistoryText(String text)
+    {
+        this.applyingEdit = true;
+        try
+        {
+            this.field.setText(text);
+            this.field.setCursorPositionEnd();
+            this.onTextMutated.run();
+        }
+        finally
+        {
+            this.applyingEdit = false;
+        }
+        this.refresh();
     }
 
     private static boolean isGhostAcceptEnabled()
     {
-        return ForgeEarlyConfig.commandGhostText
-                && ForgeEarlyConfig.commandGhostTextMode != ForgeEarlyConfig.GhostTextMode.OFF;
+        return ForgeEarlyConfig.commandGhostText;
     }
 
     private void resetPrefixHistory()

@@ -150,6 +150,17 @@ public class FontRenderersTest {
         }
     }
 
+    @Test public void previewUsesPreciseLineHeight() {
+        TestClient client = new TestClient(directory.getRoot());
+        TestFont font = new TestFont(client.gameSettings,
+                new ResourceLocation("minecraft", "textures/font/ascii.png"), client.getTextureManager(), false);
+        font.FONT_HEIGHT = 9;
+        font.lineHeightOffset = 9;
+        assertEquals(18, FontSelectionScreen.previewLineHeight(font));
+        font.lineHeightOffset = -20;
+        assertEquals(1, FontSelectionScreen.previewLineHeight(font));
+    }
+
     private static final class TestClient extends Minecraft {
         private final IResourceManager resources = new TestResources();
         private final TextureManager textures = new TextureManager(resources) {
@@ -188,8 +199,9 @@ public class FontRenderersTest {
 
     private static final class TestFont extends FontRenderer implements AutoCloseable, PreciseFontRenderer {
         @Override public float getStringWidthFloat(String text) { return text.codePointCount(0, text.length()) + .5f; }
-        @Override public float getLineHeight() { return FONT_HEIGHT; }
+        @Override public float getLineHeight() { return FONT_HEIGHT + lineHeightOffset; }
         @Override public float getAscent() { return FONT_HEIGHT - 1; }
+        int lineHeightOffset;
         int closes;
 
         TestFont(GameSettings settings, ResourceLocation texture, TextureManager textures, boolean unicode) {

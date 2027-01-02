@@ -144,6 +144,7 @@ public class CommandCompletionSession
         this.savedDraftCursor = 0;
         this.suggestions = Collections.emptyList();
         this.selectedIndex = -1;
+        this.lastLegacyPrefix = "";
         publishSnapshot();
     }
 
@@ -256,20 +257,9 @@ public class CommandCompletionSession
             this.suggestions = Collections.emptyList();
             this.selectedIndex = -1;
             this.visible = false;
-            if (ForgeEarlyConfig.commandGhostText
-                    && ForgeEarlyConfig.commandGhostTextMode == ForgeEarlyConfig.GhostTextMode.ALWAYS
-                    && safeCursor == safeText.length()
-                    && safeText.length() >= 2)
-            {
-                String chatSuffix = CommandHistory.getInstance().findChatAutosuggestionSuffix(safeText);
-                this.ghostSuffix = chatSuffix;
-                this.ghostFromHistory = chatSuffix != null;
-            }
-            else
-            {
-                this.ghostSuffix = null;
-                this.ghostFromHistory = false;
-            }
+            this.lastLegacyPrefix = "";
+            this.ghostSuffix = null;
+            this.ghostFromHistory = false;
             publishSnapshot();
             return;
         }
@@ -352,6 +342,11 @@ public class CommandCompletionSession
             }
         }
         if (manager.isServerProtocolActive())
+        {
+            return;
+        }
+        String currentPrefix = this.rawInput.substring(0, this.cursor);
+        if (!currentPrefix.equals(this.lastLegacyPrefix))
         {
             return;
         }
@@ -662,8 +657,7 @@ public class CommandCompletionSession
 
     private void computeHistoryGhost(String safeText, int safeCursor)
     {
-        if (!ForgeEarlyConfig.commandGhostText
-                || ForgeEarlyConfig.commandGhostTextMode == ForgeEarlyConfig.GhostTextMode.OFF)
+        if (!ForgeEarlyConfig.commandGhostText)
         {
             this.ghostSuffix = null;
             this.ghostFromHistory = false;

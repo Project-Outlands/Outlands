@@ -4,6 +4,7 @@ import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.LiteralMessage;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
+import com.mojang.brigadier.context.StringRange;
 import com.mojang.brigadier.suggestion.Suggestion;
 import com.mojang.brigadier.suggestion.Suggestions;
 import com.mojang.brigadier.tree.RootCommandNode;
@@ -11,15 +12,21 @@ import io.netty.buffer.Unpooled;
 import net.minecraft.command.CommandBase;
 import net.minecraft.command.ICommand;
 import net.minecraft.command.ICommandSender;
+import net.minecraft.entity.player.EntityPlayerMP;
 import net.minecraft.network.PacketBuffer;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.integrated.IntegratedServer;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Vec2f;
 import net.minecraft.util.math.Vec3d;
 import net.minecraft.util.text.ITextComponent;
+import net.minecraft.world.World;
+import net.minecraft.world.WorldServer;
+import net.minecraft.world.storage.WorldInfo;
 import net.minecraftforge.client.chat.suggestion.CommandHistory;
 import net.minecraftforge.client.chat.suggestion.ManCommand;
 import net.minecraftforge.common.ForgeEarlyConfig;
+import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.common.command.argument.BlockPosArgument;
 import net.minecraftforge.common.command.argument.EntityArgument;
 import net.minecraftforge.common.command.argument.EnumArgument;
@@ -27,12 +34,18 @@ import net.minecraftforge.common.command.argument.NBTCompoundTagArgument;
 import net.minecraftforge.common.command.argument.ResourceLocationArgument;
 import net.minecraftforge.common.command.argument.StructuredNbtSchemaRegistry;
 import net.minecraftforge.common.command.network.CommandTreeCodec;
+import net.minecraftforge.common.command.network.PacketSuggestionsResponse;
+import net.minecraftforge.event.BrigadierCommandEvent;
 import net.minecraftforge.event.RegisterCommandSchemasEvent;
+import net.minecraftforge.fml.common.eventhandler.EventPriority;
+import net.minecraftforge.fml.common.eventhandler.IEventListener;
 import net.minecraftforge.server.command.CommandTreeBase;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import sun.misc.Unsafe;
 
 import javax.annotation.Nullable;
+import java.lang.reflect.Field;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -42,12 +55,48 @@ import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.*;
 
 class BrigadierCommandSystemTest
 {
+    private static final Unsafe UNSAFE = getUnsafe();
+
     enum TestMode { ALPHA, BETA, GAMMA }
+
+    private static Unsafe getUnsafe()
+    {
+        try
+        {
+            Field field = Unsafe.class.getDeclaredField("theUnsafe");
+            field.setAccessible(true);
+            return (Unsafe) field.get(null);
+        }
+        catch (ReflectiveOperationException failure)
+        {
+            throw new ExceptionInInitializerError(failure);
+        }
+    }
+
+    private static <T> T allocate(Class<T> type)
+    {
+        try
+        {
+            return type.cast(UNSAFE.allocateInstance(type));
+        }
+        catch (InstantiationException failure)
+        {
+            throw new RuntimeException(failure);
+        }
+    }
+
+    private static void setField(Class<?> owner, Object target, String name, Object value) throws ReflectiveOperationException
+    {
+        Field field = owner.getDeclaredField(name);
+        field.setAccessible(true);
+        field.set(target, value);
+    }
 
     private static CommandSource dummySource(int permLevel, List<String> capturedMessages)
     {
@@ -60,6 +109,28 @@ class BrigadierCommandSystemTest
             @Override public void sendMessage(ITextComponent component) { capturedMessages.add(component.getUnformattedText()); }
         };
         return new CommandSource(sender, null, null, Vec3d.ZERO, Vec2f.ZERO, null, permLevel, false);
+    }
+
+    @Test
+    void integratedServerCheatFlagDoesNotGrantOwnerPermissions() throws Exception
+    {
+        IntegratedServer server = allocate(IntegratedServer.class);
+        setField(MinecraftServer.class, server, "serverOwner", "host");
+        WorldServer world = allocate(WorldServer.class);
+        setField(World.class, world, "worldInfo", new CheatsWorldInfo());
+        server.worlds = new WorldServer[] { world };
+
+        ProbePlayerMP player = allocate(ProbePlayerMP.class);
+        CommandSource source = CommandSource.fromSender(player, server);
+        assertEquals(Commands.LEVEL_ALL, source.getPermissionLevel());
+        assertFalse(source.hasPermission(Commands.LEVEL_OWNERS));
+        assertFalse(source.canUseCommand(1, "anything"));
+
+        player.allowedLevel = Commands.LEVEL_GAMEMASTERS;
+        source = CommandSource.fromSender(player, server);
+        assertEquals(Commands.LEVEL_GAMEMASTERS, source.getPermissionLevel());
+        assertTrue(source.hasPermission(Commands.LEVEL_GAMEMASTERS));
+        assertFalse(source.hasPermission(Commands.LEVEL_ADMINS));
     }
 
     @Test
@@ -108,6 +179,94 @@ class BrigadierCommandSystemTest
         int bad = manager.executeNative(src.getSender(), null, "/add 999 1");
         assertEquals(0, bad);
         assertFalse(msgs.isEmpty());
+    }
+
+    @Test
+    void nativeExecutionPreservesGreedyArgumentWhitespace()
+    {
+        BrigadierCommandManager manager = new BrigadierCommandManager();
+        AtomicReference<String> captured = new AtomicReference<>();
+        manager.getDispatcher().register(
+                Commands.literal("native")
+                        .then(Commands.argument("text", StringArgumentType.greedyString())
+                                .executes(ctx -> {
+                                    captured.set(StringArgumentType.getString(ctx, "text"));
+                                    return 1;
+                                })));
+
+        CommandSource source = dummySource(4, new ArrayList<>());
+        assertEquals(1, manager.executeNative(source.getSender(), null, "  /native hello  "));
+        assertEquals("hello  ", captured.get());
+    }
+
+    @Test
+    void brigadierCommandEventCanCancelNativeExecution()
+    {
+        BrigadierCommandManager manager = new BrigadierCommandManager();
+        AtomicInteger executions = new AtomicInteger();
+        manager.getDispatcher().register(
+                Commands.literal("native")
+                        .then(Commands.literal("run")
+                                .executes(ctx -> {
+                                    executions.incrementAndGet();
+                                    return 1;
+                                })));
+
+        AtomicReference<BrigadierCommandEvent> captured = new AtomicReference<>();
+        AtomicBoolean cancel = new AtomicBoolean();
+        IEventListener listener = event -> {
+            BrigadierCommandEvent commandEvent = (BrigadierCommandEvent) event;
+            captured.set(commandEvent);
+            if (cancel.get()) commandEvent.setCanceled(true);
+        };
+        MinecraftForge.EVENT_BUS.addListener(BrigadierCommandEvent.class, EventPriority.NORMAL, listener, null);
+        try
+        {
+            CommandSource source = dummySource(4, new ArrayList<>());
+            assertEquals(1, manager.executeNative(source.getSender(), null, "/native run"));
+            assertEquals(1, executions.get());
+            assertNotNull(captured.get());
+            assertEquals("native run", captured.get().getInput());
+            assertSame(source.getSender(), captured.get().getSource().getSender());
+
+            cancel.set(true);
+            assertEquals(0, manager.executeNative(source.getSender(), null, "/native run"));
+            assertEquals(1, executions.get(), "Canceled event must prevent dispatch");
+        }
+        finally
+        {
+            MinecraftForge.EVENT_BUS.removeListener(listener);
+        }
+    }
+
+    @Test
+    void legacyCommandsAndAliasesRetainRegisteredCase()
+    {
+        BrigadierCommandManager manager = new BrigadierCommandManager();
+        AtomicInteger completions = new AtomicInteger();
+        ICommand command = new CommandBase()
+        {
+            @Override public String getName() { return "Foo"; }
+            @Override public List<String> getAliases() { return List.of("F", "Alias"); }
+            @Override public String getUsage(ICommandSender sender) { return "/Foo ..."; }
+            @Override public void execute(MinecraftServer server, ICommandSender sender, String[] args) {}
+            @Override
+            public List<String> getTabCompletions(MinecraftServer server, ICommandSender sender, String[] args, @Nullable BlockPos pos)
+            {
+                completions.incrementAndGet();
+                return List.of("legacy");
+            }
+        };
+
+        manager.initializeServer(null, Map.of("Foo", command, "F", command, "Alias", command), Commands.EnvironmentType.ALL);
+        assertNotNull(manager.getDispatcher().getRoot().getChild("Foo"));
+        assertNull(manager.getDispatcher().getRoot().getChild("foo"));
+        assertNotNull(manager.getDispatcher().getRoot().getChild("F"));
+        assertNotNull(manager.getDispatcher().getRoot().getChild("Alias"));
+
+        Suggestions suggestions = manager.getSuggestions(dummySource(4, new ArrayList<>()), "/F ", 3, null).join();
+        assertEquals(List.of("legacy"), suggestions.getList().stream().map(Suggestion::getText).toList());
+        assertEquals(1, completions.get());
     }
 
     @Test
@@ -256,6 +415,58 @@ class BrigadierCommandSystemTest
     }
 
     @Test
+    void aliasesInheritPrimaryFallbackPolicy()
+    {
+        BrigadierCommandManager manager = new BrigadierCommandManager();
+        AtomicInteger strictCalls = new AtomicInteger();
+        AtomicInteger looseCalls = new AtomicInteger();
+        ICommand strict = new CommandBase()
+        {
+            @Override public String getName() { return "strict"; }
+            @Override public List<String> getAliases() { return List.of("s"); }
+            @Override public String getUsage(ICommandSender sender) { return "/strict ..."; }
+            @Override public void execute(MinecraftServer server, ICommandSender sender, String[] args) {}
+            @Override public List<String> getTabCompletions(MinecraftServer server, ICommandSender sender, String[] args, @Nullable BlockPos pos)
+            {
+                strictCalls.incrementAndGet();
+                return List.of("strict-legacy");
+            }
+        };
+        ICommand loose = new CommandBase()
+        {
+            @Override public String getName() { return "loose"; }
+            @Override public List<String> getAliases() { return List.of("l"); }
+            @Override public String getUsage(ICommandSender sender) { return "/loose ..."; }
+            @Override public void execute(MinecraftServer server, ICommandSender sender, String[] args) {}
+            @Override public List<String> getTabCompletions(MinecraftServer server, ICommandSender sender, String[] args, @Nullable BlockPos pos)
+            {
+                looseCalls.incrementAndGet();
+                return List.of("loose-legacy");
+            }
+        };
+        RegisterCommandSchemasEvent schemas = new RegisterCommandSchemasEvent();
+        schemas.describe("strict", root -> root.then(Commands.literal("known")));
+        schemas.describe("loose", root -> root.then(Commands.literal("known")).fallbackToLegacy());
+
+        manager.initializeServer(null, Map.of(), Commands.EnvironmentType.ALL);
+        manager.applySchemasAndProviders(schemas.getSchemas(), schemas.getProviders());
+        manager.onLegacyCommandRegistered(strict, null);
+        manager.onLegacyCommandRegistered(loose, null);
+
+        assertFalse(manager.hasLegacyFallback("s"));
+        assertTrue(manager.hasLegacyFallback("l"));
+        String strictInput = "/s unknown ";
+        assertTrue(manager.getSuggestions(dummySource(4, new ArrayList<>()), strictInput, strictInput.length(), null).join().isEmpty());
+        assertEquals(0, strictCalls.get());
+
+        String looseInput = "/l unknown ";
+        Suggestions looseSuggestions = manager.getSuggestions(
+                dummySource(4, new ArrayList<>()), looseInput, looseInput.length(), null).join();
+        assertEquals(List.of("loose-legacy"), looseSuggestions.getList().stream().map(Suggestion::getText).toList());
+        assertEquals(1, looseCalls.get());
+    }
+
+    @Test
     void nativeCompletionDoesNotExposeDeniedChildOrInvokeProviders()
     {
         BrigadierCommandManager manager = new BrigadierCommandManager();
@@ -360,7 +571,8 @@ class BrigadierCommandSystemTest
                                                 .then(Commands.argument("mode", EnumArgument.enumArgument(TestMode.class))
                                                         .executes(ctx -> 1)))))
         );
-        serverDispatcher.register(Commands.literal("sp").redirect(primary));
+        serverDispatcher.register(Commands.literal("sp").redirect(primary, ctx -> ctx.getSource()));
+        serverDispatcher.register(Commands.literal("spawnfork").fork(primary, ctx -> List.of(ctx.getSource())));
 
         PacketBuffer buf = new PacketBuffer(Unpooled.buffer());
         try
@@ -370,7 +582,13 @@ class BrigadierCommandSystemTest
 
             assertNotNull(decoded.getChild("spawn"));
             assertNotNull(decoded.getChild("sp"));
+            assertNotNull(decoded.getChild("spawnfork"));
             assertSame(decoded.getChild("spawn"), decoded.getChild("sp").getRedirect());
+            assertNotNull(decoded.getChild("sp").getRedirectModifier());
+            assertFalse(decoded.getChild("sp").isFork());
+            assertSame(decoded.getChild("spawn"), decoded.getChild("spawnfork").getRedirect());
+            assertNotNull(decoded.getChild("spawnfork").getRedirectModifier());
+            assertTrue(decoded.getChild("spawnfork").isFork());
 
             CommandDispatcher<ISuggestionProvider> clientDispatcher = new CommandDispatcher<>(decoded);
             ISuggestionProvider clientProvider = dummySource(4, new ArrayList<>());
@@ -461,6 +679,75 @@ class BrigadierCommandSystemTest
     }
 
     @Test
+    void suggestionResponseRejectsMalformedRangesAndCounts()
+    {
+        assertMalformedSuggestionResponse(-1, 0, 0);
+        assertMalformedSuggestionResponse(0, -1, 0);
+        assertMalformedSuggestionResponse(Integer.MAX_VALUE, 1, 0);
+        assertMalformedSuggestionResponse(0, 0, -1);
+        assertMalformedSuggestionResponse(0, 0, 1);
+
+        PacketBuffer trailing = new PacketBuffer(Unpooled.buffer());
+        try
+        {
+            trailing.writeVarInt(1);
+            trailing.writeVarInt(0);
+            trailing.writeVarInt(0);
+            trailing.writeVarInt(0);
+            trailing.writeByte(0);
+            assertThrows(IllegalArgumentException.class,
+                    () -> new PacketSuggestionsResponse().fromBytes(trailing));
+        }
+        finally
+        {
+            trailing.release();
+        }
+    }
+
+    private static void assertMalformedSuggestionResponse(int start, int length, int count)
+    {
+        PacketBuffer buf = new PacketBuffer(Unpooled.buffer());
+        try
+        {
+            buf.writeVarInt(1);
+            buf.writeVarInt(start);
+            buf.writeVarInt(length);
+            buf.writeVarInt(count);
+            assertThrows(IllegalArgumentException.class,
+                    () -> new PacketSuggestionsResponse().fromBytes(buf));
+        }
+        finally
+        {
+            buf.release();
+        }
+    }
+
+    @Test
+    void suggestionResponseRoundTripPreservesRangeTextAndTooltip()
+    {
+        StringRange range = StringRange.between(0, 3);
+        Suggestions expected = new Suggestions(range,
+                List.of(new Suggestion(range, "day", new LiteralMessage("Daytime"))));
+        PacketBuffer buf = new PacketBuffer(Unpooled.buffer());
+        try
+        {
+            new PacketSuggestionsResponse(42, expected).toBytes(buf);
+            PacketSuggestionsResponse decoded = new PacketSuggestionsResponse();
+            decoded.fromBytes(buf);
+            assertEquals(42, decoded.getTransactionId());
+            assertEquals(range, decoded.getSuggestions().getRange());
+            assertEquals(1, decoded.getSuggestions().getList().size());
+            Suggestion suggestion = decoded.getSuggestions().getList().getFirst();
+            assertEquals("day", suggestion.getText());
+            assertEquals("Daytime", suggestion.getTooltip().getString());
+        }
+        finally
+        {
+            buf.release();
+        }
+    }
+
+    @Test
     void unknownArgumentPayloadIsSkippedWithoutLosingFollowingFields()
     {
         PacketBuffer buf = new PacketBuffer(Unpooled.buffer());
@@ -509,13 +796,9 @@ class BrigadierCommandSystemTest
     {
         CommandHistory history = CommandHistory.getInstance();
         history.clearAllScopes();
-        boolean prevPrivacy = ForgeEarlyConfig.commandHistoryPrivacyFilter;
-        boolean prevShared = ForgeEarlyConfig.commandHistoryShared;
         String[] prevIgnored = ForgeEarlyConfig.commandHistoryIgnoredCommands;
         try
         {
-            ForgeEarlyConfig.commandHistoryPrivacyFilter = true;
-            ForgeEarlyConfig.commandHistoryShared = false;
             ForgeEarlyConfig.commandHistoryIgnoredCommands = ForgeEarlyConfig.DEFAULT_COMMAND_HISTORY_IGNORED_COMMANDS.clone();
 
             history.setActiveScope("server:survival.example.com");
@@ -550,29 +833,26 @@ class BrigadierCommandSystemTest
         }
         finally
         {
-            ForgeEarlyConfig.commandHistoryPrivacyFilter = prevPrivacy;
-            ForgeEarlyConfig.commandHistoryShared = prevShared;
             ForgeEarlyConfig.commandHistoryIgnoredCommands = prevIgnored;
             history.clearAllScopes();
         }
     }
 
     @Test
-    void emptyHistorySearchAppliesPrivacyFilterAfterSettingChanges()
+    void emptyHistorySearchAlwaysAppliesPrivacyFilter()
     {
         CommandHistory history = CommandHistory.getInstance();
-        boolean previous = ForgeEarlyConfig.commandHistoryPrivacyFilter;
         try
         {
             history.clearAllScopes();
-            ForgeEarlyConfig.commandHistoryPrivacyFilter = false;
             history.record("/login secret-value");
-            ForgeEarlyConfig.commandHistoryPrivacyFilter = true;
-            assertTrue(history.search("", 10).isEmpty());
+            history.record("/time set day");
+            assertEquals(List.of("/time set day"), history.search("", 10).stream()
+                    .map(CommandHistory.HistoryEntry::command)
+                    .toList());
         }
         finally
         {
-            ForgeEarlyConfig.commandHistoryPrivacyFilter = previous;
             history.clearAllScopes();
         }
     }
@@ -581,14 +861,11 @@ class BrigadierCommandSystemTest
     void addingSensitiveCommandRemovesItFromAllHistoryReadPaths()
     {
         CommandHistory history = CommandHistory.getInstance();
-        boolean prevPrivacy = ForgeEarlyConfig.commandHistoryPrivacyFilter;
         try
         {
-            ForgeEarlyConfig.commandHistoryPrivacyFilter = false;
             history.clearAllScopes();
             history.setActiveScope("server:privacy-test");
             history.record("/customsecret token-value");
-            ForgeEarlyConfig.commandHistoryPrivacyFilter = true;
             CommandHistory.addSensitiveCommand("customsecret");
             assertTrue(history.getEntries().isEmpty());
             assertTrue(history.search("", 10).isEmpty());
@@ -598,7 +875,6 @@ class BrigadierCommandSystemTest
         finally
         {
             CommandHistory.removeSensitiveCommand("customsecret");
-            ForgeEarlyConfig.commandHistoryPrivacyFilter = prevPrivacy;
             history.clearAllScopes();
         }
     }
@@ -606,10 +882,10 @@ class BrigadierCommandSystemTest
     @Test
     void fuzzyMatchingToggleRespectsStrictPrefixMode()
     {
-        boolean prev = ForgeEarlyConfig.commandFuzzyMatching;
+        boolean prev = ForgeEarlyConfig.commandSmartMatching;
         try
         {
-            ForgeEarlyConfig.commandFuzzyMatching = false;
+            ForgeEarlyConfig.commandSmartMatching = false;
             assertEquals(0, ISuggestionProvider.matchScore("mine", "minecraft:diamond_sword"));
             assertEquals(1, ISuggestionProvider.matchScore("diam", "minecraft:diamond_sword"));
             assertEquals(-1, ISuggestionProvider.matchScore("sword", "minecraft:diamond_sword"));
@@ -617,7 +893,7 @@ class BrigadierCommandSystemTest
         }
         finally
         {
-            ForgeEarlyConfig.commandFuzzyMatching = prev;
+            ForgeEarlyConfig.commandSmartMatching = prev;
         }
     }
 
@@ -727,10 +1003,10 @@ class BrigadierCommandSystemTest
     @Test
     void resourceSuggestionFoldsHierarchicalPathsSegmentBySegment()
     {
-        boolean prev = ForgeEarlyConfig.commandSegmentFolding;
+        boolean prev = ForgeEarlyConfig.commandSmartMatching;
         try
         {
-            ForgeEarlyConfig.commandSegmentFolding = true;
+            ForgeEarlyConfig.commandSmartMatching = true;
             List<net.minecraft.util.ResourceLocation> resources = new ArrayList<>();
             for (int i = 1; i <= 8; i++)
             {
@@ -760,7 +1036,7 @@ class BrigadierCommandSystemTest
         }
         finally
         {
-            ForgeEarlyConfig.commandSegmentFolding = prev;
+            ForgeEarlyConfig.commandSmartMatching = prev;
         }
     }
 
@@ -802,16 +1078,9 @@ class BrigadierCommandSystemTest
     void commandHistoryPersistsAcrossRestartsExcludingSensitiveCommands(@TempDir Path tempDir)
     {
         CommandHistory history = CommandHistory.getInstance();
-        boolean prevPersist = ForgeEarlyConfig.commandHistoryPersist;
-        boolean prevPrivacy = ForgeEarlyConfig.commandHistoryPrivacyFilter;
-        boolean prevShared = ForgeEarlyConfig.commandHistoryShared;
         Path file = tempDir.resolve("history.json");
         try
         {
-            ForgeEarlyConfig.commandHistoryPersist = true;
-            ForgeEarlyConfig.commandHistoryPrivacyFilter = true;
-            ForgeEarlyConfig.commandHistoryShared = false;
-
             history.clearAllScopes();
             history.setStoragePath(file);
             history.setActiveScope("singleplayer:Alpha");
@@ -828,18 +1097,11 @@ class BrigadierCommandSystemTest
             assertEquals(1, history.getEntries().size());
             assertEquals("/gamemode creative", history.getEntries().get(0).command());
             assertEquals(2, history.getEntries().get(0).useCount());
-
-            // Non-command chat autosuggestion helper works for ALWAYS mode
-            history.recordChatMessage("hello everyone");
-            assertEquals(" everyone", history.findChatAutosuggestionSuffix("hello"));
         }
         finally
         {
             history.setStoragePath(null);
             history.clearAllScopes();
-            ForgeEarlyConfig.commandHistoryPersist = prevPersist;
-            ForgeEarlyConfig.commandHistoryPrivacyFilter = prevPrivacy;
-            ForgeEarlyConfig.commandHistoryShared = prevShared;
         }
     }
 
@@ -847,15 +1109,9 @@ class BrigadierCommandSystemTest
     void clearingHistoryIsPersisted(@TempDir Path tempDir) throws Exception
     {
         CommandHistory history = CommandHistory.getInstance();
-        boolean prevPersist = ForgeEarlyConfig.commandHistoryPersist;
-        boolean prevPrivacy = ForgeEarlyConfig.commandHistoryPrivacyFilter;
-        boolean prevShared = ForgeEarlyConfig.commandHistoryShared;
         Path file = tempDir.resolve("history-clear.json");
         try
         {
-            ForgeEarlyConfig.commandHistoryPersist = true;
-            ForgeEarlyConfig.commandHistoryPrivacyFilter = true;
-            ForgeEarlyConfig.commandHistoryShared = false;
             history.setStoragePath(null);
             history.clearAllScopes();
             history.setStoragePath(file);
@@ -878,9 +1134,6 @@ class BrigadierCommandSystemTest
         {
             history.setStoragePath(null);
             history.clearAllScopes();
-            ForgeEarlyConfig.commandHistoryPersist = prevPersist;
-            ForgeEarlyConfig.commandHistoryPrivacyFilter = prevPrivacy;
-            ForgeEarlyConfig.commandHistoryShared = prevShared;
         }
     }
 
@@ -888,21 +1141,14 @@ class BrigadierCommandSystemTest
     void loadingSensitiveHistoryAlsoRemovesItFromDisk(@TempDir Path tempDir) throws Exception
     {
         CommandHistory history = CommandHistory.getInstance();
-        boolean prevPersist = ForgeEarlyConfig.commandHistoryPersist;
-        boolean prevPrivacy = ForgeEarlyConfig.commandHistoryPrivacyFilter;
-        boolean prevShared = ForgeEarlyConfig.commandHistoryShared;
         Path file = tempDir.resolve("history-privacy.json");
         try
         {
-            ForgeEarlyConfig.commandHistoryPersist = true;
-            ForgeEarlyConfig.commandHistoryPrivacyFilter = false;
-            ForgeEarlyConfig.commandHistoryShared = false;
             history.setStoragePath(null);
             history.clearAllScopes();
             Files.writeString(file, "{\"singleplayer:PrivacyTest\":["
                     + "{\"command\":\"/login secret\",\"useCount\":1,\"lastUsedSeq\":1},"
                     + "{\"command\":\"/gamemode creative\",\"useCount\":1,\"lastUsedSeq\":2}]}");
-            ForgeEarlyConfig.commandHistoryPrivacyFilter = true;
             history.setStoragePath(file);
             String persisted = Files.readString(file);
             assertFalse(persisted.contains("secret"));
@@ -915,9 +1161,6 @@ class BrigadierCommandSystemTest
         {
             history.setStoragePath(null);
             history.clearAllScopes();
-            ForgeEarlyConfig.commandHistoryPersist = prevPersist;
-            ForgeEarlyConfig.commandHistoryPrivacyFilter = prevPrivacy;
-            ForgeEarlyConfig.commandHistoryShared = prevShared;
         }
     }
 
@@ -1011,5 +1254,36 @@ class BrigadierCommandSystemTest
         Thread.sleep(60);
         assertEquals(1, executions.get(), "Rapid burst should coalesce into a single debounced dispatch");
         assertEquals("req-5", lastValue.get());
+    }
+
+    private static final class CheatsWorldInfo extends WorldInfo
+    {
+        CheatsWorldInfo()
+        {
+            super();
+            setAllowCommands(true);
+        }
+    }
+
+    private static final class ProbePlayerMP extends EntityPlayerMP
+    {
+        private int allowedLevel;
+
+        ProbePlayerMP()
+        {
+            super(null, null, null, null);
+        }
+
+        @Override
+        public boolean canUseCommand(int permLevel, String commandName)
+        {
+            return this.allowedLevel >= permLevel;
+        }
+
+        @Override
+        public World getEntityWorld()
+        {
+            return null;
+        }
     }
 }

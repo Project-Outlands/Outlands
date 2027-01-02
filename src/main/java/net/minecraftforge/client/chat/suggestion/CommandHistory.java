@@ -36,7 +36,7 @@ import java.util.concurrent.ConcurrentHashMap;
  *   <li>Reverse incremental fuzzy search ({@code Ctrl+R} style)</li>
  *   <li>Frecency (frequency + recency) weighting for completion candidates</li>
  *   <li>Privacy filtering for sensitive commands ({@code /login}, {@code /register}, {@code /msg}, etc.)</li>
- *   <li>Per-world / per-server scope isolation (configurable via {@link ForgeEarlyConfig#commandHistoryShared})</li>
+ *   <li>Per-world / per-server scope isolation</li>
  * </ul>
  * Exposed as a public API so custom completion UI mods can reuse or extend it.
  */
@@ -53,7 +53,6 @@ public final class CommandHistory
     private static final Set<String> EXTRA_SENSITIVE_COMMANDS = ConcurrentHashMap.newKeySet();
 
     private final Map<String, HistoryBucket> scopes = new HashMap<>();
-    private final LinkedHashMap<String, Long> chatMessages = new LinkedHashMap<>(64, 0.75F, true);
     private String activeScope = GLOBAL_SCOPE;
     @Nullable
     private Path storagePath;
@@ -65,8 +64,7 @@ public final class CommandHistory
     }
 
     /**
-     * Registers an additional sensitive command name (without leading '/') to exclude from history
-     * when {@link ForgeEarlyConfig#commandHistoryPrivacyFilter} is enabled.
+     * Registers an additional sensitive command name (without leading '/') to exclude from history.
      */
     public static void addSensitiveCommand(String commandName)
     {
@@ -153,36 +151,34 @@ public final class CommandHistory
 
     public synchronized String getActiveScope()
     {
-        return ForgeEarlyConfig.commandHistoryShared ? GLOBAL_SCOPE : this.activeScope;
+        return this.activeScope;
     }
 
     private HistoryBucket currentBucket()
     {
-        String key = ForgeEarlyConfig.commandHistoryShared ? GLOBAL_SCOPE : this.activeScope;
-        return this.scopes.computeIfAbsent(key, k -> new HistoryBucket());
+        return this.scopes.computeIfAbsent(this.activeScope, k -> new HistoryBucket());
     }
 
     private static boolean isVisible(HistoryEntry entry)
     {
-        return !ForgeEarlyConfig.commandHistoryPrivacyFilter || !isSensitiveCommand(entry.command());
+        return !isSensitiveCommand(entry.command());
     }
 
     private synchronized void removeSensitiveEntries()
     {
-        if (!ForgeEarlyConfig.commandHistoryPrivacyFilter) return;
         for (HistoryBucket bucket : this.scopes.values()) bucket.removeSensitive();
         saveToDisk();
     }
 
     /**
      * Configures the local file path used to persist non-sensitive command history across restarts
-     * and loads existing entries if {@link ForgeEarlyConfig#commandHistoryPersist} is enabled.
+     * and loads existing entries from it.
      */
     public synchronized void setStoragePath(@Nullable Path path)
     {
         this.storagePath = path;
         this.loadedFromDisk = false;
-        if (path != null && ForgeEarlyConfig.commandHistoryPersist)
+        if (path != null)
         {
             loadFromDisk();
         }
@@ -212,7 +208,7 @@ public final class CommandHistory
                     {
                         if (pe != null && pe.command != null && !pe.command.isBlank())
                         {
-                            if (ForgeEarlyConfig.commandHistoryPrivacyFilter && isSensitiveCommand(pe.command))
+                            if (isSensitiveCommand(pe.command))
                             {
                                 removedSensitiveEntries = true;
                                 continue;
@@ -237,7 +233,7 @@ public final class CommandHistory
 
     public synchronized void saveToDisk()
     {
-        if (!ForgeEarlyConfig.commandHistoryPersist || this.storagePath == null)
+        if (this.storagePath == null)
         {
             return;
         }
@@ -254,7 +250,7 @@ public final class CommandHistory
                 List<PersistedEntry> list = new ArrayList<>();
                 for (HistoryEntry he : e.getValue().entries.values())
                 {
-                    if (ForgeEarlyConfig.commandHistoryPrivacyFilter && isSensitiveCommand(he.command))
+                    if (isSensitiveCommand(he.command))
                     {
                         continue;
                     }
@@ -277,57 +273,8 @@ public final class CommandHistory
     }
 
     /**
-     * Records a non-command chat message for {@link ForgeEarlyConfig.GhostTextMode#ALWAYS} ghost predictions.
-     */
-    public synchronized void recordChatMessage(String rawMessage)
-    {
-        if (rawMessage == null)
-        {
-            return;
-        }
-        String trimmed = rawMessage.trim();
-        if (trimmed.isEmpty() || trimmed.startsWith("/"))
-        {
-            return;
-        }
-        this.chatMessages.put(trimmed, System.currentTimeMillis());
-        while (this.chatMessages.size() > MAX_ENTRIES)
-        {
-            var it = this.chatMessages.entrySet().iterator();
-            if (it.hasNext())
-            {
-                it.next();
-                it.remove();
-            }
-        }
-    }
-
-    /**
-     * Finds a chat message ghost suffix when {@link ForgeEarlyConfig.GhostTextMode#ALWAYS} is enabled.
-     */
-    @Nullable
-    public synchronized String findChatAutosuggestionSuffix(String prefix)
-    {
-        if (prefix == null || prefix.length() < 2 || prefix.startsWith("/"))
-        {
-            return null;
-        }
-        String lower = prefix.toLowerCase(Locale.ROOT);
-        List<String> list = new ArrayList<>(this.chatMessages.keySet());
-        for (int i = list.size() - 1; i >= 0; i--)
-        {
-            String msg = list.get(i);
-            if (msg.length() > prefix.length() && msg.toLowerCase(Locale.ROOT).startsWith(lower))
-            {
-                return msg.substring(prefix.length());
-            }
-        }
-        return null;
-    }
-
-    /**
      * Records a submitted command (with or without leading '/') into the active history scope.
-     * Sensitive commands are skipped when {@link ForgeEarlyConfig#commandHistoryPrivacyFilter} is enabled.
+     * Sensitive commands are always skipped.
      */
     public synchronized void record(String rawCommand)
     {
@@ -340,7 +287,7 @@ public final class CommandHistory
         {
             return;
         }
-        if (ForgeEarlyConfig.commandHistoryPrivacyFilter && isSensitiveCommand(trimmed))
+        if (isSensitiveCommand(trimmed))
         {
             return;
         }
@@ -360,7 +307,7 @@ public final class CommandHistory
         {
             return null;
         }
-        if (ForgeEarlyConfig.commandHistoryPrivacyFilter && isSensitiveCommand(prefix))
+        if (isSensitiveCommand(prefix))
         {
             return null;
         }
@@ -371,7 +318,7 @@ public final class CommandHistory
         for (int i = list.size() - 1; i >= 0; i--)
         {
             String cmd = list.get(i).command;
-            if (ForgeEarlyConfig.commandHistoryPrivacyFilter && isSensitiveCommand(cmd)) continue;
+            if (isSensitiveCommand(cmd)) continue;
             if (cmd.length() > normalizedPrefix.length()
                     && cmd.toLowerCase(Locale.ROOT).startsWith(lowerPrefix))
             {
@@ -429,7 +376,7 @@ public final class CommandHistory
         for (int i = list.size() - 1; i >= 0; i--)
         {
             String cmd = list.get(i).command;
-            if (ForgeEarlyConfig.commandHistoryPrivacyFilter && isSensitiveCommand(cmd)) continue;
+            if (isSensitiveCommand(cmd)) continue;
             if (cmd.toLowerCase(Locale.ROOT).startsWith(lower))
             {
                 if (matched == skipCount)
@@ -479,7 +426,6 @@ public final class CommandHistory
     public synchronized void clearAllScopes()
     {
         this.scopes.clear();
-        this.chatMessages.clear();
         this.activeScope = GLOBAL_SCOPE;
         saveToDisk();
     }
