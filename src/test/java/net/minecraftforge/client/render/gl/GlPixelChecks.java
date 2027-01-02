@@ -110,13 +110,18 @@ public final class GlPixelChecks {
             }
             uniformBindings((GlRenderApi) api);
             FrameViews.beginFrame(SIZE, SIZE);
-            itemDepth((GlRenderApi) api);
+            if (api.frameView().partialTicks() != 0.0f) throw new AssertionError("interpolation before client startup");
+            try (var item = new ItemRenderFixture()) {
+                FrameInterpolationTest.checkClock(() -> api.frameView().partialTicks());
+                itemDepth((GlRenderApi) api, item);
+            }
             int error = glGetError();
             if (error != GL_NO_ERROR) failures.add("GL error 0x" + Integer.toHexString(error));
             if (!failures.isEmpty()) throw new AssertionError(String.join("\n", failures));
             System.out.println("PASS front-face pixels: fullscreen and model on window and named target");
             System.out.println("PASS two-sampler pixels and native bindings: first upload and reupload on both targets");
             System.out.println("PASS uniform declarations, inactive bindings and sealed replay");
+            System.out.println("PASS pause-aware frame interpolation and live legacy timer");
             System.out.println("PASS GUI item depth and colour-only fallback");
             System.out.println(nativeSamplers ? "PASS external sampler isolation and restoration on both targets"
                     : "PASS texture defaults without sampler objects on both targets");
@@ -125,8 +130,8 @@ public final class GlPixelChecks {
         }
     }
 
-    private static void itemDepth(GlRenderApi api) throws Exception {
-        try (var item = new ItemRenderFixture(); var layer = GuiLayer.create(); var flat = layer.offscreen(SIZE, SIZE)) {
+    private static void itemDepth(GlRenderApi api, ItemRenderFixture item) {
+        try (var layer = GuiLayer.create(); var flat = layer.offscreen(SIZE, SIZE)) {
             var white = new DynamicTexture(1, 1);
             white.getTextureData()[0] = -1;
             white.updateDynamicTexture();

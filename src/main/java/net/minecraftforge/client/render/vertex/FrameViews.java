@@ -14,11 +14,8 @@ import java.util.function.Supplier;
 /**
  * The session's frame clock and world camera: what the render API's {@code frameView()} answers with.
  *
- * <p><b>Why a holder.</b> Three places feed it and none of them owns the others: the backend begins a frame where it
- * starts collecting one, the frame state sees the world camera where the world pass establishes it, and whichever
- * API implementation is installed reads it when a mod asks. A static is the shape the rest of the frame's state
- * already has (like {@code RenderStages}), and the rules themselves live in
- * {@link FrameViewTracker}, where they can be tested without a device.</p>
+ * <p>The game loop starts each frame, terrain rendering establishes its camera, and the backend supplies the
+ * current render interpolation. {@link FrameViewTracker} tracks the snapshots without depending on a device.</p>
  *
  * <p><b>Render thread only.</b></p>
  */
@@ -34,8 +31,7 @@ public final class FrameViews {
     private FrameViews() {}
 
     /**
-     * Starts a frame. Called by the backend where it starts collecting the next one, once per frame, with the size
-     * of the frame's own target.
+     * Starts a frame at game-loop entry, before the timer update, with the size of the frame's own target.
      */
     public static void beginFrame(int width, int height) {
         TRACKER.beginFrame(System.nanoTime(), width, height);
@@ -71,11 +67,8 @@ public final class FrameViews {
     }
 
     /**
-     * Says where the frame's interpolation factor comes from.
-     *
-     * <p>It cannot be latched when the frame begins: the backend begins a frame at the end of the one before, and
-     * the game computes the next frame's factor at the start of the next frame. So it is read when a mod asks,
-     * which is always after the game has computed it.</p>
+     * Supplies the same interpolation factor the game uses for rendering, including its frozen value while
+     * paused. The timer advances after {@link #beginFrame}, so read the source when a snapshot is requested.
      */
     public static void partialTicksFrom(Supplier<Float> source) {
         if (source == null) {

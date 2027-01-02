@@ -48,7 +48,10 @@ public final class GlRenderBackend implements RenderBackend {
             LOGGER.warn("GL render API unavailable; keeping vanilla rendering: {}", unsupported.getMessage());
             return;
         }
-        FrameViews.partialTicksFrom(() -> Minecraft.getMinecraft().getRenderPartialTicks());
+        FrameViews.partialTicksFrom(() -> {
+            Minecraft client = Minecraft.getMinecraft();
+            return client == null ? 0.0F : client.getFramePartialTicks();
+        });
         RenderApis.install(api);
         // Hooks that run inside a legacy renderer - entity layers, held items, the first-person arm - read the
         // transform they are in from here.

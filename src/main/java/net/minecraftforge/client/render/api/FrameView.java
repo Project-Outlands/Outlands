@@ -37,7 +37,8 @@ import org.jspecify.annotations.Nullable;
  *                       animates to the same instant. Real time, not game time: it keeps running while the game is
  *                       paused, which is what a shader's clock wants
  * @param delta          seconds since the previous frame began; 0 on the first frame
- * @param partialTicks   the game's interpolation factor for this frame, as it is at the moment of the call
+ * @param partialTicks   the interpolation factor used for world rendering, sampled at the time of the call:
+ *                       frozen while the game is paused, otherwise the live tick fraction. Independent of the camera
  * @param viewport       window framebuffer in pixels, origin top left; unchanged by nested passes
  * @param camera         the first world camera this frame, or null until established
  * @param previousCamera the camera of the frame immediately before this one, or null when that frame had none.

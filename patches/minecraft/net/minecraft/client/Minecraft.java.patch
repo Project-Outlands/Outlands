@@ -515,7 +515,8 @@
 +            net.minecraftforge.client.ForgeHooksClient.beginFrame();
 +            net.minecraftforge.fml.common.FMLCommonHandler.instance().onRenderTickStart(this.timer.renderPartialTicks);
              this.profiler.endStartSection("gameRenderer");
-             this.entityRenderer.updateCameraAndRender(this.isGamePaused ? this.renderPartialTicksPaused : this.timer.renderPartialTicks, i);
+-            this.entityRenderer.updateCameraAndRender(this.isGamePaused ? this.renderPartialTicksPaused : this.timer.renderPartialTicks, i);
++            this.entityRenderer.updateCameraAndRender(this.getFramePartialTicks(), i);
              this.profiler.endStartSection("toasts");
 -            this.toastGui.drawToast(new ScaledResolution(this));
 +            net.minecraftforge.client.render.stage.RenderStages.enter(net.minecraftforge.client.render.stage.RenderStages.GUI);
@@ -1094,7 +1095,7 @@
              }
          }
          else
-@@ -3384,6 +3444,12 @@
+@@ -3384,6 +3444,18 @@
          return this.blockColors;
      }
  
@@ -1104,10 +1105,16 @@
 +        return this.itemColors;
 +    }
 +
++    /** Interpolation passed to the renderer. Unlike {@link #getRenderPartialTicks()}, this freezes while paused. */
++    public float getFramePartialTicks()
++    {
++        return this.isGamePaused ? this.renderPartialTicksPaused : this.timer.renderPartialTicks;
++    }
++
      public boolean isReducedDebug()
      {
          return this.player != null && this.player.hasReducedDebug() || this.gameSettings.reducedDebugInfo;
-@@ -3397,5 +3463,10 @@
+@@ -3397,5 +3469,10 @@
      public Tutorial getTutorial()
      {
          return this.tutorial;
