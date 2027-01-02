@@ -618,13 +618,9 @@ class BrigadierCommandSystemTest
     {
         CommandHistory history = CommandHistory.getInstance();
         history.clearAllScopes();
-        boolean prevPrivacy = ForgeEarlyConfig.commandHistoryPrivacyFilter;
-        boolean prevShared = ForgeEarlyConfig.commandHistoryShared;
         String[] prevIgnored = ForgeEarlyConfig.commandHistoryIgnoredCommands;
         try
         {
-            ForgeEarlyConfig.commandHistoryPrivacyFilter = true;
-            ForgeEarlyConfig.commandHistoryShared = false;
             ForgeEarlyConfig.commandHistoryIgnoredCommands = ForgeEarlyConfig.DEFAULT_COMMAND_HISTORY_IGNORED_COMMANDS.clone();
 
             history.setActiveScope("server:survival.example.com");
@@ -659,29 +655,26 @@ class BrigadierCommandSystemTest
         }
         finally
         {
-            ForgeEarlyConfig.commandHistoryPrivacyFilter = prevPrivacy;
-            ForgeEarlyConfig.commandHistoryShared = prevShared;
             ForgeEarlyConfig.commandHistoryIgnoredCommands = prevIgnored;
             history.clearAllScopes();
         }
     }
 
     @Test
-    void emptyHistorySearchAppliesPrivacyFilterAfterSettingChanges()
+    void emptyHistorySearchAlwaysAppliesPrivacyFilter()
     {
         CommandHistory history = CommandHistory.getInstance();
-        boolean previous = ForgeEarlyConfig.commandHistoryPrivacyFilter;
         try
         {
             history.clearAllScopes();
-            ForgeEarlyConfig.commandHistoryPrivacyFilter = false;
             history.record("/login secret-value");
-            ForgeEarlyConfig.commandHistoryPrivacyFilter = true;
-            assertTrue(history.search("", 10).isEmpty());
+            history.record("/time set day");
+            assertEquals(List.of("/time set day"), history.search("", 10).stream()
+                    .map(CommandHistory.HistoryEntry::command)
+                    .toList());
         }
         finally
         {
-            ForgeEarlyConfig.commandHistoryPrivacyFilter = previous;
             history.clearAllScopes();
         }
     }
@@ -690,14 +683,11 @@ class BrigadierCommandSystemTest
     void addingSensitiveCommandRemovesItFromAllHistoryReadPaths()
     {
         CommandHistory history = CommandHistory.getInstance();
-        boolean prevPrivacy = ForgeEarlyConfig.commandHistoryPrivacyFilter;
         try
         {
-            ForgeEarlyConfig.commandHistoryPrivacyFilter = false;
             history.clearAllScopes();
             history.setActiveScope("server:privacy-test");
             history.record("/customsecret token-value");
-            ForgeEarlyConfig.commandHistoryPrivacyFilter = true;
             CommandHistory.addSensitiveCommand("customsecret");
             assertTrue(history.getEntries().isEmpty());
             assertTrue(history.search("", 10).isEmpty());
@@ -707,7 +697,6 @@ class BrigadierCommandSystemTest
         finally
         {
             CommandHistory.removeSensitiveCommand("customsecret");
-            ForgeEarlyConfig.commandHistoryPrivacyFilter = prevPrivacy;
             history.clearAllScopes();
         }
     }
@@ -715,10 +704,10 @@ class BrigadierCommandSystemTest
     @Test
     void fuzzyMatchingToggleRespectsStrictPrefixMode()
     {
-        boolean prev = ForgeEarlyConfig.commandFuzzyMatching;
+        boolean prev = ForgeEarlyConfig.commandSmartMatching;
         try
         {
-            ForgeEarlyConfig.commandFuzzyMatching = false;
+            ForgeEarlyConfig.commandSmartMatching = false;
             assertEquals(0, ISuggestionProvider.matchScore("mine", "minecraft:diamond_sword"));
             assertEquals(1, ISuggestionProvider.matchScore("diam", "minecraft:diamond_sword"));
             assertEquals(-1, ISuggestionProvider.matchScore("sword", "minecraft:diamond_sword"));
@@ -726,7 +715,7 @@ class BrigadierCommandSystemTest
         }
         finally
         {
-            ForgeEarlyConfig.commandFuzzyMatching = prev;
+            ForgeEarlyConfig.commandSmartMatching = prev;
         }
     }
 
@@ -836,10 +825,10 @@ class BrigadierCommandSystemTest
     @Test
     void resourceSuggestionFoldsHierarchicalPathsSegmentBySegment()
     {
-        boolean prev = ForgeEarlyConfig.commandSegmentFolding;
+        boolean prev = ForgeEarlyConfig.commandSmartMatching;
         try
         {
-            ForgeEarlyConfig.commandSegmentFolding = true;
+            ForgeEarlyConfig.commandSmartMatching = true;
             List<net.minecraft.util.ResourceLocation> resources = new ArrayList<>();
             for (int i = 1; i <= 8; i++)
             {
@@ -869,7 +858,7 @@ class BrigadierCommandSystemTest
         }
         finally
         {
-            ForgeEarlyConfig.commandSegmentFolding = prev;
+            ForgeEarlyConfig.commandSmartMatching = prev;
         }
     }
 
@@ -911,16 +900,9 @@ class BrigadierCommandSystemTest
     void commandHistoryPersistsAcrossRestartsExcludingSensitiveCommands(@TempDir Path tempDir)
     {
         CommandHistory history = CommandHistory.getInstance();
-        boolean prevPersist = ForgeEarlyConfig.commandHistoryPersist;
-        boolean prevPrivacy = ForgeEarlyConfig.commandHistoryPrivacyFilter;
-        boolean prevShared = ForgeEarlyConfig.commandHistoryShared;
         Path file = tempDir.resolve("history.json");
         try
         {
-            ForgeEarlyConfig.commandHistoryPersist = true;
-            ForgeEarlyConfig.commandHistoryPrivacyFilter = true;
-            ForgeEarlyConfig.commandHistoryShared = false;
-
             history.clearAllScopes();
             history.setStoragePath(file);
             history.setActiveScope("singleplayer:Alpha");
@@ -942,9 +924,6 @@ class BrigadierCommandSystemTest
         {
             history.setStoragePath(null);
             history.clearAllScopes();
-            ForgeEarlyConfig.commandHistoryPersist = prevPersist;
-            ForgeEarlyConfig.commandHistoryPrivacyFilter = prevPrivacy;
-            ForgeEarlyConfig.commandHistoryShared = prevShared;
         }
     }
 
@@ -952,15 +931,9 @@ class BrigadierCommandSystemTest
     void clearingHistoryIsPersisted(@TempDir Path tempDir) throws Exception
     {
         CommandHistory history = CommandHistory.getInstance();
-        boolean prevPersist = ForgeEarlyConfig.commandHistoryPersist;
-        boolean prevPrivacy = ForgeEarlyConfig.commandHistoryPrivacyFilter;
-        boolean prevShared = ForgeEarlyConfig.commandHistoryShared;
         Path file = tempDir.resolve("history-clear.json");
         try
         {
-            ForgeEarlyConfig.commandHistoryPersist = true;
-            ForgeEarlyConfig.commandHistoryPrivacyFilter = true;
-            ForgeEarlyConfig.commandHistoryShared = false;
             history.setStoragePath(null);
             history.clearAllScopes();
             history.setStoragePath(file);
@@ -983,9 +956,6 @@ class BrigadierCommandSystemTest
         {
             history.setStoragePath(null);
             history.clearAllScopes();
-            ForgeEarlyConfig.commandHistoryPersist = prevPersist;
-            ForgeEarlyConfig.commandHistoryPrivacyFilter = prevPrivacy;
-            ForgeEarlyConfig.commandHistoryShared = prevShared;
         }
     }
 
@@ -993,21 +963,14 @@ class BrigadierCommandSystemTest
     void loadingSensitiveHistoryAlsoRemovesItFromDisk(@TempDir Path tempDir) throws Exception
     {
         CommandHistory history = CommandHistory.getInstance();
-        boolean prevPersist = ForgeEarlyConfig.commandHistoryPersist;
-        boolean prevPrivacy = ForgeEarlyConfig.commandHistoryPrivacyFilter;
-        boolean prevShared = ForgeEarlyConfig.commandHistoryShared;
         Path file = tempDir.resolve("history-privacy.json");
         try
         {
-            ForgeEarlyConfig.commandHistoryPersist = true;
-            ForgeEarlyConfig.commandHistoryPrivacyFilter = false;
-            ForgeEarlyConfig.commandHistoryShared = false;
             history.setStoragePath(null);
             history.clearAllScopes();
             Files.writeString(file, "{\"singleplayer:PrivacyTest\":["
                     + "{\"command\":\"/login secret\",\"useCount\":1,\"lastUsedSeq\":1},"
                     + "{\"command\":\"/gamemode creative\",\"useCount\":1,\"lastUsedSeq\":2}]}");
-            ForgeEarlyConfig.commandHistoryPrivacyFilter = true;
             history.setStoragePath(file);
             String persisted = Files.readString(file);
             assertFalse(persisted.contains("secret"));
@@ -1020,9 +983,6 @@ class BrigadierCommandSystemTest
         {
             history.setStoragePath(null);
             history.clearAllScopes();
-            ForgeEarlyConfig.commandHistoryPersist = prevPersist;
-            ForgeEarlyConfig.commandHistoryPrivacyFilter = prevPrivacy;
-            ForgeEarlyConfig.commandHistoryShared = prevShared;
         }
     }
 

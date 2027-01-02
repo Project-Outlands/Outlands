@@ -1,5 +1,6 @@
 package net.minecraftforge.client.chat.suggestion;
 
+import net.minecraft.client.gui.FontRenderer;
 import net.minecraft.client.gui.GuiTextField;
 import net.minecraftforge.client.ClientCommandHandler;
 import net.minecraftforge.common.ForgeEarlyConfig;
@@ -60,18 +61,25 @@ class CommandCompletionStateTest
         return field.get(target);
     }
 
+    private static ICommandCompletionUi disabledUi()
+    {
+        return new ICommandCompletionUi()
+        {
+            @Override public boolean usesSession() { return false; }
+            @Override public void renderGhostText(GuiTextField field, FontRenderer fontRenderer, CompletionSnapshot snapshot) {}
+            @Override public void renderSyntaxHighlight(GuiTextField field, FontRenderer fontRenderer, CompletionSnapshot snapshot) {}
+            @Override public void renderOverlay(GuiTextField field, FontRenderer fontRenderer, CompletionSnapshot snapshot, int mouseX, int mouseY) {}
+            @Override public boolean handleMouseWheel(GuiTextField field, CompletionSnapshot snapshot, int mouseX, int mouseY, int wheelDelta) { return false; }
+            @Override public CommandCompletionSession.TextEdit handleMouseClick(GuiTextField field, CommandCompletionSession session, CompletionSnapshot snapshot, int mouseX, int mouseY, int mouseButton) { return null; }
+        };
+    }
+
     @Test
     void prefixHistoryNavigationKeepsOriginalSearchPrefix() throws Exception
     {
         CommandHistory history = CommandHistory.getInstance();
-        boolean previousPrivacy = ForgeEarlyConfig.commandHistoryPrivacyFilter;
-        boolean previousPersist = ForgeEarlyConfig.commandHistoryPersist;
-        boolean previousCompletion = ForgeEarlyConfig.commandCompletion;
         try
         {
-            ForgeEarlyConfig.commandHistoryPrivacyFilter = false;
-            ForgeEarlyConfig.commandHistoryPersist = false;
-            ForgeEarlyConfig.commandCompletion = false;
             history.setStoragePath(null);
             history.clearAllScopes();
             history.setActiveScope("test:prefix-history");
@@ -89,6 +97,7 @@ class CommandCompletionStateTest
             setField(CommandCompletionController.class, controller, "field", field);
             setField(CommandCompletionController.class, controller, "session", session);
             setField(CommandCompletionController.class, controller, "onTextMutated", (Runnable) () -> {});
+            setField(CommandCompletionController.class, controller, "ui", disabledUi());
 
             Method step = CommandCompletionController.class.getDeclaredMethod("tryPrefixHistoryStep", int.class);
             step.setAccessible(true);
@@ -107,9 +116,6 @@ class CommandCompletionStateTest
         }
         finally
         {
-            ForgeEarlyConfig.commandHistoryPrivacyFilter = previousPrivacy;
-            ForgeEarlyConfig.commandHistoryPersist = previousPersist;
-            ForgeEarlyConfig.commandCompletion = previousCompletion;
             history.setStoragePath(null);
             history.clearAllScopes();
         }
@@ -120,13 +126,9 @@ class CommandCompletionStateTest
     {
         CommandHistory history = CommandHistory.getInstance();
         boolean previousGhost = ForgeEarlyConfig.commandGhostText;
-        boolean previousPrivacy = ForgeEarlyConfig.commandHistoryPrivacyFilter;
-        boolean previousPersist = ForgeEarlyConfig.commandHistoryPersist;
         try
         {
             ForgeEarlyConfig.commandGhostText = true;
-            ForgeEarlyConfig.commandHistoryPrivacyFilter = false;
-            ForgeEarlyConfig.commandHistoryPersist = false;
             history.setStoragePath(null);
             history.clearAllScopes();
             history.setActiveScope("test:command-ghost");
@@ -151,8 +153,6 @@ class CommandCompletionStateTest
         finally
         {
             ForgeEarlyConfig.commandGhostText = previousGhost;
-            ForgeEarlyConfig.commandHistoryPrivacyFilter = previousPrivacy;
-            ForgeEarlyConfig.commandHistoryPersist = previousPersist;
             history.setStoragePath(null);
             history.clearAllScopes();
         }

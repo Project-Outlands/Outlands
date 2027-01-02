@@ -34,19 +34,14 @@ public class DefaultCommandCompletionUi implements ICommandCompletionUi
 
     private static int entryHeight()
     {
-        return ForgeEarlyConfig.commandSuggestionStyle == ForgeEarlyConfig.SuggestionStyle.COMPACT
+        return ForgeEarlyConfig.commandSuggestionCompact
                 ? ENTRY_HEIGHT_COMPACT
                 : ENTRY_HEIGHT_NORMAL;
     }
 
     private static boolean showTooltips()
     {
-        return ForgeEarlyConfig.commandSuggestionStyle == ForgeEarlyConfig.SuggestionStyle.MODERN;
-    }
-
-    private static boolean showHighlightBars()
-    {
-        return ForgeEarlyConfig.commandSuggestionStyle != ForgeEarlyConfig.SuggestionStyle.CLASSIC;
+        return !ForgeEarlyConfig.commandSuggestionCompact;
     }
 
     private static final int COLOR_SLASH = 0xAAAAAA;
@@ -79,8 +74,7 @@ public class DefaultCommandCompletionUi implements ICommandCompletionUi
     @Override
     public void renderGhostText(GuiTextField field, FontRenderer fontRenderer, CompletionSnapshot snapshot)
     {
-        if (!ForgeEarlyConfig.commandCompletion
-                || !ForgeEarlyConfig.commandGhostText)
+        if (!ForgeEarlyConfig.commandGhostText)
         {
             return;
         }
@@ -118,7 +112,7 @@ public class DefaultCommandCompletionUi implements ICommandCompletionUi
     @Override
     public void renderSyntaxHighlight(GuiTextField field, FontRenderer fontRenderer, CompletionSnapshot snapshot)
     {
-        if (!ForgeEarlyConfig.commandCompletion || snapshot.highlightSpans().isEmpty())
+        if (snapshot.highlightSpans().isEmpty())
         {
             return;
         }
@@ -157,10 +151,6 @@ public class DefaultCommandCompletionUi implements ICommandCompletionUi
     @Override
     public void renderOverlay(GuiTextField field, FontRenderer fontRenderer, CompletionSnapshot snapshot, int mouseX, int mouseY)
     {
-        if (!ForgeEarlyConfig.commandCompletion)
-        {
-            return;
-        }
         if (snapshot.hasSuggestions())
         {
             clampScroll(field, snapshot);
@@ -181,7 +171,6 @@ public class DefaultCommandCompletionUi implements ICommandCompletionUi
             Gui.drawRect(g.x, g.topY, g.x + g.width, g.topY + g.height, panelBgColor(0x000000));
 
             List<Suggestion> list = snapshot.suggestions();
-            boolean drawBars = showHighlightBars();
             boolean drawTips = showTooltips();
             int textOffsetY = (rowH - 8) / 2;
             for (int i = 0; i < g.visibleCount; i++)
@@ -194,22 +183,19 @@ public class DefaultCommandCompletionUi implements ICommandCompletionUi
                 boolean hovered = mouseX >= g.x && mouseX < g.x + g.width
                         && mouseY >= entryY && mouseY < entryY + rowH;
 
-                if (drawBars)
+                if (selected)
                 {
-                    if (selected)
-                    {
-                        Gui.drawRect(g.x, entryY, g.x + g.width, entryY + rowH, 0x504488FF);
-                    }
-                    else if (hovered)
-                    {
-                        Gui.drawRect(g.x, entryY, g.x + g.width, entryY + rowH, 0x30FFFFFF);
-                    }
+                    Gui.drawRect(g.x, entryY, g.x + g.width, entryY + rowH, 0x504488FF);
+                }
+                else if (hovered)
+                {
+                    Gui.drawRect(g.x, entryY, g.x + g.width, entryY + rowH, 0x30FFFFFF);
                 }
 
                 int textColor = (selected || hovered) ? 0xFFFF55 : 0xFFFFFF;
                 fontRenderer.drawStringWithShadow(s.getText(), g.x + PADDING_X, entryY + textOffsetY, textColor);
 
-                // Zsh describe-style right-aligned tooltip column (MODERN preset)
+                // Zsh describe-style right-aligned tooltip column
                 if (drawTips)
                 {
                     Message tip = s.getTooltip();
@@ -271,7 +257,7 @@ public class DefaultCommandCompletionUi implements ICommandCompletionUi
     @Override
     public boolean handleMouseWheel(GuiTextField field, CompletionSnapshot snapshot, int mouseX, int mouseY, int wheelDelta)
     {
-        if (!ForgeEarlyConfig.commandCompletion || !snapshot.hasSuggestions())
+        if (!snapshot.hasSuggestions())
         {
             return false;
         }
@@ -302,7 +288,7 @@ public class DefaultCommandCompletionUi implements ICommandCompletionUi
             int mouseButton
     )
     {
-        if (mouseButton != 0 || !ForgeEarlyConfig.commandCompletion || !snapshot.hasSuggestions())
+        if (mouseButton != 0 || !snapshot.hasSuggestions())
         {
             return null;
         }

@@ -54,7 +54,7 @@ public class CommandCompletionController implements GuiPageButtonList.GuiRespond
 
     public boolean isEnabled()
     {
-        return ForgeEarlyConfig.commandCompletion && this.ui.usesSession();
+        return this.ui.usesSession();
     }
 
     public boolean isBoundTo(GuiTextField input)

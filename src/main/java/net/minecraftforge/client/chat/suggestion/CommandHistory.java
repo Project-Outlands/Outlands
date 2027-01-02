@@ -36,7 +36,7 @@ import java.util.concurrent.ConcurrentHashMap;
  *   <li>Reverse incremental fuzzy search ({@code Ctrl+R} style)</li>
  *   <li>Frecency (frequency + recency) weighting for completion candidates</li>
  *   <li>Privacy filtering for sensitive commands ({@code /login}, {@code /register}, {@code /msg}, etc.)</li>
- *   <li>Per-world / per-server scope isolation (configurable via {@link ForgeEarlyConfig#commandHistoryShared})</li>
+ *   <li>Per-world / per-server scope isolation</li>
  * </ul>
  * Exposed as a public API so custom completion UI mods can reuse or extend it.
  */
@@ -64,8 +64,7 @@ public final class CommandHistory
     }
 
     /**
-     * Registers an additional sensitive command name (without leading '/') to exclude from history
-     * when {@link ForgeEarlyConfig#commandHistoryPrivacyFilter} is enabled.
+     * Registers an additional sensitive command name (without leading '/') to exclude from history.
      */
     public static void addSensitiveCommand(String commandName)
     {
@@ -152,36 +151,34 @@ public final class CommandHistory
 
     public synchronized String getActiveScope()
     {
-        return ForgeEarlyConfig.commandHistoryShared ? GLOBAL_SCOPE : this.activeScope;
+        return this.activeScope;
     }
 
     private HistoryBucket currentBucket()
     {
-        String key = ForgeEarlyConfig.commandHistoryShared ? GLOBAL_SCOPE : this.activeScope;
-        return this.scopes.computeIfAbsent(key, k -> new HistoryBucket());
+        return this.scopes.computeIfAbsent(this.activeScope, k -> new HistoryBucket());
     }
 
     private static boolean isVisible(HistoryEntry entry)
     {
-        return !ForgeEarlyConfig.commandHistoryPrivacyFilter || !isSensitiveCommand(entry.command());
+        return !isSensitiveCommand(entry.command());
     }
 
     private synchronized void removeSensitiveEntries()
     {
-        if (!ForgeEarlyConfig.commandHistoryPrivacyFilter) return;
         for (HistoryBucket bucket : this.scopes.values()) bucket.removeSensitive();
         saveToDisk();
     }
 
     /**
      * Configures the local file path used to persist non-sensitive command history across restarts
-     * and loads existing entries if {@link ForgeEarlyConfig#commandHistoryPersist} is enabled.
+     * and loads existing entries from it.
      */
     public synchronized void setStoragePath(@Nullable Path path)
     {
         this.storagePath = path;
         this.loadedFromDisk = false;
-        if (path != null && ForgeEarlyConfig.commandHistoryPersist)
+        if (path != null)
         {
             loadFromDisk();
         }
@@ -211,7 +208,7 @@ public final class CommandHistory
                     {
                         if (pe != null && pe.command != null && !pe.command.isBlank())
                         {
-                            if (ForgeEarlyConfig.commandHistoryPrivacyFilter && isSensitiveCommand(pe.command))
+                            if (isSensitiveCommand(pe.command))
                             {
                                 removedSensitiveEntries = true;
                                 continue;
@@ -236,7 +233,7 @@ public final class CommandHistory
 
     public synchronized void saveToDisk()
     {
-        if (!ForgeEarlyConfig.commandHistoryPersist || this.storagePath == null)
+        if (this.storagePath == null)
         {
             return;
         }
@@ -253,7 +250,7 @@ public final class CommandHistory
                 List<PersistedEntry> list = new ArrayList<>();
                 for (HistoryEntry he : e.getValue().entries.values())
                 {
-                    if (ForgeEarlyConfig.commandHistoryPrivacyFilter && isSensitiveCommand(he.command))
+                    if (isSensitiveCommand(he.command))
                     {
                         continue;
                     }
@@ -277,7 +274,7 @@ public final class CommandHistory
 
     /**
      * Records a submitted command (with or without leading '/') into the active history scope.
-     * Sensitive commands are skipped when {@link ForgeEarlyConfig#commandHistoryPrivacyFilter} is enabled.
+     * Sensitive commands are always skipped.
      */
     public synchronized void record(String rawCommand)
     {
@@ -290,7 +287,7 @@ public final class CommandHistory
         {
             return;
         }
-        if (ForgeEarlyConfig.commandHistoryPrivacyFilter && isSensitiveCommand(trimmed))
+        if (isSensitiveCommand(trimmed))
         {
             return;
         }
@@ -310,7 +307,7 @@ public final class CommandHistory
         {
             return null;
         }
-        if (ForgeEarlyConfig.commandHistoryPrivacyFilter && isSensitiveCommand(prefix))
+        if (isSensitiveCommand(prefix))
         {
             return null;
         }
@@ -321,7 +318,7 @@ public final class CommandHistory
         for (int i = list.size() - 1; i >= 0; i--)
         {
             String cmd = list.get(i).command;
-            if (ForgeEarlyConfig.commandHistoryPrivacyFilter && isSensitiveCommand(cmd)) continue;
+            if (isSensitiveCommand(cmd)) continue;
             if (cmd.length() > normalizedPrefix.length()
                     && cmd.toLowerCase(Locale.ROOT).startsWith(lowerPrefix))
             {
@@ -379,7 +376,7 @@ public final class CommandHistory
         for (int i = list.size() - 1; i >= 0; i--)
         {
             String cmd = list.get(i).command;
-            if (ForgeEarlyConfig.commandHistoryPrivacyFilter && isSensitiveCommand(cmd)) continue;
+            if (isSensitiveCommand(cmd)) continue;
             if (cmd.toLowerCase(Locale.ROOT).startsWith(lower))
             {
                 if (matched == skipCount)
