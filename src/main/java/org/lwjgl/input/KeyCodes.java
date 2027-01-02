@@ -70,9 +70,20 @@ public class KeyCodes {
             if (keycode >= SDLK_KP_1 && keycode <= SDLK_KP_9) {
                 return (char) ('1' + keycode - SDLK_KP_1);
             }
-            if (keycode == SDLK_KP_DECIMAL) return '.';
+            if (keycode == SDLK_KP_PERIOD || keycode == SDLK_KP_DECIMAL) return '.';
         }
         return keycode >= 32 && keycode < 0xFFFF ? (char) keycode : '\0';
+    }
+
+    /**
+     * The other physical key an LWJGL2 keycode answers to, or {@code SDL_SCANCODE_UNKNOWN} when it has only one.
+     *
+     * <p>SDL names the keypad period twice: {@code KP_PERIOD} (99) is the standard key, and {@code KP_DECIMAL} (220)
+     * is a second, non-standard name for it. Both arrive as {@link Keyboard#KEY_DECIMAL};
+     * {@link Keyboard#isKeyDown(int)} reads both, while the reverse mappings answer with the standard one.</p>
+     */
+    public static int alternateSdlScancode(int lwjglKeyCode) {
+        return lwjglKeyCode == Keyboard.KEY_DECIMAL ? SDL_SCANCODE_KP_DECIMAL : SDL_SCANCODE_UNKNOWN;
     }
 
     public static int sdlKeycodeToLwjgl(int sdlKeycode) {
@@ -170,7 +181,7 @@ public class KeyCodes {
             case SDLK_KP_MINUS -> Keyboard.KEY_SUBTRACT;
             case SDLK_KP_MULTIPLY -> Keyboard.KEY_MULTIPLY;
             case SDLK_KP_DIVIDE -> Keyboard.KEY_DIVIDE;
-            case SDLK_KP_DECIMAL -> Keyboard.KEY_DECIMAL;
+            case SDLK_KP_PERIOD, SDLK_KP_DECIMAL -> Keyboard.KEY_DECIMAL;
             case SDLK_KP_EQUALS -> Keyboard.KEY_NUMPADEQUALS;
             case SDLK_KP_ENTER -> Keyboard.KEY_NUMPADENTER;
             case SDLK_NUMLOCKCLEAR -> Keyboard.KEY_NUMLOCK;
@@ -312,7 +323,7 @@ public class KeyCodes {
             case SDL_SCANCODE_KP_MINUS -> Keyboard.KEY_SUBTRACT;
             case SDL_SCANCODE_KP_MULTIPLY -> Keyboard.KEY_MULTIPLY;
             case SDL_SCANCODE_KP_DIVIDE -> Keyboard.KEY_DIVIDE;
-            case SDL_SCANCODE_KP_DECIMAL -> Keyboard.KEY_DECIMAL;
+            case SDL_SCANCODE_KP_PERIOD, SDL_SCANCODE_KP_DECIMAL -> Keyboard.KEY_DECIMAL;
             case SDL_SCANCODE_KP_EQUALS -> Keyboard.KEY_NUMPADEQUALS;
             case SDL_SCANCODE_KP_ENTER -> Keyboard.KEY_NUMPADENTER;
             case SDL_SCANCODE_NUMLOCKCLEAR -> Keyboard.KEY_NUMLOCK;
@@ -454,7 +465,7 @@ public class KeyCodes {
             case Keyboard.KEY_SUBTRACT -> SDLK_KP_MINUS;
             case Keyboard.KEY_MULTIPLY -> SDLK_KP_MULTIPLY;
             case Keyboard.KEY_DIVIDE -> SDLK_KP_DIVIDE;
-            case Keyboard.KEY_DECIMAL -> SDLK_KP_DECIMAL;
+            case Keyboard.KEY_DECIMAL -> SDLK_KP_PERIOD;
             case Keyboard.KEY_NUMPADEQUALS -> SDLK_KP_EQUALS;
             case Keyboard.KEY_NUMPADENTER -> SDLK_KP_ENTER;
             case Keyboard.KEY_NUMLOCK -> SDLK_NUMLOCKCLEAR;
@@ -596,7 +607,7 @@ public class KeyCodes {
             case Keyboard.KEY_SUBTRACT -> SDL_SCANCODE_KP_MINUS;
             case Keyboard.KEY_MULTIPLY -> SDL_SCANCODE_KP_MULTIPLY;
             case Keyboard.KEY_DIVIDE -> SDL_SCANCODE_KP_DIVIDE;
-            case Keyboard.KEY_DECIMAL -> SDL_SCANCODE_KP_DECIMAL;
+            case Keyboard.KEY_DECIMAL -> SDL_SCANCODE_KP_PERIOD;
             case Keyboard.KEY_NUMPADEQUALS -> SDL_SCANCODE_KP_EQUALS;
             case Keyboard.KEY_NUMPADENTER -> SDL_SCANCODE_KP_ENTER;
             case Keyboard.KEY_NUMLOCK -> SDL_SCANCODE_NUMLOCKCLEAR;
